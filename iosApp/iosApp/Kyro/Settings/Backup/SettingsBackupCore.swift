@@ -169,7 +169,7 @@ enum SettingsBackupGroup: String, CaseIterable, Codable, Sendable, Identifiable 
         case .guideLayout: "List or grid guide on the watch screen."
         case .sports: "Preferred dashboard view for each sport."
         case .radio: "Favorite stations, Discover region and radio Home shelves. Not listening history."
-        case .podcasts: "Public Apple Podcasts subscriptions, saved episodes, progress and preferences. Not private feeds, audio or history."
+        case .podcasts: "Public Apple Podcasts subscriptions, saved episodes, progress, playlists, discovery region and preferences. Not private feeds, audio or history."
         case .downloads: "Wi-Fi only, quality, limits and sorting."
         case .playbackOptions: "Buffering and lossless audio."
         case .pictureInPicture: "Keep playing when you leave the app."

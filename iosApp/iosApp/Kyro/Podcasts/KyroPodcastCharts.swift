@@ -103,12 +103,22 @@ enum PodcastChartFeed {
 
     /// nil category is the overall Top Podcasts chart.
     static func key(category: PodcastCategory?, limit: Int, country: String) -> String {
-        "\(storefront(country))-\(category?.genreID ?? 0)-\(clamp(limit))"
+        key(genre: category?.genreID, limit: limit, country: country)
+    }
+
+    /// Build 142: any Apple Podcasts genre or subgenre identifier. A category
+    /// and its genre number share one cache entry.
+    static func key(genre: Int?, limit: Int, country: String) -> String {
+        "\(storefront(country))-\(genre ?? 0)-\(clamp(limit))"
     }
 
     static func request(category: PodcastCategory?, limit: Int, country: String) -> URLRequest {
+        request(genre: category?.genreID, limit: limit, country: country)
+    }
+
+    static func request(genre: Int?, limit: Int, country: String) -> URLRequest {
         var path = "https://itunes.apple.com/\(storefront(country))/rss/toppodcasts/limit=\(clamp(limit))"
-        if let category { path += "/genre=\(category.genreID)" }
+        if let genre, (1...99_999).contains(genre) { path += "/genre=\(genre)" }
         var request = URLRequest(url: URL(string: path + "/json")!)
         request.timeoutInterval = 20
         return request
@@ -261,7 +271,11 @@ actor PodcastCharts {
 
     /// A cached chart, even a stale one, without any network request.
     func cached(category: PodcastCategory?, limit: Int, country: String) -> PodcastChart? {
-        let key = PodcastChartFeed.key(category: category, limit: limit, country: country)
+        cached(genre: category?.genreID, limit: limit, country: country)
+    }
+
+    func cached(genre: Int?, limit: Int, country: String) -> PodcastChart? {
+        let key = PodcastChartFeed.key(genre: genre, limit: limit, country: country)
         if let chart = memory[key] { return chart }
         guard let chart = readDisk(key) else { return nil }
         memory[key] = chart
@@ -271,10 +285,14 @@ actor PodcastCharts {
     /// The chart, from cache when fresh, otherwise from Apple. A failed refresh
     /// returns the stale copy when there is one.
     func chart(category: PodcastCategory?, limit: Int, country: String) async throws -> PodcastChart {
-        let key = PodcastChartFeed.key(category: category, limit: limit, country: country)
-        if let chart = cached(category: category, limit: limit, country: country),
+        try await chart(genre: category?.genreID, limit: limit, country: country)
+    }
+
+    func chart(genre: Int?, limit: Int, country: String) async throws -> PodcastChart {
+        let key = PodcastChartFeed.key(genre: genre, limit: limit, country: country)
+        if let chart = cached(genre: genre, limit: limit, country: country),
            chart.isFresh(maxAge: Self.maxAge, now: now()) { return chart }
-        let request = PodcastChartFeed.request(category: category, limit: limit, country: country)
+        let request = PodcastChartFeed.request(genre: genre, limit: limit, country: country)
         do {
             return try await jobs.run(key) { [self] in try await load(request, key: key) }
         } catch {
@@ -296,6 +314,70 @@ actor PodcastCharts {
             feeds[appleID] = url
         }
         return url
+    }
+
+    // MARK: Build 142 documents
+
+    /// A decoded public document (trending episodes, a network's shows, artwork
+    /// lookups) cached in memory and on disk under `key`. Shares the chart
+    /// pacing, so every Apple request stays at least `spacing` seconds apart.
+    private struct StoredDocument: Codable {
+        let fetched: Date
+        let value: Data
+    }
+    private var documents: [String: StoredDocument] = [:]
+    private let documentJobs = PodcastRequests<String, Data>()
+
+    static func isDocumentKey(_ key: String) -> Bool {
+        (1...80).contains(key.count) && key.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+    }
+
+    /// The cached value, even when stale, without a network request.
+    func cachedDocument<T: Decodable>(_ type: T.Type, key: String) -> T? {
+        storedDocument(key).flatMap { try? JSONDecoder().decode(T.self, from: $0.value) }
+    }
+
+    func document<T: Codable & Sendable>(_ type: T.Type, key: String, request: URLRequest, maxAge: TimeInterval,
+                                         decode: @escaping @Sendable (Data) throws -> T) async throws -> T {
+        guard Self.isDocumentKey(key) else { throw PodcastError.invalidURL }
+        if let stored = storedDocument(key), now().timeIntervalSince(stored.fetched) >= 0,
+           now().timeIntervalSince(stored.fetched) < maxAge,
+           let value = try? JSONDecoder().decode(T.self, from: stored.value) { return value }
+        do {
+            let encoded = try await documentJobs.run(key) { [self] in
+                let data = try await paced(request)
+                let encoded = try JSONEncoder().encode(try decode(data))
+                await keepDocument(key, value: encoded)
+                return encoded
+            }
+            return try JSONDecoder().decode(T.self, from: encoded)
+        } catch {
+            if !(error is CancellationError), let stale = cachedDocument(T.self, key: key) { return stale }
+            throw error
+        }
+    }
+
+    private func storedDocument(_ key: String) -> StoredDocument? {
+        if let stored = documents[key] { return stored }
+        guard Self.isDocumentKey(key), let file = directory?.appendingPathComponent("doc-\(key).json"),
+              let data = try? Data(contentsOf: file), data.count < 2_000_000,
+              let stored = try? JSONDecoder().decode(StoredDocument.self, from: data) else { return nil }
+        remember(key, stored)
+        return stored
+    }
+
+    private func keepDocument(_ key: String, value: Data) {
+        let stored = StoredDocument(fetched: now(), value: value)
+        remember(key, stored)
+        guard let directory, let data = try? JSONEncoder().encode(stored) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: directory.appendingPathComponent("doc-\(key).json"), options: .atomic)
+    }
+
+    private func remember(_ key: String, _ stored: StoredDocument) {
+        if documents[key] == nil, documents.count >= 60,
+           let oldest = documents.min(by: { $0.value.fetched < $1.value.fetched })?.key { documents[oldest] = nil }
+        documents[key] = stored
     }
 
     private func load(_ request: URLRequest, key: String) async throws -> PodcastChart {

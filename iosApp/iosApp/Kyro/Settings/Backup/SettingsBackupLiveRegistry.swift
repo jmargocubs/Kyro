@@ -109,6 +109,8 @@ enum SettingsBackupLiveRegistry {
                                                                  scope: { KyroHomeShelfHost.currentScope() }))
         settings.append(contentsOf: KyroPodcastBackup.make(library: .shared, defaults: d.defaults,
                                                            scope: { KyroHomeShelfHost.currentScope() }))
+        // Build 142: discovery region and playlists (portable references only).
+        settings.append(contentsOf: KyroPodcastDiscoveryBackup.make(playlists: .shared, region: .shared, library: .shared))
 
         // Only the behavior is portable. The containing launch-state record also holds server IDs,
         // remembered profile IDs and PIN state; never serialize that record wholesale.

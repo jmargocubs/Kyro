@@ -59,6 +59,14 @@ struct PodcastQueue: Codable, Equatable {
         guard entries.count < 100, currentID != entry.id, !entries.contains(where: { $0.id == entry.id }) else { return }
         entries.append(entry)
     }
+    /// Build 142: Play Next puts the episode first, moving it if already queued.
+    mutating func playNext(_ entry: PodcastEntry, currentID: String?) {
+        guard currentID != entry.id else { return }
+        entries.removeAll { $0.id == entry.id }
+        entries.insert(entry, at: 0)
+        if entries.count > 100 { entries.removeLast(entries.count - 100) }
+    }
+    mutating func clear() { entries.removeAll() }
     mutating func remove(_ id: String) { entries.removeAll { $0.id == id } }
     mutating func move(from source: Int, to destination: Int) {
         guard entries.indices.contains(source), (0...entries.count).contains(destination) else { return }
@@ -501,6 +509,23 @@ final class KyroPodcastLibrary {
         persist()
     }
     func moveQueue(from: Int, to: Int) { queue.move(from: from, to: to); persist() }
+    /// Upcoming episodes only; the playing episode is never touched.
+    func playNext(_ entry: PodcastEntry, currentID: String?) {
+        let before = queue
+        queue.playNext(entry, currentID: currentID)
+        if queue != before { persist() }
+    }
+    func clearQueue() {
+        guard !queue.entries.isEmpty else { return }
+        queue.clear()
+        persist()
+    }
+    func isQueued(_ id: String) -> Bool { queue.entries.contains { $0.id == id } }
+
+    /// A subscribed show for a public feed address, however it was added.
+    func subscribedShow(feed: URL) -> PodcastShow? {
+        shows.first { $0.feed == feed || $0.portableFeed == feed }
+    }
     func nextInQueue() -> PodcastEntry? {
         let entry = queue.next()
         if entry != nil { persist() }

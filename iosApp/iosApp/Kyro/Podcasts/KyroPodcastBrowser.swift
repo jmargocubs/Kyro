@@ -109,9 +109,9 @@ final class KyroPodcastBrowsing {
 @MainActor
 struct KyroPodcastBrowser: View {
     /// Build 135: Discover and Library. Library holds Shows, Latest, Saved,
-    /// Downloads and History, so the page has two clear destinations.
+    /// Downloads and History. Build 142 adds Playlists and Up Next.
     enum Section: String, CaseIterable {
-        case discover = "Discover", library = "Library"
+        case discover = "Discover", library = "Library", playlists = "Playlists", upNext = "Up Next"
     }
     let isSecondaryDestination: Bool
     @Bindable var browsing: KyroPodcastBrowsing
@@ -120,7 +120,6 @@ struct KyroPodcastBrowser: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var fallbackScroll = PageChromeScrollState()
     @State private var showSettings = false
-    @State private var showQueue = false
     @State private var showFeedEntry = false
     @State private var isDisplayed = false
     private var section: Section { browsing.section }
@@ -149,6 +148,10 @@ struct KyroPodcastBrowser: View {
                                             openFeedEntry: { showFeedEntry = true })
                 case .library:
                     KyroPodcastLibraryHome(shelf: $browsing.libraryShelf, openFeedEntry: { showFeedEntry = true })
+                case .playlists:
+                    KyroPodcastPlaylistsHome()
+                case .upNext:
+                    KyroPodcastUpNextHome()
                 }
             }
             .padding(.top, 8)
@@ -179,7 +182,6 @@ struct KyroPodcastBrowser: View {
         .toolbar(hosted ? .hidden : .visible, for: .navigationBar)
         .toolbar { if !hosted { ToolbarItemGroup(placement: .topBarTrailing) { actions } } }
         .sheet(isPresented: $showSettings) { NavigationStack { KyroPodcastSettings() } }
-        .sheet(isPresented: $showQueue) { NavigationStack { KyroPodcastQueueView() } }
         .sheet(isPresented: $showFeedEntry, onDismiss: discovery.openPendingFeed) {
             NavigationStack { KyroPodcastFeedEntrySheet(discovery: discovery) }
         }
@@ -196,13 +198,15 @@ struct KyroPodcastBrowser: View {
             // Bounded, interval-gated batches (Build 133), never every feed at once.
             guard isDisplayed, scenePhase == .active else { return }
             await library.restoreAll()
+            KyroPodcastPlaylists.shared.reconcile(subscribed: library.shows.map(\.id))
             _ = await library.refreshAll(automatic: true)
+            KyroPodcastPlaylists.shared.resolvePending { KyroPodcastDiscoveryBackup.lookup($0, library: library) }
         }
     }
 
     private var actions: some View {
         Group {
-            Button { showQueue = true } label: { Label("Episode Queue", systemImage: "list.number") }
+            Button { browsing.section = .upNext } label: { Label("Up Next", systemImage: "list.number") }
             Button { showSettings = true } label: { Label("Podcast Settings", systemImage: "slider.horizontal.3") }
         }
         .labelStyle(.iconOnly)
@@ -289,7 +293,7 @@ final class KyroPodcastDiscoveryState {
         searching = true; problem = nil; results = []
         defer { if self.submitted == submitted { searching = false } }
         do {
-            let matches = try await PodcastDirectory.shared.search(submitted.term, country: Locale.current.region?.identifier ?? "US")
+            let matches = try await PodcastDirectory.shared.search(submitted.term, country: PodcastRegionStore.shared.storefront)
             if !Task.isCancelled, self.submitted == submitted {
                 results = matches
                 completedSearch = submitted
@@ -341,10 +345,11 @@ struct KyroPodcastOpeningPage: View {
             guard show == nil, problem == nil else { return }
             do {
                 let resolved = try await request.resolve(lookup: {
-                    try await PodcastCharts.shared.feed(appleID: $0, country: Locale.current.region?.identifier ?? "US")
+                    try await PodcastCharts.shared.feed(appleID: $0, country: PodcastRegionStore.shared.storefront)
                 }, load: { address, fromDirectory in
                     try await KyroPodcastLibrary.shared.preview(address, fromDirectory: fromDirectory)
                 })
+                if let appleID = request.appleID { KyroPodcastPlaylists.shared.remember(appleID: appleID, showID: resolved.id) }
                 if !Task.isCancelled { show = resolved }
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
@@ -466,6 +471,7 @@ struct KyroPodcastShowView: View {
     private func toggleSubscription() {
         if library.isSubscribed(show) { library.unsubscribe(show) }
         else { do { try library.subscribe(show) } catch { self.error = error.localizedDescription } }
+        KyroPodcastPlaylists.shared.reconcile(subscribed: library.shows.map(\.id))
     }
 
     private func refresh() async {
@@ -530,7 +536,7 @@ struct KyroPodcastEpisodeRow: View {
             }.buttonStyle(.plain)
             Menu {
                 Button("Episode Details", systemImage: "info.circle") { details = true }
-                Button("Add to Queue", systemImage: "text.badge.plus") { library.enqueue(entry, currentID: player.current?.id) }
+                KyroPodcastQueueMenuItems(entry: entry)
                 Button(library.saved.contains(entry.id) ? "Unsave Episode" : "Save Episode", systemImage: "bookmark") {
                     library.toggleSaved(entry)
                 }
@@ -564,28 +570,52 @@ struct KyroPodcastEpisodeRow: View {
     }
 }
 
+/// Up Next editor, used by the players and the Up Next page. Editing upcoming
+/// episodes never changes the episode that is playing.
 struct KyroPodcastQueueView: View {
     private let library = KyroPodcastLibrary.shared
+    private let player = KyroPodcastPlayer.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmClear = false
     var body: some View {
         List {
-            if library.queue.entries.isEmpty { Text("Add episodes to the queue from their menus.").foregroundStyle(.secondary) }
-            ForEach(library.queue.entries) { entry in
-                KyroPodcastShowLabel(title: entry.episode.title, publisher: entry.showTitle, artwork: entry.artwork)
+            if let current = player.current {
+                Section("Now Playing") {
+                    KyroPodcastShowLabel(title: current.episode.title, publisher: current.showTitle, artwork: current.artwork)
+                }
             }
-            .onDelete { offsets in
-                let ids = offsets.compactMap { library.queue.entries.indices.contains($0) ? library.queue.entries[$0].id : nil }
-                for id in ids { library.removeFromQueue(id) }
-            }
-            .onMove { offsets, destination in
-                if let first = offsets.first { library.moveQueue(from: first, to: destination) }
+            Section {
+                if library.queue.entries.isEmpty { Text("Choose Play Next or Add to End of Up Next from an episode’s menu.").foregroundStyle(.secondary) }
+                ForEach(library.queue.entries) { entry in
+                    KyroPodcastShowLabel(title: entry.episode.title, publisher: entry.showTitle, artwork: entry.artwork)
+                        .swipeActions(edge: .leading) {
+                            Button("Play", systemImage: "play.fill") { player.play(entry) }.tint(KyroModernStyle.crimson)
+                        }
+                }
+                .onDelete { offsets in
+                    let ids = offsets.compactMap { library.queue.entries.indices.contains($0) ? library.queue.entries[$0].id : nil }
+                    for id in ids { library.removeFromQueue(id) }
+                }
+                .onMove { offsets, destination in
+                    if let first = offsets.first { library.moveQueue(from: first, to: destination) }
+                }
+            } header: {
+                Text("Up Next · " + KyroPodcastUpNextHome.summary(library.queue.entries))
             }
         }
-        .navigationTitle("Episode Queue").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Up Next").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-            ToolbarItem(placement: .primaryAction) { EditButton() }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if !library.queue.entries.isEmpty {
+                    Button("Clear", role: .destructive) { confirmClear = true }
+                    EditButton()
+                }
+            }
         }
+        .confirmationDialog("Clear Up Next?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear Up Next", role: .destructive) { library.clearQueue() }
+        } message: { Text("The episode that is playing keeps playing.") }
     }
 }
 

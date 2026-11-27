@@ -221,7 +221,8 @@ enum KyroBuild135HostChecks {
         check(discover.contains("Task.sleep(for: .milliseconds(900))"), "search is debounced")
         check(discover.contains("\"Apple Podcasts Top Shows\"") && discover.contains("\"From Apple Podcasts search\""),
               "charts and search results are labelled by source")
-        for shelf in ["Continue Listening", "Subscriptions", "Latest Episodes", "Browse by Category", "Popular Podcasts"] {
+        // Build 142: "Popular Podcasts" became "Popular in <discovery region>".
+        for shelf in ["Continue Listening", "Subscriptions", "Latest Episodes", "Browse by Category", "Popular in \\(region.name)"] {
             check(discover.contains("\"\(shelf)\""), "Discover has \(shelf)")
         }
         check(discover.contains("if !entries.isEmpty") && discover.contains("if !shows.isEmpty"), "empty personal shelves are hidden")
@@ -231,7 +232,7 @@ enum KyroBuild135HostChecks {
         }
         check(discover.contains("PodcastOPML.write(library.shows)") && discover.contains("library.importFeeds(feeds)"),
               "OPML import and export stay")
-        check(browser.contains("case discover = \"Discover\", library = \"Library\"") && browser.contains("KyroAudioSectionPicker(title: \"Podcast section\""),
+        check(browser.contains("case discover = \"Discover\", library = \"Library\", playlists = \"Playlists\", upNext = \"Up Next\"") && browser.contains("KyroAudioSectionPicker(title: \"Podcast section\""),
               "the dedicated Podcasts page has Discover and Library")
         check(browser.contains("KyroRadioPageNowPlayingBar()"), "the pushed page keeps the mini-player")
     }
