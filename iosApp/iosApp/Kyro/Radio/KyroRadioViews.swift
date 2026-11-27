@@ -574,6 +574,7 @@ private struct KyroRadioLibraryContent: View {
                     ForEach(saved) { entry in
                         KyroRadioStationTile(station: entry.station, size: 96)
                     }
+                    .kyroRadioContext("Favorites", saved.map(\.station))
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -584,6 +585,7 @@ private struct KyroRadioLibraryContent: View {
                             Button("Remove", role: .destructive) { library.setFavorite(entry.station, false) }
                         }
                 }
+                .kyroRadioContext("Favorites", saved.map(\.station))
             }
         }
     }
@@ -626,6 +628,7 @@ private struct KyroRadioHistoryContent: View {
                 switch item {
                 case .radio(let entry):
                     KyroRadioStationRow(station: entry.station, playedAt: entry.date)
+                        .kyroRadioContext("Recently Played", library.history.map(\.station))
                         .swipeActions {
                             Button("Remove", role: .destructive) { library.removeFromHistory(entry.id) }
                         }
@@ -645,6 +648,7 @@ private struct KyroRadioHistoryContent: View {
 struct KyroRadioStationRow: View {
     let station: KyroRadioStation
     var playedAt: Date?
+    @Environment(\.kyroRadioContext) private var context
     private let player = KyroRadioPlayer.shared
     private let library = KyroRadioLibrary.shared
 
@@ -652,7 +656,7 @@ struct KyroRadioStationRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button { player.play(station) } label: {
+            Button { KyroRadioStationNavigator.shared.play(station, in: context) } label: {
                 HStack(spacing: 12) {
                     KyroRadioArtwork(station: station, size: 52)
                         .overlay(alignment: .bottomTrailing) {
@@ -666,7 +670,7 @@ struct KyroRadioStationRow: View {
                             }
                         }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(station.name)
+                        Text(KyroRadioStationPresentation.title(station))
                             .font(.body.weight(.semibold))
                             .foregroundStyle(isCurrent ? KyroTheme.accentInk : KyroTheme.textPrimary)
                             .lineLimit(2)
@@ -751,7 +755,7 @@ struct KyroRadioMiniPlayerView: View {
                         KyroRadioArtwork(station: station, size: KyroAudioMiniLayout.artworkSize(inline: isInline),
                                          decodeSize: KyroRadioMiniPlayerView.artworkDecodeSize)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(station.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                            Text(KyroRadioStationPresentation.title(station)).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                             if !isInline {
                                 Text(KyroRadioMiniPlayerView.subtitle(player: player, station: station))
                                     .font(.footnote).foregroundStyle(KyroSignature.secondary).lineLimit(1)
@@ -1033,13 +1037,13 @@ struct KyroHomeRadioRail: View {
     }
 
     private func card(_ station: KyroRadioStation) -> some View {
-        Button { player.play(station) } label: {
+        Button { KyroRadioStationNavigator.shared.play(station, in: KyroRadioStationContext(title: shelf.title, stations: stations)) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 KyroRadioArtwork(station: station, size: 112)
                     .overlay(alignment: .bottomTrailing) {
                         KyroHomeRadioPlayBadge(stationID: station.id)
                     }
-                Text(station.name)
+                Text(KyroRadioStationPresentation.title(station))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(KyroTheme.textPrimary)
                     .lineLimit(2, reservesSpace: true)

@@ -564,6 +564,7 @@ struct KyroIPTVMusicCollectionPage: View {
                 KyroRadioStationRow(station: station)
                     .contextMenu { KyroIPTVChannelActions(station: station) }
             }
+            .kyroRadioContext(collection.title, browser.stations)
             if browser.isLoading || !browser.hasLoaded {
                 Group {
                     if browser.stations.isEmpty { ProgressView("Loading channels…") } else { ProgressView() }
@@ -653,6 +654,7 @@ struct KyroIPTVSearchResults: View {
                 ForEach(search.results) { station in
                     KyroRadioStationRow(station: station).contextMenu { KyroIPTVChannelActions(station: station) }
                 }
+                .kyroRadioContext(scope.collection.map { "\($0.title) Results" } ?? "Music Channels", search.results)
             }
         }
         .task(id: "\(text)|\(scope.title)|\(library.revision)") {
@@ -678,6 +680,7 @@ struct KyroIPTVFavoriteRows: View {
                 ForEach(shown) { station in
                     KyroRadioStationRow(station: station).contextMenu { KyroIPTVChannelActions(station: station) }
                 }
+                .kyroRadioContext("Favorite Music Channels", shown)
             }
         }
         .task(id: "\(LiveTVService.shared.favoriteChannelIDs.count)|\(library.revision)|\(LiveTVService.shared.channelCatalogRevision)") {

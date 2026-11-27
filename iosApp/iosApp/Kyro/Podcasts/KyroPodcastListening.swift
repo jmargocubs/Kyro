@@ -111,7 +111,8 @@ struct KyroPodcastUpNextHome: View {
             }
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Up Next").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    Text(upcoming.isEmpty ? "Up Next" : "Up Next (\(upcoming.count))").font(.title3.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(Self.summary(upcoming)).font(.caption).foregroundStyle(KyroModernStyle.secondary)
                 }
                 Spacer()
@@ -153,10 +154,11 @@ private struct KyroPodcastNowPlayingCard: View {
         HStack(spacing: 12) {
             Button { player.isShowingNowPlaying = true } label: {
                 HStack(spacing: 12) {
-                    KyroPodcastArtwork(url: entry.artwork, size: 72, decodeSize: 144)
+                    KyroPodcastArtwork(url: entry.artwork, size: 76, decodeSize: 152)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        Text(entry.episode.title).font(.subheadline.weight(.bold)).lineLimit(2)
                         Text(entry.showTitle).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
+                        KyroPodcastNowPlayingProgress(clock: player.clock)
                     }
                     Spacer(minLength: 0)
                 }
@@ -165,14 +167,32 @@ private struct KyroPodcastNowPlayingCard: View {
             .buttonStyle(.plain)
             .accessibilityHint("Opens the player")
             Button { player.toggle() } label: {
-                Image(systemName: player.state == .playing || player.state == .loading ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 38)).symbolRenderingMode(.palette).foregroundStyle(KyroModernStyle.night, .white)
+                Image(systemName: player.state == .playing || player.state == .loading ? "pause.fill" : "play.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .frame(width: 50, height: 50)
+                    .background(Circle().fill(KyroModernStyle.crimson))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.state == .playing ? "Pause" : "Play")
         }
         .padding(12)
-        .background(KyroModernStyle.card(cornerRadius: 16))
+        .background(KyroModernStyle.card(cornerRadius: 18))
+    }
+}
+
+/// The only Up Next view that observes the playback clock.
+private struct KyroPodcastNowPlayingProgress: View {
+    let clock: PodcastPlaybackClock
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(clock.duration > 0 ? "\(KyroModernStyle.time(clock.position)) / \(KyroModernStyle.time(clock.duration))"
+                 : KyroModernStyle.time(clock.position))
+                .font(.caption.monospacedDigit()).foregroundStyle(KyroModernStyle.tertiary)
+            ProgressView(value: clock.fraction).tint(KyroModernStyle.crimson)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Playback position \(KyroModernStyle.time(clock.position))")
     }
 }
 
@@ -185,20 +205,22 @@ private struct KyroPodcastUpNextRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("\(index + 1)").font(.caption.weight(.bold).monospacedDigit()).foregroundStyle(KyroModernStyle.tertiary).frame(width: 22)
-            KyroPodcastArtwork(url: entry.artwork, size: 52, decodeSize: 104)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                HStack(spacing: 4) {
-                    Text(entry.showTitle).lineLimit(1)
-                    if let duration = entry.episode.duration, duration > 0 { Text("·"); Text(KyroModernStyle.time(duration)) }
-                }
-                .font(.caption).foregroundStyle(KyroModernStyle.secondary)
-                if let progress = library.progress[entry.id], progress.resumable > 0 {
-                    ProgressView(value: progress.fraction).tint(KyroPodcastPalette.accent).accessibilityLabel("Listening progress")
+            KyroPodcastEpisodeLink(entry: entry) {
+                HStack(spacing: 10) {
+                    KyroPodcastArtwork(url: entry.artwork, size: 56, decodeSize: 112)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        Text(entry.showTitle).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
+                        if let duration = entry.episode.duration, duration > 0 {
+                            Text(PodcastEpisodeText.length(duration)).font(.caption).foregroundStyle(KyroModernStyle.tertiary)
+                        }
+                        if let progress = library.progress[entry.id], progress.resumable > 0 {
+                            ProgressView(value: progress.fraction).tint(KyroPodcastPalette.accent).accessibilityLabel("Listening progress")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             Menu {
                 Button("Play Now", systemImage: "play.fill") { player.play(entry) }
                 if index > 0 { Button("Move to Top", systemImage: "arrow.up.to.line") { library.moveQueue(from: index, to: 0) } }
@@ -207,13 +229,23 @@ private struct KyroPodcastUpNextRow: View {
                 if index < count - 1 { Button("Move to Bottom", systemImage: "arrow.down.to.line") { library.moveQueue(from: index, to: count) } }
                 Button("Remove", systemImage: "minus.circle", role: .destructive) { library.removeFromQueue(entry.id) }
             } label: {
-                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
+                Image(systemName: "line.3.horizontal").font(.title3).foregroundStyle(KyroModernStyle.secondary)
+                    .frame(width: 44, height: 44)
             }
-            .accessibilityLabel("Up Next Actions")
+            .accessibilityLabel("Reorder or Remove")
         }
         .padding(10)
         .background(KyroModernStyle.card(cornerRadius: 14))
-        .accessibilityElement(children: .contain)
+        // Long-press and drag a row onto another to reorder.
+        .draggable(entry.id) {
+            Text(entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                .padding(10).background(KyroModernStyle.card(cornerRadius: 10))
+        }
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first, let from = library.queue.entries.firstIndex(where: { $0.id == id }), from != index else { return false }
+            library.moveQueue(from: from, to: from < index ? index + 1 : index)
+            return true
+        }
     }
 }
 

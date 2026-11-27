@@ -940,6 +940,9 @@ struct KyroRadioNowPlayingView: View {
                                       isLive: isVisible && scenePhase == .active, wood: wood)
                     KyroRadioStationPanel(palette: palette, player: player)
                     controls(palette)
+                    KyroRadioPlayerActionBar(tint: palette.controlIcon, accent: palette.usesWood ? Color(hex: 0x9E1B22) : palette.lamp,
+                                             showsFavorite: false)
+                        .background { palette.panel() }
                     volume(palette)
                 }
                 .frame(maxWidth: 520)
@@ -999,7 +1002,7 @@ struct KyroRadioNowPlayingView: View {
             Spacer()
             VStack(spacing: 4) {
                 AppWordmarkView(placement: .compactHeader)
-                Text("INTERNET RADIO")
+                Text(KyroRadioStationPresentation.source(player.station).uppercased())
                     .font(.caption2.weight(.medium))
                     .kerning(3)
                     .foregroundStyle(palette.headerText.opacity(0.85))
@@ -1011,7 +1014,12 @@ struct KyroRadioNowPlayingView: View {
     }
 
     private func controls(_ palette: KyroRadioPlayerPalette) -> some View {
-        HStack(spacing: 26) {
+        HStack(spacing: 14) {
+            KyroRadioStepButton(offset: -1) {
+                Image(systemName: "backward.end.fill").font(.body.weight(.semibold))
+            }
+            .buttonStyle(KyroHardwareButtonStyle(palette: palette, diameter: 46))
+
             Button { player.stop(); dismiss() } label: {
                 Image(systemName: "stop.fill").font(.body.weight(.semibold))
             }
@@ -1037,6 +1045,11 @@ struct KyroRadioNowPlayingView: View {
                 .background(Circle().fill(palette.plinthTop))
                 .overlay(Circle().strokeBorder(palette.metalMid.opacity(0.7), lineWidth: 1))
                 .accessibilityLabel("Audio output, AirPlay and Bluetooth")
+
+            KyroRadioStepButton(offset: 1) {
+                Image(systemName: "forward.end.fill").font(.body.weight(.semibold))
+            }
+            .buttonStyle(KyroHardwareButtonStyle(palette: palette, diameter: 46))
         }
     }
 
@@ -1088,7 +1101,7 @@ private struct KyroRadioStationPanel: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     statusLine
-                    Text(station?.name ?? "")
+                    Text(KyroRadioStationPresentation.title(station))
                         .font(.system(.title3, design: palette.titleDesign, weight: .semibold))
                         .foregroundStyle(palette.panelPrimary)
                         .lineLimit(3)
@@ -1106,7 +1119,7 @@ private struct KyroRadioStationPanel: View {
                     .accessibilityLabel(library.isFavorite(station.id) ? "Remove from Library" : "Save to Library")
                 }
             }
-            if let track = player.track, player.state == .playing {
+            if let track = KyroRadioStationPresentation.track(player.track, station: station), player.state == .playing {
                 Rectangle().fill(palette.panelStroke).frame(height: 1).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title).font(.headline).foregroundStyle(palette.panelPrimary).lineLimit(2)
@@ -1119,8 +1132,11 @@ private struct KyroRadioStationPanel: View {
                 Label(error.message, systemImage: "exclamationmark.circle")
                     .font(.footnote.weight(.medium)).foregroundStyle(palette.panelPrimary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if let location = station?.location, !location.isEmpty {
-                Text(location).font(.subheadline).foregroundStyle(palette.panelSecondary).lineLimit(2)
+            } else if let detail = KyroRadioStationPresentation.detail(station) {
+                Text(detail).font(.subheadline).foregroundStyle(palette.panelSecondary).lineLimit(2)
+            }
+            if let position = KyroRadioStationNavigator.shared.positionText {
+                Text(position).font(.caption).foregroundStyle(palette.panelSecondary).lineLimit(1)
             }
             if let format = station?.formatLine {
                 Text(format).font(.caption.monospacedDigit()).foregroundStyle(palette.panelSecondary)

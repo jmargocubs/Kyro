@@ -563,6 +563,8 @@ struct KyroRadioModernPlayer: View {
                         .frame(maxWidth: .infinity)
                     KyroRadioModernInfo(player: player)
                     controls
+                    KyroRadioPlayerActionBar(tint: .white, accent: KyroModernStyle.crimson, showsFavorite: false)
+                        .background(KyroModernStyle.card(cornerRadius: 16))
                     volume
                 }
                 .frame(maxWidth: 560)
@@ -587,7 +589,9 @@ struct KyroRadioModernPlayer: View {
         HStack {
             KyroModernIconButton(symbol: "chevron.down", label: "Close", size: 20) { dismiss() }
             Spacer()
-            Text("Internet Radio").font(.headline).accessibilityAddTraits(.isHeader)
+            // Build 143: the real source, not always "Internet Radio".
+            Text(KyroRadioStationPresentation.source(player.station)).font(.headline).lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Menu {
                 Menu("Player Appearance", systemImage: "paintpalette") {
@@ -616,7 +620,17 @@ struct KyroRadioModernPlayer: View {
                 Color.clear.frame(width: 48, height: 48)
             }
             Spacer()
+            KyroRadioStepButton(offset: -1) {
+                Image(systemName: "backward.end.fill").font(.system(size: 24, weight: .semibold)).frame(width: 48, height: 48)
+            }
+            .buttonStyle(.plain)
+            Spacer()
             KyroModernPrimaryButton(symbol: transportSymbol, isBusy: isConnecting, label: transportLabel, action: transport)
+            Spacer()
+            KyroRadioStepButton(offset: 1) {
+                Image(systemName: "forward.end.fill").font(.system(size: 24, weight: .semibold)).frame(width: 48, height: 48)
+            }
+            .buttonStyle(.plain)
             Spacer()
             KyroModernIconButton(symbol: "stop.fill", label: "Stop") { player.stop(); dismiss() }
         }
@@ -686,11 +700,14 @@ private struct KyroRadioModernInfo: View {
                 status
                 Spacer()
             }
-            Text(player.station?.name ?? "")
+            Text(KyroRadioStationPresentation.title(player.station))
                 .font(.title2.weight(.bold))
                 .lineLimit(3)
                 .accessibilityAddTraits(.isHeader)
-            if let track = player.track, player.state == .playing {
+            if let position = KyroRadioStationNavigator.shared.positionText {
+                Text(position).font(.caption).foregroundStyle(KyroModernStyle.tertiary).lineLimit(1)
+            }
+            if let track = KyroRadioStationPresentation.track(player.track, station: player.station), player.state == .playing {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.headline).lineLimit(2)
                     if let artist = track.artist {
@@ -702,8 +719,8 @@ private struct KyroRadioModernInfo: View {
                 Label(error.message, systemImage: "exclamationmark.circle")
                     .font(.footnote).foregroundStyle(KyroModernStyle.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if let location = player.station?.location, !location.isEmpty {
-                Text(location).font(.body).foregroundStyle(KyroModernStyle.secondary).lineLimit(2)
+            } else if let detail = KyroRadioStationPresentation.detail(player.station) {
+                Text(detail).font(.body).foregroundStyle(KyroModernStyle.secondary).lineLimit(2)
             }
             if player.station?.iptv != nil {
                 KyroIPTVNowPlayingExtras(station: player.station, failed: { if case .failed = player.state { true } else { false } }(),

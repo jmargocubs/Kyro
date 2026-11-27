@@ -232,7 +232,7 @@ enum KyroBuild135HostChecks {
         }
         check(discover.contains("PodcastOPML.write(library.shows)") && discover.contains("library.importFeeds(feeds)"),
               "OPML import and export stay")
-        check(browser.contains("case discover = \"Discover\", library = \"Library\", playlists = \"Playlists\", upNext = \"Up Next\"") && browser.contains("KyroAudioSectionPicker(title: \"Podcast section\""),
+        check(browser.contains("case discover = \"Discover\", library = \"Library\", upNext = \"Up Next\"") && browser.contains("KyroPodcastSectionBar(selection: $browsing.section)"),
               "the dedicated Podcasts page has Discover and Library")
         check(browser.contains("KyroRadioPageNowPlayingBar()"), "the pushed page keeps the mini-player")
     }

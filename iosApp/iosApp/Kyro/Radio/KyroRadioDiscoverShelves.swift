@@ -76,6 +76,7 @@ private struct KyroRadioStationShelf: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(stations) { KyroRadioStationTile(station: $0, size: 120) }
+                        .kyroRadioContext(title, stations)
                 }
                 .padding(.horizontal, 20)
             }
@@ -90,12 +91,14 @@ private struct KyroRadioStationShelf: View {
 struct KyroRadioStationTile: View {
     let station: KyroRadioStation
     let size: CGFloat
+    @Environment(\.kyroRadioContext) private var context
     private let player = KyroRadioPlayer.shared
     private let library = KyroRadioLibrary.shared
 
     var body: some View {
-        Button { player.play(station) } label: {
-            KyroAudioArtworkTile(title: station.name, subtitle: station.location, size: size) {
+        Button { KyroRadioStationNavigator.shared.play(station, in: context) } label: {
+            KyroAudioArtworkTile(title: KyroRadioStationPresentation.title(station),
+                                 subtitle: KyroRadioStationPresentation.detail(station) ?? KyroRadioStationPresentation.source(station), size: size) {
                 KyroRadioArtwork(station: station, size: size, decodeSize: 144)
                     .overlay(alignment: .bottomTrailing) {
                         if library.isFavorite(station.id) {
@@ -163,6 +166,7 @@ struct KyroRadioDirectoryRows: View {
             ForEach(model.stations) { station in
                 KyroRadioStationRow(station: station)
             }
+            .kyroRadioContext("Stations", model.stations)
             if model.isLoadingMore {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             } else if model.loadMoreFailed || model.canLoadMore {

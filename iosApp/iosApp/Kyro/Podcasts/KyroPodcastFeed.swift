@@ -100,6 +100,10 @@ struct PodcastFeed: Sendable {
     static let byteLimit = 8 * 1024 * 1024
     static let episodeLimit = 300
 
+    /// Build 143: the show-notes cleanup used when a feed is parsed.
+    static func plain(_ raw: String) -> String { PodcastXML.plain(raw) }
+    static func decodeEntities(_ text: String) -> String { PodcastXML.decodeEntities(text) }
+
     static func parse(_ data: Data, at url: URL, showID: String) throws -> Self {
         guard data.count <= byteLimit else { throw PodcastError.tooLarge }
         let reader = PodcastXML(mode: .rss, base: url, showID: showID)
@@ -284,11 +288,55 @@ private final class PodcastXML: NSObject, XMLParserDelegate {
         return total > 0 && total <= 604_800 ? total : nil
     }
 
-    private static func plain(_ raw: String) -> String {
-        String(raw.replacingOccurrences(of: "<[^>]*>", with: " ", options: .regularExpression)
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
+    /// Build 143: show notes keep paragraph and list breaks, and common
+    /// entities read as text. No markup survives; links stay as plain URLs.
+    static func plain(_ raw: String) -> String {
+        var text = String(raw.prefix(60_000))
+        text = text.replacingOccurrences(of: #"<!\[CDATA\[|\]\]>"#, with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"(?is)<(script|style)[^>]*>.*?</\1\s*>"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"(?i)</(p|div|h[1-6]|blockquote|ul|ol|tr)\s*>"#, with: "\n\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"(?i)<li[^>]*>"#, with: "\n• ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "<[^>]*>", with: " ", options: .regularExpression)
+        text = decodeEntities(text)
+        text = text.replacingOccurrences(of: #"[ \t\x{00A0}]+"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #" *\n *"#, with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(10_000))
+    }
+
+    private static let entities: [String: String] = [
+        "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ", "ndash": "–", "mdash": "—",
+        "hellip": "…", "rsquo": "’", "lsquo": "‘", "rdquo": "”", "ldquo": "“", "copy": "©", "reg": "®", "trade": "™"
+    ]
+
+    static func decodeEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        var result = ""
+        var rest = Substring(text)
+        while let amp = rest.firstIndex(of: "&") {
+            result += rest[..<amp]
+            let tail = rest[amp...]
+            if let semi = tail.prefix(10).firstIndex(of: ";") {
+                let name = tail[tail.index(after: amp)..<semi]
+                var replacement: String?
+                if name.hasPrefix("#x") || name.hasPrefix("#X") {
+                    replacement = UInt32(name.dropFirst(2), radix: 16).flatMap(Unicode.Scalar.init).map { String(Character($0)) }
+                } else if name.hasPrefix("#") {
+                    replacement = UInt32(name.dropFirst()).flatMap(Unicode.Scalar.init).map { String(Character($0)) }
+                } else {
+                    replacement = entities[String(name).lowercased()]
+                }
+                if let replacement, !replacement.unicodeScalars.contains(where: { $0.value < 0x20 && $0 != "\n" }) {
+                    result += replacement
+                    rest = tail[tail.index(after: semi)...]
+                    continue
+                }
+            }
+            result += "&"
+            rest = tail.dropFirst()
+        }
+        return result + rest
     }
 }
 #endif

@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import UIKit
 import MediaPlayer
 import Nuke
 import Observation
@@ -52,6 +53,17 @@ final class KyroPodcastPlayer {
     @ObservationIgnored private var initialPosition = 0.0
     @ObservationIgnored private var hasReadyItem = false
     @ObservationIgnored private var didStartListening = false
+
+    /// Build 143: device evidence for Background and Lock Screen reports. One
+    /// line per transition (never per tick) in the existing lifecycle journal.
+    private func journal(_ event: String, _ detail: String = "") {
+        let session = AVAudioSession.sharedInstance()
+        let category = session.category.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: "")
+        let owner = systemMedia && SharedNowPlayingArbiter.shared.isCurrentClaimant(self) ? "owner" : (systemMedia ? "suspended" : "unbound")
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo == nil ? "none" : "set"
+        KyroLifecycleJournal.record("podcast", event,
+            "\(detail) state=\(state) wants=\(wantsPlayback) category=\(category) media=\(owner) info=\(info) queue=\(library.queue.entries.count)")
+    }
 
     private init() {
         claim = AetherAudioSessionOwnership.Claim { [weak self] in self?.wantsPlayback == true }
@@ -116,6 +128,7 @@ final class KyroPodcastPlayer {
                 }
             }
         if sleep == .off { setSleep(library.preferences.sleepMinutes) }
+        journal("play", available == nil ? "source=stream" : "source=download")
         resume()
         loadArtwork(entry, expected: expected)
     }
@@ -135,6 +148,7 @@ final class KyroPodcastPlayer {
         } catch {
             wantsPlayback = false
             state = .failed
+            journal("session_failed", (error as NSError).domain + ":\((error as NSError).code)")
             return
         }
         bindSystemMedia()
@@ -205,6 +219,7 @@ final class KyroPodcastPlayer {
 
     private func yieldPlayback() {
         guard hasSession else { return }
+        journal("yield")
         pause()
         resumeAfterInterruption = false
         hasSession = false
@@ -230,6 +245,7 @@ final class KyroPodcastPlayer {
         case .failed:
             wantsPlayback = false
             state = .failed
+            journal("item_failed", item.error.map { ($0 as NSError).domain + ":\(($0 as NSError).code)" } ?? "")
             publishSystemMedia()
         default: break
         }
@@ -290,8 +306,9 @@ final class KyroPodcastPlayer {
         if clock.duration > 0 { clock.position = clock.duration }
         save(publish: true)
         if library.preferences.removeCompleted { KyroPodcastDownloads.shared.remove(current) }
-        if sleep.shouldPause(at: Date(), ended: true) { setSleep(0) }
-        else if let next = library.nextInQueue() { play(next); return }
+        if sleep.shouldPause(at: Date(), ended: true) { setSleep(0); journal("ended", "sleep") }
+        else if let next = library.nextInQueue() { journal("ended", "advance"); play(next); return }
+        else { journal("ended", "queue_empty") }
         publishSystemMedia()
     }
 
@@ -317,6 +334,7 @@ final class KyroPodcastPlayer {
                 let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                 MainActor.assumeIsolated {
                     guard let self, self.hasSession else { return }
+                    self.journal("interruption", type == AVAudioSession.InterruptionType.began.rawValue ? "began" : "ended options=\(options)")
                     if type == AVAudioSession.InterruptionType.began.rawValue {
                         self.resumeAfterInterruption = self.wantsPlayback
                         self.pause()
@@ -331,8 +349,21 @@ final class KyroPodcastPlayer {
                 let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 MainActor.assumeIsolated {
                     if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue, self?.hasSession == true {
+                        self?.journal("route_lost")
                         self?.pause()
                     }
+                }
+            },
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.hasSession else { return }
+                    self.journal("app_background", "advancing=\(self.isAdvancing)")
+                }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.hasSession else { return }
+                    self.journal("app_foreground", "advancing=\(self.isAdvancing)")
                 }
             }
         ]
@@ -340,8 +371,16 @@ final class KyroPodcastPlayer {
 
     private func bindSystemMedia() {
         if !systemMedia || !SharedNowPlayingArbiter.shared.isCurrentClaimant(self) {
-            SharedNowPlayingArbiter.shared.claim(self, suspend: { [weak self] in self?.clearCommands() },
-                restore: { [weak self] in self?.registerCommands(); self?.publishSystemMedia() })
+            SharedNowPlayingArbiter.shared.claim(self, suspend: { [weak self] in
+                    self?.clearCommands()
+                    self?.journal("media_suspended")
+                },
+                restore: { [weak self] in
+                    self?.registerCommands()
+                    self?.publishSystemMedia()
+                    self?.journal("media_restored")
+                })
+            journal("media_claimed")
             systemMedia = true
         }
         registerCommands()
@@ -349,6 +388,7 @@ final class KyroPodcastPlayer {
 
     private func unbindSystemMedia() {
         guard systemMedia else { return }
+        journal("media_released")
         systemMedia = false
         clearCommands()
         SharedNowPlayingArbiter.shared.releaseSharedCenters(self)
@@ -359,12 +399,15 @@ final class KyroPodcastPlayer {
         let center = MPRemoteCommandCenter.shared()
         func add(_ command: MPRemoteCommand, action: @escaping @MainActor (KyroPodcastPlayer, Double?) -> Void) {
             command.isEnabled = true
+            let name = Self.commandName(command)
             let token = command.addTarget { [weak self] event in
                 let position = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime
                 Task { @MainActor in
                     guard let self, self.hasSession, SharedNowPlayingArbiter.shared.isCurrentClaimant(self) else {
+                        KyroLifecycleJournal.record("podcast", "remote_ignored", name)
                         return
                     }
+                    self.journal("remote", name)
                     action(self, position)
                 }
                 return .success
@@ -380,12 +423,36 @@ final class KyroPodcastPlayer {
         add(center.changePlaybackPositionCommand) { player, position in
             if let position { player.seek(position) }
         }
+        // Headphone and car buttons send next/previous track. A podcast has no
+        // track list, so they skip by the configured intervals, as the skip
+        // buttons do. The Lock Screen keeps showing the skip buttons.
+        add(center.nextTrackCommand) { player, _ in player.skip(Double(player.library.preferences.forward)) }
+        add(center.previousTrackCommand) { player, _ in player.skip(-Double(player.library.preferences.back)) }
         updateSkipIntervals()
     }
 
     private func clearCommands() {
         for (command, token) in commands { command.removeTarget(token) }
         commands = []
+        // The shared arbiter does not disable previous track; never leave it
+        // enabled without a target for the next owner.
+        MPRemoteCommandCenter.shared().previousTrackCommand.isEnabled = false
+    }
+
+    private static func commandName(_ command: MPRemoteCommand) -> String {
+        let center = MPRemoteCommandCenter.shared()
+        switch command {
+        case center.playCommand: return "play"
+        case center.pauseCommand: return "pause"
+        case center.togglePlayPauseCommand: return "toggle"
+        case center.stopCommand: return "stop"
+        case center.skipForwardCommand: return "skip_forward"
+        case center.skipBackwardCommand: return "skip_back"
+        case center.changePlaybackPositionCommand: return "scrub"
+        case center.nextTrackCommand: return "next_track"
+        case center.previousTrackCommand: return "previous_track"
+        default: return "other"
+        }
     }
 
     private func updateSkipIntervals() {
