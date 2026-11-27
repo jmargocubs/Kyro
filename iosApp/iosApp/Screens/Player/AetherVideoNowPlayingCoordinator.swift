@@ -74,6 +74,10 @@ final class SharedNowPlayingArbiter {
         }
         claims.removeAll { $0.owner === owner }
         claims.append(Claim(owner: owner, suspend: suspend, restore: restore))
+        #if os(iOS)
+        // Build 143: which owner holds Lock Screen controls, for device evidence.
+        KyroLifecycleJournal.record("nowplaying", "claim", "owner=\(type(of: owner)) claims=\(claims.count)")
+        #endif
     }
 
     /// Whether `owner` is the newest claimant and so may register targets,
@@ -92,6 +96,8 @@ final class SharedNowPlayingArbiter {
     /// must re-enable every command its owner drives.
     func releaseSharedCenters(_ owner: AnyObject) {
         #if os(iOS)
+        KyroLifecycleJournal.record("nowplaying", "release",
+                                    "owner=\(type(of: owner)) current=\(isCurrentClaimant(owner)) claims=\(claims.count)")
         prune()
         if !isCurrentClaimant(owner) {
             // A suspended owner may stop while another source is playing.
