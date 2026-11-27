@@ -26,13 +26,56 @@ final class KyroPodcastChartsModel {
     private(set) var loadingCategory: PodcastCategory?
     private(set) var failed = false
     var category: PodcastCategory?
+    /// Build 142: Apple's Trending Episodes and network artwork.
+    private(set) var trending: [PodcastTrendingEpisode] = []
+    private(set) var networkArtwork: [String: URL] = [:]
+    private(set) var spotlight: [PodcastChartEntry] = []
 
     @ObservationIgnored private let charts: PodcastCharts
-    @ObservationIgnored let country: String
+    /// The discovery storefront (Build 142: chosen in Discover, default device region).
+    private(set) var country: String
 
     init(charts: PodcastCharts = .shared, country: String = Locale.current.region?.identifier ?? "US") {
         self.charts = charts
-        self.country = country
+        self.country = PodcastChartFeed.storefront(country)
+    }
+
+    /// A region change drops every region-specific result; cached copies for
+    /// the new storefront appear first, then fresh ones load.
+    func setCountry(_ code: String) {
+        let code = PodcastChartFeed.storefront(code)
+        guard code != country else { return }
+        country = code
+        top = nil
+        byCategory = [:]
+        trending = []
+        spotlight = []
+        failed = false
+    }
+
+    func loadTrending() async {
+        let country = country
+        if trending.isEmpty, let cached = await charts.cachedTrending(country: country, limit: 25) { trending = cached }
+        if let fresh = try? await charts.trending(country: country, limit: 25), !Task.isCancelled, country == self.country {
+            trending = fresh
+        }
+    }
+
+    func loadNetworkArtwork() async {
+        if networkArtwork.isEmpty, let cached = await charts.cachedNetworkArtwork() { networkArtwork = cached }
+        if let fresh = try? await charts.networkArtwork(), !Task.isCancelled { networkArtwork = fresh }
+    }
+
+    func loadSpotlight(_ collection: PodcastCollection) async {
+        let country = country
+        if spotlight.isEmpty, let cached = await charts.cachedCollection(collection, country: country) { spotlight = cached }
+        if let fresh = try? await charts.collection(collection, country: country), !Task.isCancelled, country == self.country {
+            spotlight = fresh
+        }
+    }
+
+    func subscriberShows() async throws -> [PodcastChartEntry] {
+        try await charts.subscriberShows(country: country, limit: Self.fullLimit)
     }
 
     func loadTop() async {
@@ -40,8 +83,9 @@ final class KyroPodcastChartsModel {
         loadingTop = top == nil
         defer { loadingTop = false }
         do {
+            let country = country
             let chart = try await charts.chart(category: nil, limit: Self.rowLimit, country: country)
-            if !Task.isCancelled { top = chart; failed = false }
+            if !Task.isCancelled, country == self.country { top = chart; failed = false }
         } catch {
             if !Task.isCancelled, top == nil { failed = true }
         }
@@ -54,7 +98,9 @@ final class KyroPodcastChartsModel {
         }
         loadingCategory = byCategory[category] == nil ? category : nil
         defer { if loadingCategory == category { loadingCategory = nil } }
-        if let chart = try? await charts.chart(category: category, limit: Self.rowLimit, country: country), !Task.isCancelled {
+        let country = country
+        if let chart = try? await charts.chart(category: category, limit: Self.rowLimit, country: country), !Task.isCancelled,
+           country == self.country {
             byCategory[category] = chart
         }
     }
@@ -162,6 +208,12 @@ private struct KyroEpisodeMeta: View {
 
     var body: some View {
         HStack(spacing: 5) {
+            if KyroPodcastPlaylists.shared.isNew(entry, progress: library.progress[entry.id]) {
+                Text("NEW").font(.caption2.weight(.heavy)).foregroundStyle(.white)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(KyroPodcastPalette.accent))
+                    .accessibilityLabel("New episode")
+            }
             if library.progress[entry.id]?.played == true {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(KyroPodcastPalette.accent).accessibilityLabel("Played")
             } else if (library.progress[entry.id]?.resumable ?? 0) == 0 {
@@ -259,7 +311,7 @@ struct KyroPodcastEpisodeMenuItems: View {
 
     var body: some View {
         Button("Play", systemImage: "play.fill") { player.play(entry) }
-        Button("Add to Queue", systemImage: "text.badge.plus") { library.enqueue(entry, currentID: player.current?.id) }
+        KyroPodcastQueueMenuItems(entry: entry)
         Button(library.saved.contains(entry.id) ? "Unsave Episode" : "Save Episode", systemImage: "bookmark") { library.toggleSaved(entry) }
         Button(library.progress[entry.id]?.played == true ? "Mark Unplayed" : "Mark Played", systemImage: "checkmark.circle") {
             library.mark(entry, played: library.progress[entry.id]?.played != true)
@@ -280,7 +332,11 @@ struct KyroPodcastDiscoverHome: View {
     let openFeedEntry: () -> Void
     @FocusState private var searchFocused: Bool
     @State private var fullChart: KyroPodcastFullChart.Selection?
+    @State private var choosingRegion = false
     private let library = KyroPodcastLibrary.shared
+    private let region = PodcastRegionStore.shared
+    private let quick = KyroPodcastQuickSubscribe.shared
+    private let spotlightCollection = PodcastCollections.spotlight()
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 28) {
@@ -291,19 +347,33 @@ struct KyroPodcastDiscoverHome: View {
                 featured
                 categories
                 if let category = charts.category { categoryShelf(category) }
-                popular
                 continueListening
+                newEpisodes
+                trending
+                popular
+                networks
+                collections
                 subscriptions
                 latest
                 if charts.failed && charts.top == nil {
                     Text("Apple Podcasts charts are unavailable right now. Search by title or add a public RSS feed.")
                         .font(.footnote).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20)
                 }
+                regionFooter
             }
         }
         .padding(.bottom, 24)
-        .task { await charts.loadTop() }
-        .task(id: charts.category) { if let category = charts.category { await charts.loadCategory(category) } }
+        .task(id: region.storefront) {
+            charts.setCountry(region.storefront)
+            await charts.loadTop()
+        }
+        .sheet(isPresented: $choosingRegion) { NavigationStack { KyroPodcastRegionPicker() } }
+        .alert("Subscription", isPresented: Binding(get: { quick.message != nil }, set: { if !$0 { quick.message = nil } })) {
+            Button("OK", role: .cancel) { quick.message = nil }
+        } message: { Text(quick.message ?? "") }
+        .task(id: "\(charts.category?.rawValue ?? "")-\(region.storefront)") {
+            if let category = charts.category { await charts.loadCategory(category) }
+        }
         .task(id: discovery.query) {
             // Debounced: typing pauses before Apple is asked, and each keystroke cancels the last wait.
             let term = discovery.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -397,6 +467,9 @@ struct KyroPodcastDiscoverHome: View {
                 LazyHStack(spacing: 14) {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { rank, entry in
                         KyroPodcastFeatureCard(entry: entry, rank: rank + 1, busy: false) { open(entry) }
+                            .overlay(alignment: .topTrailing) {
+                                KyroPodcastSubscribeButton(request: entry.openingRequest).padding(6)
+                            }
                             .containerRelativeFrame(.horizontal) { width, _ in max(260, width - 40) }
                     }
                 }
@@ -414,7 +487,7 @@ struct KyroPodcastDiscoverHome: View {
 
     private var categories: some View {
         VStack(alignment: .leading, spacing: 12) {
-            KyroPodcastShelfHeader(title: "Browse by Category")
+            KyroPodcastShelfHeader(title: "Browse by Category", caption: "Apple Podcasts genre charts")
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHGrid(rows: [GridItem(.fixed(44), spacing: 10), GridItem(.fixed(44))], spacing: 10) {
                     ForEach(PodcastCategory.allCases) { category in
@@ -466,9 +539,12 @@ struct KyroPodcastDiscoverHome: View {
         let entries = charts.top?.entries ?? []
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                KyroPodcastShelfHeader(title: "Popular Podcasts", caption: "Apple Podcasts Top Shows",
+                KyroPodcastShelfHeader(title: "Popular in \(region.name)", caption: "Apple Podcasts Top Shows",
                                        seeAll: { fullChart = .init(category: nil) })
-                chartShelf(entries)
+                KyroPodcastRankedColumns(items: entries.prefix(20).map(KyroPodcastRankedItem.init)) {
+                    searchFocused = false
+                    discovery.open($0.request)
+                }
             }
         }
     }
@@ -477,10 +553,7 @@ struct KyroPodcastDiscoverHome: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 14) {
                 ForEach(entries) { entry in
-                    Button { open(entry) } label: {
-                        KyroPodcastShowTile(title: entry.title, subtitle: entry.creator, artwork: entry.artwork)
-                    }
-                    .buttonStyle(.plain)
+                    KyroPodcastSubscribableTile(request: entry.openingRequest, subtitle: entry.creator) { open(entry) }
                 }
             }
             .padding(.horizontal, 20)
@@ -513,6 +586,7 @@ struct KyroPodcastDiscoverHome: View {
     @ViewBuilder
     private var subscriptions: some View {
         let shows = Array(library.shows.reversed().prefix(20))
+        let newCounts = Dictionary(grouping: KyroPodcastEpisodePool.newEntries(), by: \.episode.showID).mapValues(\.count)
         if !shows.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 KyroPodcastShelfHeader(title: "Subscriptions", seeAll: showLibrary)
@@ -520,7 +594,8 @@ struct KyroPodcastDiscoverHome: View {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(shows) { show in
                             NavigationLink { KyroPodcastShowView(initialShow: show, needsPageShelf: true) } label: {
-                                KyroPodcastShowTile(title: show.title, subtitle: "", artwork: show.artwork, size: 112, badge: true)
+                                KyroPodcastShowTile(title: show.title, subtitle: newCounts[show.id].map { "\($0) new" } ?? "",
+                                                    artwork: show.artwork, size: 112, badge: true)
                             }
                             .buttonStyle(.plain)
                         }
@@ -529,6 +604,131 @@ struct KyroPodcastDiscoverHome: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var newEpisodes: some View {
+        let entries = KyroPodcastEpisodePool.newEntries(limit: 50)
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                NavigationLink { KyroPodcastFilterPage(filter: .new) } label: {
+                    KyroPodcastShelfHeader(title: "New Episodes", caption: "\(entries.count) since you subscribed")
+                        .overlay(alignment: .trailing) {
+                            Image(systemName: "chevron.right").foregroundStyle(KyroSignature.secondary).padding(.trailing, 20)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows all new episodes")
+                LazyVStack(spacing: 10) {
+                    ForEach(entries.prefix(3)) { KyroPodcastEpisodeCard(entry: $0) }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    /// Present while empty so the lazy stack still starts its load.
+    @ViewBuilder
+    private var trending: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !charts.trending.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    NavigationLink { KyroPodcastTrendingPage() } label: {
+                        KyroPodcastShelfHeader(title: "Trending", caption: "Apple Podcasts Trending Episodes")
+                            .overlay(alignment: .trailing) {
+                                Text("See All").font(.subheadline.weight(.semibold)).foregroundStyle(KyroSignature.secondary)
+                                    .padding(.trailing, 20)
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("See All Trending Episodes")
+                    KyroPodcastRankedColumns(items: charts.trending.prefix(20).map(KyroPodcastRankedItem.init)) {
+                        searchFocused = false
+                        discovery.open($0.request)
+                    }
+                }
+            }
+        }
+        .frame(minHeight: 1)
+        .task(id: region.storefront) { await charts.loadTrending() }
+    }
+
+    private var networks: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink { KyroPodcastNetworkDirectory(artwork: charts.networkArtwork) } label: {
+                KyroPodcastShelfHeader(title: "Networks", caption: "Publishers on Apple Podcasts")
+                    .overlay(alignment: .trailing) {
+                        Text("See All").font(.subheadline.weight(.semibold)).foregroundStyle(KyroSignature.secondary)
+                            .padding(.trailing, 20)
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("See All Networks")
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 8) {
+                    ForEach(PodcastNetworkCatalog.all.prefix(12)) { network in
+                        NavigationLink {
+                            KyroPodcastNetworkPage(network: network, artwork: charts.networkArtwork[network.flagship])
+                        } label: {
+                            KyroPodcastNetworkBadge(network: network, artwork: charts.networkArtwork[network.flagship])
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+        .task { await charts.loadNetworkArtwork() }
+    }
+
+    private var collections: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            KyroPodcastShelfHeader(title: "Kyro Collections", caption: "Curated themes built from Apple Podcasts genre charts")
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(PodcastCollections.all) { collection in
+                        NavigationLink { KyroPodcastCollectionPage(collection: collection) } label: {
+                            KyroPodcastCollectionCard(collection: collection)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                if !charts.spotlight.isEmpty {
+                    NavigationLink { KyroPodcastCollectionPage(collection: spotlightCollection) } label: {
+                        KyroPodcastShelfHeader(title: "Today’s Collection: \(spotlightCollection.title)",
+                                               caption: "Kyro Collection · " + spotlightCollection.attribution)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    chartShelf(Array(charts.spotlight.prefix(15)))
+                }
+            }
+            .frame(minHeight: 1)
+            .task(id: region.storefront) { await charts.loadSpotlight(spotlightCollection) }
+        }
+    }
+
+    private var regionFooter: some View {
+        VStack(spacing: 8) {
+            Text("Discovery Region").font(.footnote.weight(.semibold)).foregroundStyle(KyroModernStyle.secondary)
+            Button { choosingRegion = true } label: {
+                Text("\(PodcastRegion.flag(region.storefront))  \(region.name)")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18).frame(minHeight: 44)
+                    .background { KyroControlSurface(cornerRadius: 22) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Discovery region, \(region.name)")
+            .accessibilityHint("Changes the Apple Podcasts storefront for charts and search")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
     }
 
     @ViewBuilder
@@ -643,33 +843,46 @@ struct KyroPodcastFullChart: View {
     let selection: Selection
     let charts: KyroPodcastChartsModel
     @Environment(\.nowPlayingShelfCoversPushedPages) private var shelfCoversPushedPages
+    /// Build 142: the overall chart can switch to Apple's Top Subscriber Shows.
+    enum Ranking: String, CaseIterable { case top = "Top Shows", subscribers = "Top Subscriber Shows" }
+    @State private var ranking = Ranking.top
     @State private var chart: PodcastChart?
     @State private var failed = false
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 10) {
+                if selection.category == nil {
+                    Picker("Chart", selection: $ranking) {
+                        ForEach(Ranking.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("Apple Podcasts · \(PodcastRegion.name(charts.country))")
+                        .font(.caption).foregroundStyle(KyroModernStyle.tertiary).frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let chart {
                     ForEach(Array(chart.entries.enumerated()), id: \.element.id) { index, entry in
-                        NavigationLink {
-                            KyroPodcastOpeningPage(request: entry.openingRequest)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(KyroModernStyle.secondary)
-                                    .frame(width: 30)
-                                KyroPodcastArtwork(url: entry.artwork, size: 60, decodeSize: 120)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                    Text(entry.creator).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
+                        HStack(spacing: 4) {
+                            NavigationLink {
+                                KyroPodcastOpeningPage(request: entry.openingRequest)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(KyroModernStyle.secondary)
+                                        .frame(width: 30)
+                                    KyroPodcastArtwork(url: entry.artwork, size: 60, decodeSize: 120)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(entry.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                        Text(entry.creator).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
                                 }
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                .contentShape(Rectangle())
                             }
-                            .padding(10)
-                            .background(KyroModernStyle.card(cornerRadius: 14))
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            KyroPodcastSubscribeButton(request: entry.openingRequest)
                         }
-                        .buttonStyle(.plain)
+                        .padding(10)
+                        .background(KyroModernStyle.card(cornerRadius: 14))
                     }
                 } else if failed {
                     Text("This chart is unavailable right now.").foregroundStyle(KyroModernStyle.secondary).padding(.top, 40)
@@ -682,14 +895,23 @@ struct KyroPodcastFullChart: View {
         }
         .siloPageBackground()
         .environment(\.colorScheme, .dark)
-        .navigationTitle(selection.category.map { "Top \($0.title)" } ?? "Top Podcasts")
+        .navigationTitle(selection.category.map { "Top \($0.title)" } ?? "Popular in \(PodcastRegion.name(charts.country))")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !shelfCoversPushedPages { KyroRadioPageNowPlayingBar() }
         }
-        .task {
-            do { chart = try await charts.full(selection.category) } catch { failed = chart == nil }
+        .task(id: ranking) {
+            chart = nil
+            failed = false
+            do {
+                if ranking == .subscribers, selection.category == nil {
+                    let entries = try await charts.subscriberShows()
+                    chart = PodcastChart(key: "subscriber", fetched: Date(), entries: entries)
+                } else {
+                    chart = try await charts.full(selection.category)
+                }
+            } catch { if !Task.isCancelled { failed = chart == nil } }
         }
     }
 }
@@ -698,11 +920,12 @@ struct KyroPodcastFullChart: View {
 
 struct KyroPodcastLibraryHome: View {
     enum Shelf: String, CaseIterable, Identifiable {
-        case shows = "Shows", latest = "Latest", saved = "Saved", downloads = "Downloads", history = "History"
+        case shows = "Shows", new = "New", latest = "Latest", saved = "Saved", downloads = "Downloads", history = "History"
         var id: String { rawValue }
         var symbol: String {
             switch self {
             case .shows: "square.grid.2x2"
+            case .new: "sparkles"
             case .latest: "clock.badge"
             case .saved: "bookmark"
             case .downloads: "arrow.down.circle"
@@ -751,6 +974,7 @@ struct KyroPodcastLibraryHome: View {
             if let message { Text(message).font(.footnote).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20) }
             switch shelf {
             case .shows: shows
+            case .new: newShelf
             case .latest: episodes(library.latest(), empty: "Subscribe to a podcast to see its latest episodes.")
             case .saved: episodes(savedEntries, empty: "Save episodes from their menus or the player.")
             case .downloads: downloadsShelf
@@ -891,6 +1115,16 @@ struct KyroPodcastLibraryHome: View {
             LazyVStack(spacing: 10) { ForEach(entries) { KyroPodcastEpisodeCard(entry: $0) } }
                 .padding(.horizontal, 20)
         }
+    }
+
+    @ViewBuilder
+    private var newShelf: some View {
+        let entries = KyroPodcastEpisodePool.newEntries()
+        if !entries.isEmpty {
+            Button("Mark All Seen") { KyroPodcastPlaylists.shared.markSeen(library.shows.map(\.id)) }
+                .font(.subheadline.weight(.semibold)).padding(.horizontal, 20)
+        }
+        episodes(entries, empty: "New releases from your subscriptions appear here after their feeds refresh.")
     }
 
     @ViewBuilder
