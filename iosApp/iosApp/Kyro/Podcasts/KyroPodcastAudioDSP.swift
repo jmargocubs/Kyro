@@ -68,6 +68,21 @@ struct PodcastAudioMeter: Equatable, Sendable {
     var peak: Float = 0              // last block output peak
 }
 
+/// Build 146: what the audio processor is doing right now, from runtime facts
+/// rather than the switches alone.
+enum PodcastAudioStatus: Equatable, Sendable {
+    case disabled, waiting, active, unsupported
+
+    /// `supported` is false for HLS, or when the processor couldn't attach.
+    /// `processedRecently` means audio passed through it moments ago.
+    init(enabled: Bool, hasEpisode: Bool, supported: Bool, playing: Bool, processedRecently: Bool) {
+        if !enabled { self = .disabled }
+        else if !hasEpisode { self = .waiting }
+        else if !supported { self = .unsupported }
+        else { self = playing && processedRecently ? .active : .waiting }
+    }
+}
+
 /// The DSP chain for one stream. Not thread-safe by design: one audio thread owns it.
 final class PodcastAudioProcessor {
     let sampleRate: Double

@@ -25,10 +25,14 @@ enum KyroPodcastAutoplayController {
         engine().next(after: entry)
     }
 
+    /// The episode predictions follow: the last queued one, else the current one.
+    static var anchor: PodcastEntry? {
+        KyroPodcastLibrary.shared.queue.entries.last ?? KyroPodcastPlayer.shared.current
+    }
+
     /// Predictions shown in Up Next, after the manual queue.
     static func upcoming(count: Int = 3) -> [PodcastAutoplayChoice] {
-        let library = KyroPodcastLibrary.shared
-        guard let anchor = library.queue.entries.last ?? KyroPodcastPlayer.shared.current else { return [] }
+        guard let anchor else { return [] }
         return engine().upcoming(after: anchor, count: count)
     }
 }

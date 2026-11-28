@@ -1,4 +1,5 @@
 #if os(iOS) || KYRO_PODCAST_HOST_TESTS
+import CryptoKit
 import Foundation
 import Observation
 
@@ -9,8 +10,10 @@ import Observation
 // 1. Chapters inside the audio file (they travel with that exact audio).
 // 2. Podcasting 2.0 chapters JSON from the feed, only when every chapter fits
 //    inside the episode's actual duration.
-// 3. Segments the listener marked, tied to the duration of the audio version
-//    they were marked on, so a re-cut file with new dynamic ads never reuses them.
+// 3. Segments the listener marked. Build 146: skipped automatically only on
+//    audio known to be the same: the identical downloaded file, or the playback
+//    they were marked in. A matching duration alone only offers a Skip button,
+//    because replaced dynamic ads can keep the length.
 // Plus per-show intro and outro lengths.
 
 enum PodcastSegmentKind: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -146,9 +149,37 @@ struct PodcastSkipNotice: Equatable, Identifiable, Sendable {
     var segmentID: String?
     /// Media seconds skipped.
     var saved: Double
+    /// An unverified mark: nothing was skipped, and the button skips to `undo`.
+    var offer = false
+}
+
+/// Ad, sponsor and promotion segments skipped since Kyro opened.
+struct PodcastSkipTally: Equatable, Sendable {
+    var chapters = 0
+    var marked = 0
+    var undone = 0
+
+    mutating func skipped(_ source: PodcastSegmentSource) {
+        if source == .manual { marked += 1 } else { chapters += 1 }
+    }
 }
 
 // MARK: - Manual segments
+
+enum PodcastMarkTrust: Equatable, Sendable { case verified, unverified, otherVersion }
+
+enum PodcastAudioIdentity {
+    /// SHA-256 of a downloaded file, read in 1 MB pieces. Call off the main thread.
+    static func fingerprint(file: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        var hash = SHA256()
+        do {
+            while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { hash.update(data: data) }
+        } catch { return nil }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
 
 struct PodcastMarkedSegment: Codable, Equatable, Identifiable, Sendable {
     var id: UUID = UUID()
@@ -157,11 +188,25 @@ struct PodcastMarkedSegment: Codable, Equatable, Identifiable, Sendable {
     var kind: PodcastSegmentKind = .ad
     /// The duration of the audio version the segment was marked on.
     var versionDuration: Double
+    /// Content fingerprint of the downloaded file it was marked or confirmed
+    /// on; nil for marks made on a stream and for Build 145 marks.
+    var audioID: String?
 
     static let versionTolerance = 1.5
 
+    /// Same length: necessary, but not proof of the same audio.
     func matches(duration: Double) -> Bool {
         duration > 0 && abs(duration - versionDuration) <= Self.versionTolerance
+    }
+
+    /// Whether this mark may be applied to the playing audio. `current` is the
+    /// playing file's fingerprint (nil for streams); `session` holds marks made
+    /// during this playback.
+    func trust(duration: Double, current: String?, session: Set<UUID>) -> PodcastMarkTrust {
+        guard matches(duration: duration) else { return .otherVersion }
+        if session.contains(id) { return .verified }
+        guard let audioID, let current else { return .unverified }
+        return audioID == current ? .verified : .otherVersion
     }
 
     var segment: PodcastSkipSegment {
@@ -184,26 +229,36 @@ final class KyroPodcastSegmentStore {
         marked = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: [PodcastMarkedSegment]].self, from: $0) } ?? [:]
     }
 
-    /// Segments marked on this exact audio version.
+    /// Marks made on audio of this length. Only `trust` says which may skip.
     func segments(for episodeID: String, duration: Double) -> [PodcastMarkedSegment] {
         (marked[episodeID] ?? []).filter { $0.matches(duration: duration) }
     }
 
-    /// Segments marked on a different version (shown, never skipped).
+    /// Marks made on audio of a different length (counted, never skipped).
     func otherVersions(for episodeID: String, duration: Double) -> [PodcastMarkedSegment] {
         (marked[episodeID] ?? []).filter { !$0.matches(duration: duration) }
     }
 
     @discardableResult
-    func add(episodeID: String, start: Double, end: Double, duration: Double, kind: PodcastSegmentKind = .ad) -> Bool {
+    func add(episodeID: String, start: Double, end: Double, duration: Double, kind: PodcastSegmentKind = .ad,
+             id: UUID = UUID(), audioID: String? = nil) -> Bool {
         let lower = max(0, min(start, end)), upper = min(duration, max(start, end))
         guard duration > 0, upper - lower >= 2, upper - lower <= PodcastChapterClassifier.maximumLength,
               (marked[episodeID]?.count ?? 0) < Self.maxPerEpisode else { return false }
         if marked[episodeID] == nil, marked.count >= Self.maxEpisodes, let any = marked.keys.sorted().first { marked[any] = nil }
-        marked[episodeID, default: []].append(.init(start: lower, end: upper, kind: kind, versionDuration: duration))
+        marked[episodeID, default: []].append(.init(id: id, start: lower, end: upper, kind: kind,
+                                                    versionDuration: duration, audioID: audioID))
         marked[episodeID]?.sort { $0.start < $1.start }
         persist()
         return true
+    }
+
+    /// Ties a mark to a downloaded file the listener marked or confirmed it on.
+    func verify(episodeID: String, id: UUID, audioID: String) {
+        guard let index = marked[episodeID]?.firstIndex(where: { $0.id == id }),
+              marked[episodeID]?[index].audioID != audioID else { return }
+        marked[episodeID]?[index].audioID = audioID
+        persist()
     }
 
     func update(episodeID: String, id: UUID, start: Double, end: Double) {

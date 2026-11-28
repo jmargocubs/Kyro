@@ -201,24 +201,14 @@ struct KyroPodcastShowTile: View {
     }
 }
 
-/// Played, progress and download state for an episode, in one line.
+/// Listening status, date, length, saved and download state, in one line.
 private struct KyroEpisodeMeta: View {
     let entry: PodcastEntry
     private let library = KyroPodcastLibrary.shared
 
     var body: some View {
         HStack(spacing: 5) {
-            if KyroPodcastPlaylists.shared.isNew(entry, progress: library.progress[entry.id]) {
-                Text("NEW").font(.caption2.weight(.heavy)).foregroundStyle(.white)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Capsule().fill(KyroPodcastPalette.accent))
-                    .accessibilityLabel("New episode")
-            }
-            if library.progress[entry.id]?.played == true {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(KyroPodcastPalette.accent).accessibilityLabel("Played")
-            } else if (library.progress[entry.id]?.resumable ?? 0) == 0 {
-                Circle().fill(KyroPodcastPalette.accent).frame(width: 7, height: 7).accessibilityLabel("Unplayed")
-            }
+            KyroPodcastStatusBadge(entry: entry)
             if let date = entry.episode.published { Text(date, format: .dateTime.month(.abbreviated).day()) }
             if let duration = entry.episode.duration, duration > 0 {
                 Text("·"); Text(KyroModernStyle.time(duration))
@@ -251,9 +241,7 @@ struct KyroPodcastEpisodeCard: View {
                         Text(entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                         Text(entry.showTitle).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
                         KyroEpisodeMeta(entry: entry)
-                        if let progress = library.progress[entry.id], progress.resumable > 0 {
-                            ProgressView(value: progress.fraction).tint(KyroPodcastPalette.accent).accessibilityLabel("Listening progress")
-                        }
+                        KyroPodcastStatusProgress(entry: entry)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -299,7 +287,6 @@ struct KyroPodcastDiscoverHome: View {
     let openFeedEntry: () -> Void
     @FocusState private var searchFocused: Bool
     @State private var fullChart: KyroPodcastFullChart.Selection?
-    @State private var choosingRegion = false
     private let library = KyroPodcastLibrary.shared
     private let region = PodcastRegionStore.shared
     private let quick = KyroPodcastQuickSubscribe.shared
@@ -353,7 +340,6 @@ struct KyroPodcastDiscoverHome: View {
             // Build 144: only when Featured or Popular is shown.
             if needsTopChart { await charts.loadTop() }
         }
-        .sheet(isPresented: $choosingRegion) { NavigationStack { KyroPodcastRegionPicker() } }
         .alert("Subscription", isPresented: Binding(get: { quick.message != nil }, set: { if !$0 { quick.message = nil } })) {
             Button("OK", role: .cancel) { quick.message = nil }
         } message: { Text(quick.message ?? "") }
@@ -705,21 +691,19 @@ struct KyroPodcastDiscoverHome: View {
         }
     }
 
+    /// Build 146: read-only. The region is changed in Podcast Settings.
     private var regionFooter: some View {
-        VStack(spacing: 8) {
-            Text("Discovery Region").font(.footnote.weight(.semibold)).foregroundStyle(KyroModernStyle.secondary)
-            Button { choosingRegion = true } label: {
-                Text("\(PodcastRegion.flag(region.storefront))  \(region.name)")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 18).frame(minHeight: 44)
-                    .background { KyroControlSurface(cornerRadius: 22) }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Discovery region, \(region.name)")
-            .accessibilityHint("Changes the Apple Podcasts storefront for charts and search")
+        VStack(spacing: 4) {
+            Text("\(PodcastRegion.flag(region.storefront))  Discovery Region: \(region.name)")
+                .font(.footnote.weight(.semibold)).foregroundStyle(KyroModernStyle.secondary)
+            Text("Change it in Podcast Settings, under Appearance & Discover.")
+                .font(.caption).foregroundStyle(KyroModernStyle.tertiary)
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
         .padding(.top, 8)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -839,10 +823,8 @@ private struct KyroPodcastFeatureCard: View {
 /// An episode in progress. The body opens details; the button resumes.
 private struct KyroPodcastContinueCard: View {
     let entry: PodcastEntry
-    private let library = KyroPodcastLibrary.shared
 
     var body: some View {
-        let progress = library.progress[entry.id]
         HStack(spacing: 8) {
             KyroPodcastEpisodeLink(entry: entry) {
                 HStack(spacing: 12) {
@@ -850,10 +832,7 @@ private struct KyroPodcastContinueCard: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                         Text(entry.showTitle).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
-                        if let progress {
-                            ProgressView(value: progress.fraction).tint(KyroPodcastPalette.accent)
-                            Text(remaining(progress)).font(.caption2.monospacedDigit()).foregroundStyle(KyroModernStyle.tertiary)
-                        }
+                        KyroPodcastStatusProgress(entry: entry)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -864,11 +843,6 @@ private struct KyroPodcastContinueCard: View {
         .frame(width: 300)
         .background(KyroModernStyle.card(cornerRadius: 16))
         .contextMenu { KyroPodcastEpisodeMenuItems(entry: entry) }
-    }
-
-    private func remaining(_ progress: PodcastProgress) -> String {
-        guard progress.duration > 0 else { return KyroModernStyle.time(progress.position) + " played" }
-        return KyroModernStyle.time(max(0, progress.duration - progress.position)) + " left"
     }
 }
 
@@ -1047,10 +1021,12 @@ struct KyroPodcastLibraryHome: View {
                             Text(item.subtitle).font(.caption).foregroundStyle(KyroModernStyle.secondary)
                         }
                         Spacer()
-                        if let badge = badge(item) {
+                        if item == .latest {
+                            KyroPodcastNewReleasesCount()
+                        } else if let badge = badge(item) {
                             Text(badge).font(.caption.weight(.bold).monospacedDigit())
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(Capsule().fill(item == .latest ? KyroPodcastPalette.accent : KyroPodcastPalette.chip))
+                                .background(Capsule().fill(KyroPodcastPalette.chip))
                         }
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(KyroModernStyle.tertiary)
                     }
@@ -1072,13 +1048,12 @@ struct KyroPodcastLibraryHome: View {
     private func badge(_ shelf: Shelf) -> String? {
         let count: Int
         switch shelf {
-        case .latest, .new: count = KyroPodcastEpisodePool.newEntries(limit: 99).count
         case .downloads: count = downloads.completed.count
         case .saved: count = library.saved.count
         case .playlists: count = KyroPodcastPlaylists.shared.playlists.count
         default: return nil
         }
-        return count > 0 ? (shelf == .latest ? "\(count) new" : "\(count)") : nil
+        return count > 0 ? "\(count)" : nil
     }
 
     // MARK: Your Shows
@@ -1191,11 +1166,30 @@ struct KyroPodcastLibraryHome: View {
     }
 }
 
+/// Episodes left in New Releases. Its own view, so typing in the show search
+/// doesn't recount; listening progress changes update it at once.
+private struct KyroPodcastNewReleasesCount: View {
+    private let library = KyroPodcastLibrary.shared
+
+    var body: some View {
+        let count = library.newReleases().count
+        if count > 0 {
+            Text("\(count)").font(.caption.weight(.bold).monospacedDigit())
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Capsule().fill(KyroPodcastPalette.accent))
+                .accessibilityLabel("\(count) episodes to listen")
+        }
+    }
+}
+
 /// One Library destination, pushed from the overview.
 struct KyroPodcastLibraryPage: View {
     let shelf: KyroPodcastLibraryHome.Shelf
     @Environment(\.nowPlayingShelfCoversPushedPages) private var shelfCoversPushedPages
     @State private var confirmClear = false
+    /// Build 146: details are pushed by the page, so they stay open when
+    /// finishing or marking an episode removes its row.
+    @State private var openedEpisode: PodcastEntry?
     private let library = KyroPodcastLibrary.shared
     private let downloads = KyroPodcastDownloads.shared
 
@@ -1204,7 +1198,9 @@ struct KyroPodcastLibraryPage: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 switch shelf {
                 case .playlists: KyroPodcastPlaylistsHome()
-                default: episodePage.padding(.horizontal, 20)
+                default:
+                    episodePage.padding(.horizontal, 20)
+                        .environment(\.kyroPodcastEpisodeOpener, KyroPodcastEpisodeOpener { openedEpisode = $0 })
                 }
             }
             .padding(.top, 8)
@@ -1215,6 +1211,7 @@ struct KyroPodcastLibraryPage: View {
         .siloPageBackground()
         .environment(\.colorScheme, .dark)
         .navigationTitle(shelf.title).navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $openedEpisode) { KyroPodcastEpisodeDetailPage(entry: $0) }
         .toolbar(.visible, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) { if !shelfCoversPushedPages { KyroRadioPageNowPlayingBar() } }
         .confirmationDialog("Clear podcast listening history?", isPresented: $confirmClear) {
@@ -1235,7 +1232,9 @@ struct KyroPodcastLibraryPage: View {
                         .font(.subheadline.weight(.semibold))
                 }
             }
-            episodes(library.latest(), empty: "Subscribe to a podcast to see its latest episodes.")
+            episodes(library.newReleases(),
+                     empty: library.cachedLatestCount(upTo: 1) == 0 ? "Subscribe to a podcast to see its latest episodes."
+                         : "You’re all caught up. Finished episodes leave New Releases.")
         case .continueListening:
             episodes(library.continuing(), empty: "Episodes you have started appear here.")
         case .downloads:
