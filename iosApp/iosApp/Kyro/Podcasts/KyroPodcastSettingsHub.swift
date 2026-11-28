@@ -397,6 +397,15 @@ struct KyroPodcastAppearanceSettingsSections: View {
         } message: {
             Text("Shows marked Not Interested can appear again. This does not change your library or listening activity.")
         }
+        Section {
+            Toggle("Show Listening Data in Widgets", isOn: Binding(get: { KyroWidgetPublisher.shared.enabled },
+                                                                  set: KyroWidgetPublisher.shared.setEnabled))
+        } header: {
+            Text("Home Screen Widgets")
+        } footer: {
+            Text("Off by default. Personal widgets require shared-container signing and Automatic profile selection. Lock Screen widgets only show launch shortcuts.")
+        }
+        .kyroSettingsRowSurface()
     }
 }
 

@@ -220,6 +220,7 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
     func clearHistory() { history = []; saveHistory() }
 
     private func saveHistory() {
+        KyroWidgetPublisher.shared.invalidateRadio()
         if let data = try? JSONEncoder().encode(history) { defaults.set(data, forKey: KyroIPTVHistoryEntry.key) }
     }
 
@@ -249,6 +250,7 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
         preferences = next
         preferences.save(to: defaults)
         revision &+= 1
+        KyroWidgetPublisher.shared.invalidateRadio(visibilityChange: true)
     }
 
     func setEnabled(_ enabled: Bool) { update { $0.enabled = enabled } }

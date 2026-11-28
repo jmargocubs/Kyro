@@ -212,7 +212,18 @@ struct ContentView: View {
         .onChange(of: currentDeepLinkIdentity) { _, _ in
             playDeepLinkTask?.cancel()
             playDeepLinkTask = nil
+            #if os(iOS)
+            KyroWidgetPublisher.shared.setAuthorized(false)
+            updateWidgetAuthorization()
+            #endif
         }
+        #if os(iOS)
+        .onChange(of: isAuthenticatedAppVisible, initial: true) { _, _ in updateWidgetAuthorization() }
+        .onChange(of: launchPreferences.behavior) { _, _ in updateWidgetAuthorization() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { updateWidgetAuthorization() } }
+        .onChange(of: LiveTVService.shared.favoriteChannelIDs) { _, _ in KyroWidgetPublisher.shared.invalidateRadio() }
+        .onChange(of: LiveTVService.shared.channelCatalogRevision) { _, _ in KyroWidgetPublisher.shared.invalidateRadio(visibilityChange: true) }
+        #endif
         .onAppear {
             drainIncomingDeepLink()
             // Reachability recovery edge for a sticky update-required verdict
@@ -1056,6 +1067,17 @@ struct ContentView: View {
             return
         }
         #if os(iOS)
+        if url.scheme == "kyro", url.host == "widget" {
+            guard let route = KyroWidgetRoute(url) else { return }
+            guard router.authState == .authenticated, !launchPreferences.requiresSelectionAfterBackground() else {
+                // Never replay a playback instruction after a profile challenge.
+                if case .open = route { pendingDeepLink = url }
+                if case .collection = route { pendingDeepLink = url }
+                return
+            }
+            handleWidgetRoute(route, revision: revision)
+            return
+        }
         // A notification from another server or profile does not navigate,
         // whichever branch below its link would take. A link held for
         // profile selection is decided again for the profile chosen.
@@ -1207,6 +1229,77 @@ struct ContentView: View {
         let serverId: String?
         let profileId: String?
     }
+
+    #if os(iOS)
+    private func updateWidgetAuthorization() {
+        let allowed = isAuthenticatedAppVisible && launchPreferences.behavior == .automatic
+            && !launchPreferences.requiresSelectionAfterBackground()
+        KyroWidgetPublisher.shared.setAuthorized(allowed)
+        if !allowed {
+            KyroPodcastBrowsing.shared.widgetEpisode = nil
+            KyroRadioBrowsing.shared.widgetCollection = nil
+        }
+    }
+
+    private func handleWidgetRoute(_ route: KyroWidgetRoute, revision: UInt) {
+        let publisher = KyroWidgetPublisher.shared
+        let podcasts = KyroPodcastBrowsing.shared
+        let radio = KyroRadioBrowsing.shared
+        let personal = publisher.enabled && isAuthenticatedAppVisible && launchPreferences.behavior == .automatic
+        switch route {
+        case .open(let kind):
+            switch kind {
+            case .continueListening, .newReleases, .statistics, .upNext:
+                podcasts.widgetEpisode = nil
+                podcasts.section = kind == .upNext ? .upNext : .library
+                if kind != .upNext {
+                    podcasts.libraryShelf = kind == .statistics ? .statistics : (kind == .newReleases ? .new : .continueListening)
+                }
+                KyroAudioDestination.podcasts.open(router: router)
+            case .radio, .favorites, .recentRadio:
+                radio.section = kind == .favorites ? .library : (kind == .recentRadio ? .history : .discover)
+                radio.libraryText = ""
+                KyroAudioDestination.radio.open(router: router)
+            }
+        case .collection(let id):
+            guard let collection = KyroMusicCollection(rawValue: id) else { return }
+            radio.section = .discover
+            radio.widgetCollection = collection
+            KyroAudioDestination.radio.open(router: router)
+        case .episode(let id):
+            handleWidgetRoute(.open(.newReleases), revision: revision)
+            guard personal, let entry = KyroPodcastEpisodePool.newEntries().first(where: { KyroWidgetPublisher.token($0.id) == id }) else { return }
+            podcasts.widgetEpisode = entry
+        case .resume(let id):
+            handleWidgetRoute(.open(.continueListening), revision: revision)
+            guard personal, let entry = KyroWidgetPublisher.continuing(), KyroWidgetPublisher.token(entry.id) == id else { return }
+            let player = KyroPodcastPlayer.shared
+            if player.current?.id == entry.id, player.state == .playing || player.state == .loading { return }
+            player.play(entry)
+        case .station(let id):
+            guard personal else { return }
+            let identity = currentDeepLinkIdentity
+            let player = KyroRadioPlayer.shared
+            let podcast = KyroPodcastPlayer.shared
+            let stationID = player.station?.id, stationState = player.state
+            let episodeID = podcast.current?.id, episodeState = podcast.state
+            playDeepLinkTask = Task { @MainActor in
+                let rows = await KyroWidgetPublisher.radioRows()
+                guard canCompletePlayDeepLink(revision: revision, identity: identity),
+                      publisher.enabled, launchPreferences.behavior == .automatic,
+                      !launchPreferences.requiresSelectionAfterBackground(),
+                      stationID == player.station?.id, stationState == player.state,
+                      episodeID == podcast.current?.id, episodeState == podcast.state else { return }
+                handleWidgetRoute(.open(.radio), revision: revision)
+                guard let station = (rows.favorites.prefix(4) + rows.recent.prefix(4)).first(where: {
+                    KyroWidgetPublisher.token($0.id) == id
+                }), KyroWidgetPublisher.isVisible(station) else { return }
+                if player.station?.id == station.id, player.state == .paused { player.resume() }
+                else { player.play(station) }
+            }
+        }
+    }
+    #endif
 
     private var currentDeepLinkIdentity: DeepLinkIdentity {
         DeepLinkIdentity(
@@ -2830,11 +2923,8 @@ struct MainTabView: View {
     @State private var kyroNavigation = KyroGlobalNavigationStore.shared
     /// Scroll state per global destination, shared by the shell's one header (`KyroAppHeader`).
     @State private var kyroShellScrollStates = KyroShellScrollStates()
-    @State private var radioBrowsingSlot = LazyModel<KyroRadioBrowsing>()
-    @State private var podcastBrowsingSlot = LazyModel<KyroPodcastBrowsing>()
-
-    private func radioBrowsing() -> KyroRadioBrowsing { radioBrowsingSlot.value { KyroRadioBrowsing() } }
-    private func podcastBrowsing() -> KyroPodcastBrowsing { podcastBrowsingSlot.value { KyroPodcastBrowsing() } }
+    private func radioBrowsing() -> KyroRadioBrowsing { .shared }
+    private func podcastBrowsing() -> KyroPodcastBrowsing { .shared }
     #endif
     @State private var uiCustomization = UICustomizationPreferences.shared
     /// The local audiobook opt-in is a final visibility gate even when a

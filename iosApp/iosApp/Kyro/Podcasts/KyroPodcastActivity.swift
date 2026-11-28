@@ -310,6 +310,9 @@ final class PodcastActivityStore: @unchecked Sendable {
         queue.async {
             self.pending.merge(batch)
             try? self.withDatabase { try self.writePending($0) }
+            #if os(iOS)
+            Task { @MainActor in KyroWidgetPublisher.shared.invalidate() }
+            #endif
         }
     }
 
@@ -367,6 +370,9 @@ final class PodcastActivityStore: @unchecked Sendable {
                 self.pending = PodcastActivityBatch()
             }
         }
+        #if os(iOS)
+        await KyroWidgetPublisher.shared.invalidate()
+        #endif
     }
 
     /// Discover reads a bounded window of committed measurements. It does not

@@ -27,6 +27,8 @@ extension KyroAudioDestination {
 
 @MainActor @Observable
 final class KyroRadioBrowsing {
+    static let shared = KyroRadioBrowsing()
+    var widgetCollection: KyroMusicCollection?
     var section: KyroRadioView.Section = .discover
     let discover = KyroRadioDiscoverModel()
     var discoverText = ""
@@ -153,6 +155,11 @@ struct KyroRadioView: View {
         .tint(KyroTheme.accentInk)
         .onAppear { discover.loadIfNeeded(library.preferences.discoveryQuery) }
         .onChange(of: section) { _, _ in searchFocused = false }
+        .onChange(of: browsing.widgetCollection, initial: true) { _, value in
+            guard let value else { return }
+            browsing.widgetCollection = nil
+            directoryLink = .collection(value)
+        }
         .onChange(of: library.preferences.discoveryQuery) { old, new in
             if discover.query == old { discover.update(new) }
         }

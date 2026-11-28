@@ -494,6 +494,7 @@ final class KyroPodcastPlayer {
         generation = UUID()
         let expected = generation
         current = entry
+        KyroWidgetPublisher.shared.invalidate()
         activityEpisode = PodcastActivityEpisode(entry)
         hasSession = true
         didReachEnd = false

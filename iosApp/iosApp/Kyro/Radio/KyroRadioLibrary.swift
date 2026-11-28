@@ -204,6 +204,9 @@ final class KyroRadioLibrary {
     }
 
     private func save(_ stations: [KyroRadioSavedStation], _ key: String) {
+        #if os(iOS)
+        KyroWidgetPublisher.shared.invalidateRadio()
+        #endif
         guard let data = try? JSONEncoder().encode(stations) else { return }
         defaults.set(data, forKey: key)
     }

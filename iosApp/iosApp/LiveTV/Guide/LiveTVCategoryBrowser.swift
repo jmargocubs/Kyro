@@ -37,7 +37,13 @@ struct LiveTVCategoryPreferences: Codable, Equatable {
         defaults.set(grouping.rawValue, forKey: Self.groupingKey)
         guard let providerID else { return }
         guard let data = try? JSONEncoder().encode(self) else { return }
+        #if os(iOS)
+        let visibilityChanged = Self.load(providerID: providerID, from: defaults).hidden != hidden
+        #endif
         defaults.set(data, forKey: Self.providerKey(providerID))
+        #if os(iOS)
+        if visibilityChanged { Task { @MainActor in KyroWidgetPublisher.shared.invalidateRadio(visibilityChange: true) } }
+        #endif
     }
     mutating func togglePin(_ name: String) {
         if let index = pinned.firstIndex(of: name) { pinned.remove(at: index) } else { pinned.append(name) }
