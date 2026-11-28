@@ -220,7 +220,20 @@ struct ContentView: View {
         #if os(iOS)
         .onChange(of: isAuthenticatedAppVisible, initial: true) { _, _ in updateWidgetAuthorization() }
         .onChange(of: launchPreferences.behavior) { _, _ in updateWidgetAuthorization() }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { updateWidgetAuthorization() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                updateWidgetAuthorization()
+                if pendingDeepLink?.host == KyroShortcutTicket.host { drainPendingDeepLinkIfReady() }
+            }
+        }
+        .onChange(of: router.authState) { _, state in
+            if state != .loading, state != .authenticated, let url = pendingDeepLink,
+               let ticket = KyroShortcutInbox.shared.ticket(for: url), !ticket.command.navigationOnly {
+                KyroShortcutInbox.shared.consume(ticket)
+                pendingDeepLink = nil
+            }
+        }
+        .modifier(KyroShortcutFeedback())
         .onChange(of: LiveTVService.shared.favoriteChannelIDs) { _, _ in KyroWidgetPublisher.shared.invalidateRadio() }
         .onChange(of: LiveTVService.shared.channelCatalogRevision) { _, _ in KyroWidgetPublisher.shared.invalidateRadio(visibilityChange: true) }
         #endif
@@ -1067,6 +1080,10 @@ struct ContentView: View {
             return
         }
         #if os(iOS)
+        if url.scheme == "kyro", url.host == KyroShortcutTicket.host {
+            handleShortcutTicket(url, revision: revision)
+            return
+        }
         if url.scheme == "kyro", url.host == "widget" {
             guard let route = KyroWidgetRoute(url) else { return }
             guard router.authState == .authenticated, !launchPreferences.requiresSelectionAfterBackground() else {
@@ -1235,9 +1252,84 @@ struct ContentView: View {
         let allowed = isAuthenticatedAppVisible && launchPreferences.behavior == .automatic
             && !launchPreferences.requiresSelectionAfterBackground()
         KyroWidgetPublisher.shared.setAuthorized(allowed)
+        KyroShortcutInbox.shared.updateAccess(scope: isAuthenticatedAppVisible ? shortcutScope : nil,
+                                              choicesAllowed: allowed)
         if !allowed {
             KyroPodcastBrowsing.shared.widgetEpisode = nil
             KyroRadioBrowsing.shared.widgetCollection = nil
+        }
+    }
+
+    private var shortcutScope: String? {
+        KyroShortcutInbox.identity(server: serverRegistry.activeServerId, profile: serverRegistry.activeProfileId)
+    }
+
+    private func handleShortcutTicket(_ url: URL, revision: UInt) {
+        let inbox = KyroShortcutInbox.shared
+        guard let ticket = inbox.ticket(for: url) else { return }
+        let authenticated = router.authState == .authenticated
+        let needsSelection = launchPreferences.requiresSelectionAfterBackground()
+        if !authenticated || needsSelection {
+            if ticket.command.navigationOnly { pendingDeepLink = url }
+            else { inbox.consume(ticket) }
+            return
+        }
+        if scenePhase != .active { pendingDeepLink = url; return }
+        inbox.consume(ticket)
+        guard ticket.mayRun(in: shortcutScope, authenticated: authenticated, requiresSelection: needsSelection) else {
+            inbox.problem = "Open Kyro with your profile first, then run the shortcut again."
+            return
+        }
+        if case .open(let destination) = ticket.command {
+            openShortcutDestination(destination, revision: revision)
+            return
+        }
+        let identity = currentDeepLinkIdentity
+        playDeepLinkTask = Task { @MainActor in
+            @MainActor func stillAllowed() -> Bool {
+                canCompletePlayDeepLink(revision: revision, identity: identity) && scenePhase == .active
+                    && !launchPreferences.requiresSelectionAfterBackground()
+            }
+            let failure = await KyroShortcutPlayback.run(ticket.command, stillAllowed: stillAllowed)
+            if stillAllowed(), let failure { inbox.problem = failure }
+        }
+    }
+
+    private func openShortcutDestination(_ destination: KyroShortcutDestination, revision: UInt) {
+        func open(_ root: KyroGlobalDestination, fallback: Route) {
+            if KyroUnifiedNavigation.isActive, KyroGlobalNavigationStore.shared.selectIfTab(root) {
+                router.popToRoot()
+            } else if router.visiblePushedRoutes.last != fallback { router.navigate(to: fallback) }
+        }
+        switch destination {
+        case .home, .continueWatching:
+            if destination == .continueWatching { KyroShortcutInbox.shared.requestContinueWatching() }
+            open(.home, fallback: .secondaryDestination(.app(.home)))
+        case .movies: open(.movies, fallback: .secondaryDestination(.libraryCategory(.movies)))
+        case .series: open(.series, fallback: .secondaryDestination(.libraryCategory(.series)))
+        case .sports: open(.sports, fallback: .secondaryDestination(.sports))
+        case .favorites: open(.favorites, fallback: .favorites)
+        case .liveTV, .guide:
+            if destination == .guide { KyroShortcutInbox.shared.requestGuide() }
+            open(.liveTV, fallback: .liveTV)
+        case .podcasts, .podcastLibrary:
+            let podcasts = KyroPodcastBrowsing.shared
+            podcasts.widgetEpisode = nil
+            podcasts.section = destination == .podcasts ? .discover : .library
+            if destination == .podcastLibrary { podcasts.libraryShelf = .shows }
+            KyroAudioDestination.podcasts.open(router: router)
+        case .newReleases: handleWidgetRoute(.open(.newReleases), revision: revision)
+        case .upNext: handleWidgetRoute(.open(.upNext), revision: revision)
+        case .statistics: handleWidgetRoute(.open(.statistics), revision: revision)
+        case .radio, .internetRadio:
+            let radio = KyroRadioBrowsing.shared
+            radio.sourceScope = destination == .internetRadio ? .internetRadio : .all
+            radio.discoverText = ""
+            if destination == .internetRadio { KyroShortcutInbox.shared.requestInternetRadio() }
+            handleWidgetRoute(.open(.radio), revision: revision)
+        case .siriusXM: handleWidgetRoute(.collection("siriusXM"), revision: revision)
+        case .musicChoice: handleWidgetRoute(.collection("musicChoice"), revision: revision)
+        case .stingray: handleWidgetRoute(.collection("stingray"), revision: revision)
         }
     }
 

@@ -67,6 +67,14 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
 
+    #if os(iOS)
+    private func openShortcutContinueWatching() {
+        guard let section = viewModel.sections.first(where: HomeFeed.isResume),
+              KyroShortcutInbox.shared.takeContinueWatching() else { return }
+        router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home)))
+    }
+    #endif
+
     private var observesWatchState: Bool {
         guard scenePhase == .active, router.path.isEmpty, router.presentedPlayer == nil else { return false }
         #if os(iOS)
@@ -275,6 +283,10 @@ struct HomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .homeSectionsShouldRefresh)) { _ in
             scheduleWatchStateRefresh()
         }
+        #if os(iOS)
+        .onChange(of: KyroShortcutInbox.shared.continueRequest, initial: true) { _, _ in openShortcutContinueWatching() }
+        .onChange(of: viewModel.sections.first(where: HomeFeed.isResume)?.id) { _, _ in openShortcutContinueWatching() }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: .titleMarkedNotInterested)) { note in
             guard let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String else { return }
             viewModel.removeNotInterested(contentId: contentId)

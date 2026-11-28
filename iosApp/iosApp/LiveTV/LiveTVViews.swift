@@ -358,6 +358,11 @@ struct LiveTVView: View {
             prepareBrowse()
             service.presentation.surfaceAppeared(.list)
         }
+        #if os(iOS)
+        .onChange(of: KyroShortcutInbox.shared.guideRequest, initial: true) { _, _ in
+            if KyroShortcutInbox.shared.takeGuide() { navigate(to: .guide) }
+        }
+        #endif
         .onDisappear {
             // A tab stays alive while another tab shows, and Home stays beneath its own pushed
             // Categories or browser. Saving or cancelling there re-renders the hidden list (and

@@ -109,13 +109,14 @@ final class KyroWidgetPublisher {
               subtitle: station.iptv == nil ? "Internet Radio" : "IPTV Music", artwork: art(station.favicon))
     }
 
-    static func radioRows() async -> (favorites: [KyroRadioStation], recent: [KyroRadioStation]) {
+    static func radioRows(favoritesPerSource: Int = 6, recentLimit: Int = 8) async -> (favorites: [KyroRadioStation], recent: [KyroRadioStation]) {
         let radio = KyroRadioLibrary.shared
         let music = KyroIPTVMusicLibrary.shared
         let iptv = await music.favoriteStations().filter { isVisible($0) }
         guard !Task.isCancelled else { return ([], []) }
-        let entries = Array(music.history.prefix(12))
-        var history = radio.history.prefix(12).map { ($0.date, $0.station) }
+        let historyLimit = max(12, recentLimit)
+        let entries = Array(music.history.prefix(historyLimit))
+        var history = radio.history.prefix(historyLimit).map { ($0.date, $0.station) }
         for (provider, rows) in Dictionary(grouping: entries, by: \.providerID) {
             let channels = await LiveTVService.shared.musicChannels(providerID: provider, ids: rows.map(\.channelID))
             for channel in channels {
@@ -127,12 +128,12 @@ final class KyroWidgetPublisher {
         }
         // Alternate sources when both have favorites, rather than hiding IPTV
         // favorites whenever there are already enough Internet Radio stations.
-        let internet = radio.favorites.prefix(6).map(\.station)
-        let other = Array(iptv.prefix(6))
-        let favorites = (0..<6).flatMap { i in
+        let internet = radio.favorites.prefix(favoritesPerSource).map(\.station)
+        let other = Array(iptv.prefix(favoritesPerSource))
+        let favorites = (0..<max(internet.count, other.count)).flatMap { i in
             [internet.indices.contains(i) ? internet[i] : nil, other.indices.contains(i) ? other[i] : nil].compactMap { $0 }
         }
-        return (favorites, history.sorted { $0.0 > $1.0 }.prefix(8).map { $0.1 })
+        return (favorites, history.sorted { $0.0 > $1.0 }.prefix(recentLimit).map { $0.1 })
     }
 
     static func isVisible(_ station: KyroRadioStation) -> Bool {

@@ -8,6 +8,9 @@ import AppIntents
 /// `ShowInAppSearchResultsIntent` directly. The protocol already runs the
 /// intent in the app's foreground process.
 struct SearchInSiloIntent: ShowInAppSearchResultsIntent {
+    #if os(iOS)
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    #endif
     static let title: LocalizedStringResource = "shell.searchIntent.title"
     static let description = IntentDescription("shell.searchIntent.description")
     static let searchScopes: [StringSearchScope] = [.general, .movies, .tv]
@@ -36,6 +39,18 @@ struct SiloAppShortcuts: AppShortcutsProvider {
             shortTitle: "shell.searchIntent.shortTitle",
             systemImageName: "magnifyingglass"
         )
+        #if os(iOS)
+        AppShortcut(intent: ResumeKyroPodcastIntent(), phrases: ["Resume my podcast in \(.applicationName)"],
+                    shortTitle: "Resume Podcast", systemImageName: "headphones")
+        AppShortcut(intent: ResumeKyroRadioIntent(), phrases: ["Play radio in \(.applicationName)"],
+                    shortTitle: "Resume Radio", systemImageName: "radio")
+        AppShortcut(intent: OpenKyroSportsIntent(), phrases: ["Open sports in \(.applicationName)"],
+                    shortTitle: "Open Sports", systemImageName: "trophy")
+        AppShortcut(intent: OpenKyroNewReleasesIntent(), phrases: ["Show new podcasts in \(.applicationName)"],
+                    shortTitle: "New Podcasts", systemImageName: "sparkles")
+        AppShortcut(intent: OpenKyroGuideIntent(), phrases: ["Open TV guide in \(.applicationName)"],
+                    shortTitle: "TV Guide", systemImageName: "calendar")
+        #endif
     }
 }
 #endif
