@@ -12,7 +12,8 @@ struct PodcastPreferences: Codable, Equatable, Sendable {
     var removeCompleted = false
     var sleepMinutes = 0 // zero off, -1 at episode end
 
-    static let speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+    /// Build 145: finer steps. Earlier stored values all remain valid.
+    static let speeds = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.7, 1.75, 1.8, 1.9, 2, 2.25, 2.5, 2.75, 3]
     static let skips = [10, 15, 30, 45, 60]
     static let refreshIntervals = [0, 6, 12, 24, 48]
     static let sleepOptions = [0, 15, 30, 45, 60, 90, -1]

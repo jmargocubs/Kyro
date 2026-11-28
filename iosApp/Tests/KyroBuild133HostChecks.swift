@@ -290,7 +290,8 @@ enum KyroBuild133HostChecks {
         let cassette = try source("Kyro/Podcasts/KyroPodcastCassette.swift")
         let radio = try source("Kyro/Radio/KyroRadioTurntable.swift")
         let radioViews = try source("Kyro/Radio/KyroRadioViews.swift")
-        let settings = try source("Kyro/Podcasts/KyroPodcastBrowser.swift")
+        // Build 145: Podcast Settings moved to the unified settings hub.
+        let settings = try source("Kyro/Podcasts/KyroPodcastSettingsHub.swift")
         require(cassette.contains("select: library.selectTheme") && settings.contains("select: library.selectTheme") &&
                 radio.contains("select: appearance.select"), "theme selection writes appearance directly, not playback")
         require(cassette.components(separatedBy: "player.clock").count == 3 &&

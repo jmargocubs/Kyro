@@ -230,7 +230,9 @@ enum KyroBuild135HostChecks {
         for library in ["Shows", "Latest", "Saved", "Downloads", "History"] {
             check(discover.contains("\"\(library)\""), "Library has \(library)")
         }
-        check(discover.contains("PodcastOPML.write(library.shows)") && discover.contains("library.importFeeds(feeds)"),
+        // Build 145: OPML moved to Podcast Settings › Import & Export.
+        let hub = try source("Podcasts/KyroPodcastSettingsHub.swift")
+        check(hub.contains("PodcastOPML.write(library.shows)") && hub.contains("library.importFeeds(feeds)"),
               "OPML import and export stay")
         check(browser.contains("case discover = \"Discover\", library = \"Library\", upNext = \"Up Next\"") && browser.contains("KyroPodcastSectionBar(selection: $browsing.section)"),
               "the dedicated Podcasts page has Discover and Library")

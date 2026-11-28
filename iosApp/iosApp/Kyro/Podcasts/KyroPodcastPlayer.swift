@@ -54,8 +54,210 @@ final class KyroPodcastPlayer {
     @ObservationIgnored private var hasReadyItem = false
     @ObservationIgnored private var didStartListening = false
     @ObservationIgnored private var startedAutomatically = false
+    // Build 145: audio processing and skipping.
+    /// Ad, sponsor and promotion segments for the current audio version.
+    private(set) var skipSegments: [PodcastSkipSegment] = []
+    /// A brief "Skipped" message with Undo.
+    private(set) var skipNotice: PodcastSkipNotice?
+    /// Whether the current item runs through the audio processor.
+    private(set) var audioProcessing = false
+    /// Start of an ad segment being marked, if any.
+    private(set) var markStart: Double?
+    @ObservationIgnored private var audioContext = PodcastAudioTapContext()
+    @ObservationIgnored private var audioMixAttached = false
+    @ObservationIgnored private var trimmer = PodcastSilenceTrimmer()
+    @ObservationIgnored private var trimTimer: DispatchSourceTimer?
+    @ObservationIgnored private var trimLast = Date()
+    @ObservationIgnored private var appliedRate: Double = 0
+    @ObservationIgnored private var pendingSaved = 0.0
+    @ObservationIgnored private var lastSavedFlush = Date()
+    @ObservationIgnored private var suppressedSegments: Set<String> = []
+    @ObservationIgnored private var outroSuppressed = false
+    @ObservationIgnored private var segmentsTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var automaticFailures = 0
     static let maxAutomaticFailures = 3
+
+    // MARK: Build 145 audio processing
+
+    private var showID: String? { current?.episode.showID }
+    var audioProfile: PodcastAudioProfile { KyroPodcastAutomation.shared.audioProfile(for: showID) }
+    var skipPolicy: PodcastSkipPolicy { KyroPodcastAutomation.shared.skipPolicy(for: showID) }
+
+    /// Applies the current profile to the playing item. Attaches the tap the
+    /// first time processing is needed; never rebuilds the player.
+    func applyAudioSettings() {
+        guard let item = engine.currentItem, let asset = item.asset as? AVURLAsset else { return }
+        let profile = audioProfile
+        audioContext.parameters = .init(voiceBoost: profile.voiceBoost, normalize: profile.normalize,
+                                        meterSilence: profile.trimSilence != .off)
+        if profile.needsTap, !audioMixAttached, PodcastAudioTap.supports(asset.url) {
+            audioMixAttached = true
+            let expected = generation
+            let context = audioContext
+            Task { [weak self] in
+                guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+                      let mix = PodcastAudioTap.audioMix(for: track, context: context) else {
+                    self?.journal("audio_tap", "unavailable")
+                    return
+                }
+                guard let self, self.generation == expected, self.engine.currentItem === item else { return }
+                item.audioMix = mix
+                self.audioProcessing = true
+                self.journal("audio_tap", "attached voice=\(profile.voiceBoost) normalize=\(profile.normalize) trim=\(profile.trimSilence.rawValue)")
+            }
+        }
+        if profile.trimSilence != .off, wantsPlayback { startTrimTimer() } else { stopTrimTimer() }
+    }
+
+    /// Whether processing works for an address: HLS playlists are not tapped.
+    func audioProcessingSupported(for entry: PodcastEntry) -> Bool {
+        let url = KyroPodcastDownloads.shared.localURL(for: entry) ?? entry.episode.media
+        return PodcastAudioTap.supports(url)
+    }
+
+    /// Ten checks a second, only while Trim Silence is on and audio plays.
+    private func startTrimTimer() {
+        guard trimTimer == nil else { return }
+        trimLast = Date()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.1, repeating: 0.1, leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.trimTick() } }
+        timer.resume()
+        trimTimer = timer
+    }
+
+    private func stopTrimTimer() {
+        trimTimer?.cancel()
+        trimTimer = nil
+        trimmer.reset()
+        if appliedRate != 0, wantsPlayback, hasReadyItem, !clock.seeking { engine.rate = Float(effectiveSpeed) }
+        appliedRate = 0
+    }
+
+    private func trimTick() {
+        let now = Date()
+        let elapsed = now.timeIntervalSince(trimLast)
+        trimLast = now
+        guard wantsPlayback, hasReadyItem, !clock.seeking, isAdvancing, audioProcessing else { return }
+        let base = effectiveSpeed
+        let rate = trimmer.rate(mode: audioProfile.trimSilence, baseSpeed: base, silentFor: audioContext.meter.silentFor)
+        let before = trimmer.savedSeconds
+        trimmer.account(elapsed: elapsed, rate: appliedRate == 0 ? base : appliedRate, baseSpeed: base)
+        pendingSaved += trimmer.savedSeconds - before
+        if rate != (appliedRate == 0 ? base : appliedRate) {
+            appliedRate = rate
+            engine.rate = Float(rate)
+            publishSystemMedia()
+        }
+        if now.timeIntervalSince(lastSavedFlush) > 180 { flushSaved() }
+    }
+
+    private func flushSaved() {
+        lastSavedFlush = Date()
+        guard pendingSaved > 0.5 else { return }
+        KyroPodcastAutomation.shared.addTimeSaved(pendingSaved)
+        pendingSaved = 0
+    }
+
+    // MARK: Build 145 skipping
+
+    /// Chapters inside the file, the feed's chapters JSON when it fits this
+    /// audio, and segments the listener marked on this audio version.
+    private func loadSegments(_ expected: UUID) {
+        guard let current, let asset = engine.currentItem?.asset else { return }
+        let duration = clock.duration
+        let chaptersURL = current.episode.chaptersURL
+        let manual = KyroPodcastSegmentStore.shared.segments(for: current.id, duration: duration).map(\.segment)
+        skipSegments = manual
+        segmentsTask?.cancel()
+        segmentsTask = Task { [weak self] in
+            var chapters: [PodcastSkipSegment] = []
+            if let groups = try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: Locale.preferredLanguages) {
+                var embedded: [PodcastChapterClassifier.Chapter] = []
+                for group in groups.prefix(300) {
+                    let start = group.timeRange.start.seconds, end = group.timeRange.end.seconds
+                    guard start.isFinite else { continue }
+                    let item = group.items.first { $0.commonKey == .commonKeyTitle }
+                    let title = (try? await item?.load(.stringValue)).flatMap { $0 } ?? ""
+                    embedded.append(.init(start: start, title: title, end: end.isFinite ? end : nil))
+                }
+                chapters = PodcastChapterClassifier.segments(embedded, duration: duration, source: .embeddedChapter)
+            }
+            if chapters.isEmpty, let chaptersURL,
+               let list = try? await PodcastFeedService.shared.chapters(at: chaptersURL) {
+                let feed = list.map { PodcastChapterClassifier.Chapter(start: $0.startTime, title: $0.title ?? "", end: nil) }
+                chapters = PodcastChapterClassifier.segments(feed, duration: duration, source: .feedChapter)
+            }
+            guard let self, !Task.isCancelled, self.generation == expected else { return }
+            self.skipSegments = (manual + chapters).sorted { $0.start < $1.start }
+        }
+    }
+
+    func reloadMarkedSegments() {
+        guard let current else { return }
+        let manual = KyroPodcastSegmentStore.shared.segments(for: current.id, duration: clock.duration).map(\.segment)
+        skipSegments = (skipSegments.filter { $0.source != .manual } + manual).sorted { $0.start < $1.start }
+    }
+
+    private func checkSkips(_ position: Double) {
+        switch skipPolicy.action(at: position, duration: clock.duration, segments: skipSegments,
+                                 suppressed: suppressedSegments, outroSuppressed: outroSuppressed) {
+        case .none: return
+        case .skip(let segment):
+            // Each segment is skipped once per playback; Undo or a manual seek
+            // into it keeps it audible, so the player never loops.
+            suppressedSegments.insert(segment.id)
+            pendingSaved += max(0, segment.end - position) / max(0.5, effectiveSpeed)
+            journal("skip", "\(segment.source.rawValue) \(segment.kind.rawValue) \(Int(segment.length))s")
+            seekReady(segment.end)
+            showNotice(.init(title: "Skipped \(segment.kind.noticeTitle)", undo: segment.start, segmentID: segment.id,
+                             saved: segment.end - position))
+        case .finish:
+            outroSuppressed = true
+            pendingSaved += max(0, clock.duration - position) / max(0.5, effectiveSpeed)
+            journal("skip", "outro")
+            engine.pause()
+            ended()
+        }
+    }
+
+    private func showNotice(_ notice: PodcastSkipNotice) {
+        skipNotice = notice
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, self?.skipNotice?.id == notice.id else { return }
+            self?.skipNotice = nil
+        }
+    }
+
+    /// Returns to the skipped audio and keeps it audible this time.
+    func undoSkip() {
+        guard let notice = skipNotice, hasReadyItem else { return }
+        if let id = notice.segmentID { suppressedSegments.insert(id) }
+        pendingSaved = max(0, pendingSaved - notice.saved / max(0.5, effectiveSpeed))
+        skipNotice = nil
+        seekReady(notice.undo)
+    }
+
+    func dismissNotice() { skipNotice = nil }
+
+    // Marking an ad by hand: start, then end, at the current position.
+    func markAdStart() { guard hasReadyItem else { return }; markStart = clock.position }
+    func cancelMark() { markStart = nil }
+
+    @discardableResult
+    func markAdEnd() -> Bool {
+        guard let start = markStart, let current, clock.duration > 0 else { return false }
+        markStart = nil
+        let saved = KyroPodcastSegmentStore.shared.add(episodeID: current.id, start: start, end: clock.position, duration: clock.duration)
+        if saved { reloadMarkedSegments() }
+        return saved
+    }
+
+    var currentDuration: Double { clock.duration }
+    var currentPosition: Double { clock.position }
 
     /// Build 143: device evidence for Background and Lock Screen reports. One
     /// line per transition (never per tick) in the existing lifecycle journal.
@@ -100,9 +302,15 @@ final class KyroPodcastPlayer {
         clock.position = PodcastProgress.clamped(initialPosition, duration: clock.duration)
         clock.seeking = false
         library.removeFromQueue(entry.id)
-        let item = AVPlayerItem(url: url)
+        let asset = AVURLAsset(url: url)
+        let item = AVPlayerItem(asset: asset)
+        // Pitch-preserving speed (unchanged since Build 133).
         item.audioTimePitchAlgorithm = .timeDomain
+        audioContext = PodcastAudioTapContext()
+        audioMixAttached = false
+        audioProcessing = false
         engine.replaceCurrentItem(with: item)
+        applyAudioSettings()
         transportObservation = engine.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self, self.generation == expected else { return }
@@ -160,12 +368,20 @@ final class KyroPodcastPlayer {
         }
         bindSystemMedia()
         state = hasReadyItem ? .playing : .loading
+        appliedRate = 0
         if hasReadyItem, !clock.seeking { engine.playImmediately(atRate: Float(effectiveSpeed)) }
+        if audioProfile.trimSilence != .off { startTrimTimer() }
         publishSystemMedia()
     }
 
-    func pause() {
+    func pause() { pause(reason: "user") }
+
+    /// Build 145: every pause records its cause for device diagnosis.
+    func pause(reason: String) {
         guard current != nil, state != .failed else { return }
+        if wantsPlayback { journal("pause", "reason=\(reason)") }
+        flushSaved()
+        stopTrimTimer()
         wantsPlayback = false
         engine.pause()
         isAdvancing = false
@@ -191,8 +407,13 @@ final class KyroPodcastPlayer {
         }
     }
 
+    /// A listener's seek. Seeking into a segment or the outro means they
+    /// want to hear it, so it is not skipped again this time.
     func seek(_ seconds: Double) {
         guard hasReadyItem, clock.duration > 0, !didReachEnd else { return }
+        suppressedSegments.formUnion(PodcastSkipPolicy.suppressedBySeek(to: seconds, segments: skipSegments))
+        let policy = skipPolicy
+        if policy.outro > 0, seconds >= clock.duration - policy.outro { outroSuppressed = true }
         seekReady(seconds)
     }
 
@@ -210,6 +431,8 @@ final class KyroPodcastPlayer {
 
     /// Re-applies speed and skip intervals after a show setting changes.
     func applyShowPreferences() {
+        appliedRate = 0
+        applyAudioSettings()
         if wantsPlayback, hasReadyItem, !clock.seeking { engine.rate = Float(effectiveSpeed) }
         if systemMedia, SharedNowPlayingArbiter.shared.isCurrentClaimant(self) {
             updateSkipIntervals()
@@ -223,6 +446,7 @@ final class KyroPodcastPlayer {
         library.updatePreferences(preferences)
         guard old != library.preferences else { return }
         if wantsPlayback, hasReadyItem, !clock.seeking, oldSpeed != effectiveSpeed {
+            appliedRate = 0
             engine.rate = Float(effectiveSpeed)
         }
         if systemMedia, SharedNowPlayingArbiter.shared.isCurrentClaimant(self) {
@@ -242,7 +466,7 @@ final class KyroPodcastPlayer {
         }
     }
 
-    private func expireSleep() { setSleep(0); pause() }
+    private func expireSleep() { setSleep(0); pause(reason: "sleep") }
 
     private func yieldPlayback() {
         guard hasSession else { return }
@@ -263,7 +487,13 @@ final class KyroPodcastPlayer {
             hasReadyItem = true
             automaticFailures = 0
             updateDuration(item.duration.seconds)
-            if initialPosition > 0 {
+            loadSegments(expected)
+            // Build 145: a fresh start (not a resume) begins after the show's intro.
+            if let intro = skipPolicy.startPosition(resume: initialPosition, duration: clock.duration) {
+                let from = initialPosition
+                seekReady(intro)
+                showNotice(.init(title: "Skipped Intro", undo: from, segmentID: nil, saved: intro - from))
+            } else if initialPosition > 0 {
                 seekReady(initialPosition)
             } else if wantsPlayback {
                 state = .playing
@@ -318,7 +548,8 @@ final class KyroPodcastPlayer {
         let position = PodcastProgress.clamped(time, duration: clock.duration)
         if clock.position != position { clock.position = position }
         if wantsPlayback && abs(clock.position - lastSavedPosition) >= 15 { save(publish: false) }
-        if sleep.shouldPause(at: Date()) { expireSleep() }
+        if sleep.shouldPause(at: Date()) { expireSleep(); return }
+        if wantsPlayback { checkSkips(position) }
     }
 
     private func updateDuration(_ duration: Double) {
@@ -367,6 +598,13 @@ final class KyroPodcastPlayer {
     }
 
     private func disposeItem() {
+        flushSaved()
+        stopTrimTimer()
+        segmentsTask?.cancel()
+        skipSegments = []
+        suppressedSegments = []
+        outroSuppressed = false
+        markStart = nil
         artworkTask?.cancel()
         artwork = nil
         isAdvancing = false
@@ -391,7 +629,7 @@ final class KyroPodcastPlayer {
                     self.journal("interruption", type == AVAudioSession.InterruptionType.began.rawValue ? "began" : "ended options=\(options)")
                     if type == AVAudioSession.InterruptionType.began.rawValue {
                         self.resumeAfterInterruption = self.wantsPlayback
-                        self.pause()
+                        self.pause(reason: "interruption")
                     } else {
                         let pending = self.resumeAfterInterruption
                         self.resumeAfterInterruption = false
@@ -404,7 +642,7 @@ final class KyroPodcastPlayer {
                 MainActor.assumeIsolated {
                     if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue, self?.hasSession == true {
                         self?.journal("route_lost")
-                        self?.pause()
+                        self?.pause(reason: "route_lost")
                     }
                 }
             },
@@ -469,7 +707,7 @@ final class KyroPodcastPlayer {
             commands.append((command, token))
         }
         add(center.playCommand) { player, _ in player.resume() }
-        add(center.pauseCommand) { player, _ in player.pause() }
+        add(center.pauseCommand) { player, _ in player.pause(reason: "remote") }
         add(center.togglePlayPauseCommand) { player, _ in player.toggle() }
         add(center.stopCommand) { player, _ in player.stop() }
         add(center.skipBackwardCommand) { player, _ in player.skip(-Double(player.effectiveBack)) }

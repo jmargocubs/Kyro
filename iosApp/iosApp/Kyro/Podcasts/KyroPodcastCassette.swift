@@ -8,6 +8,8 @@ struct KyroPodcastPresentation: ViewModifier {
     private let notifications = KyroPodcastNotificationRouter.shared
     func body(content: Content) -> some View {
         content
+        // Build 145: skip notices above the mini-player when the player is closed.
+        .overlay(alignment: .bottom) { KyroPodcastSkipNoticeView(hiddenWhilePlayerOpen: true).padding(.bottom, 150) }
         // Build 144: a tapped new-episode notification opens its details.
         .sheet(item: Binding(get: { notifications.pending }, set: { notifications.pending = $0 })) { entry in
             NavigationStack {
@@ -29,6 +31,8 @@ struct KyroPodcastPresentation: ViewModifier {
                         KyroPodcastCassettePlayer(entry: entry, player: player)
                     }
                 }
+                .overlay(alignment: .bottom) { KyroPodcastSkipNoticeView().padding(.bottom, 24) }
+                .animation(.snappy, value: player.skipNotice)
                 .presentationDetents([.large]).presentationDragIndicator(.visible)
             }
         }
@@ -507,6 +511,9 @@ private struct KyroCassetteControls: View {
                           systemImage: library.saved.contains(entry.id) ? "bookmark.fill" : "bookmark")
                         .labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: 44)
                 }
+                // Build 145: Audio Effects, in the vintage deck's own colors.
+                KyroPodcastAudioEffectsButton(tint: palette.controlIcon, accent: palette.isModern ? palette.edgeGlow : palette.lamp, size: 20)
+                    .frame(maxWidth: .infinity)
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(palette.controlIcon)
