@@ -366,6 +366,8 @@ struct KyroPodcastModernPlayer: View {
                 player.skip(Double(forward))
             }
             Spacer()
+            // Build 145: one compact Audio Effects control.
+            KyroPodcastAudioEffectsButton()
             Menu {
                 ForEach(PodcastPreferences.sleepOptions, id: \.self) { minutes in
                     Button(KyroPodcastSettings.sleepLabel(minutes)) { player.setSleep(minutes) }
@@ -451,6 +453,7 @@ private struct KyroPodcastModernTimeline: View {
         let value = min(max(0, draft ?? clock.position), max(duration, 1))
         VStack(spacing: 6) {
             KyroModernScrubber(value: value, duration: duration, enabled: duration > 0 && player.state != .failed && player.state != .loading,
+                               segments: player.skipPolicy.segmentsEnabled ? player.skipSegments.map { ($0.start, $0.end) } : [],
                                onDrag: { draft = $0 }, onCommit: { committed in
                                    player.seek(committed)
                                    draft = nil
@@ -485,6 +488,8 @@ private struct KyroModernScrubber: View {
     let value: Double
     let duration: Double
     let enabled: Bool
+    /// Build 145: ad and sponsor ranges, drawn on the track.
+    var segments: [(Double, Double)] = []
     let onDrag: (Double) -> Void
     let onCommit: (Double) -> Void
     @State private var dragging = false
@@ -496,6 +501,14 @@ private struct KyroModernScrubber: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.22)).frame(height: dragging ? 8 : 5)
                 Capsule().fill(KyroModernStyle.crimson).frame(width: max(0, width * fraction), height: dragging ? 8 : 5)
+                if duration > 0 {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { _, range in
+                        Rectangle().fill(Color.yellow.opacity(0.85))
+                            .frame(width: max(2, width * (range.1 - range.0) / duration), height: dragging ? 8 : 5)
+                            .offset(x: width * range.0 / duration)
+                            .accessibilityHidden(true)
+                    }
+                }
                 Circle().fill(.white)
                     .frame(width: dragging ? 22 : 16, height: dragging ? 22 : 16)
                     .shadow(color: .black.opacity(0.4), radius: 3, y: 1)

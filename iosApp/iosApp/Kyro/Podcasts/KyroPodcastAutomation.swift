@@ -89,8 +89,44 @@ struct PodcastShowPreferences: Codable, Equatable, Sendable {
     var sort: String?
     var includeInSubscriptionAutoplay: Bool?
     var keepDownloads: Int?
+    // Build 145: audio and skipping overrides.
+    var trimSilence: PodcastTrimSilence?
+    var voiceBoost: Bool?
+    var normalize: Bool?
+    var skipSegments: Bool?
+    var introSkip: Int?
+    var outroSkip: Int?
 
     static let keepOptions = [1, 2, 3, 5, 10]
+
+    /// The Build 144 fields only (the `podcasts.showPreferences` backup).
+    var core: Self {
+        var value = Self()
+        value.autoplayMode = autoplayMode; value.autoplayFallback = autoplayFallback; value.speed = speed
+        value.back = back; value.forward = forward; value.autoDownload = autoDownload; value.notify = notify
+        value.sort = sort; value.includeInSubscriptionAutoplay = includeInSubscriptionAutoplay; value.keepDownloads = keepDownloads
+        return value
+    }
+
+    /// The Build 145 audio fields only (the `podcasts.showAudio` backup).
+    var audio: Self {
+        var value = Self()
+        value.trimSilence = trimSilence; value.voiceBoost = voiceBoost; value.normalize = normalize
+        value.skipSegments = skipSegments; value.introSkip = introSkip; value.outroSkip = outroSkip
+        return value
+    }
+
+    mutating func replaceCore(with other: Self) {
+        let audio = self.audio
+        self = other.core
+        trimSilence = audio.trimSilence; voiceBoost = audio.voiceBoost; normalize = audio.normalize
+        skipSegments = audio.skipSegments; introSkip = audio.introSkip; outroSkip = audio.outroSkip
+    }
+
+    mutating func replaceAudio(with other: Self) {
+        trimSilence = other.trimSilence; voiceBoost = other.voiceBoost; normalize = other.normalize
+        skipSegments = other.skipSegments; introSkip = other.introSkip; outroSkip = other.outroSkip
+    }
 
     var isDefault: Bool { self == Self() }
 
@@ -102,6 +138,8 @@ struct PodcastShowPreferences: Codable, Equatable, Sendable {
         if let forward, !PodcastPreferences.skips.contains(forward) { value.forward = nil }
         if let sort, PodcastEpisodeSortName.all.contains(sort) == false { value.sort = nil }
         if let keepDownloads, !Self.keepOptions.contains(keepDownloads) { value.keepDownloads = nil }
+        if let introSkip, !PodcastAudioSettings.lengthOptions.contains(introSkip) { value.introSkip = nil }
+        if let outroSkip, !PodcastAudioSettings.lengthOptions.contains(outroSkip) { value.outroSkip = nil }
         return value
     }
 }
@@ -109,6 +147,58 @@ struct PodcastShowPreferences: Codable, Equatable, Sendable {
 /// Episode sort names stored for a show (matching `PodcastEpisodeSort` raw values).
 enum PodcastEpisodeSortName {
     static let all = ["Newest", "Oldest", "Longest", "Shortest"]
+}
+
+// MARK: - Audio and skipping settings (Build 145)
+
+struct PodcastAudioSettings: Codable, Equatable, Sendable {
+    var trimSilence: PodcastTrimSilence = .off
+    var voiceBoost = false
+    var normalize = false
+    /// Opt-in: skip ad, sponsor and promotion segments with trusted boundaries.
+    var skipSegments = false
+    var segmentKinds: Set<PodcastSegmentKind> = [.ad, .sponsor]
+    var introSkip = 0
+    var outroSkip = 0
+
+    static let lengthOptions = [0, 10, 15, 20, 30, 45, 60, 90, 120]
+
+    var profile: PodcastAudioProfile { .init(trimSilence: trimSilence, voiceBoost: voiceBoost, normalize: normalize) }
+
+    mutating func apply(_ preset: PodcastAudioPreset) {
+        let profile: PodcastAudioProfile = preset == .enhancedVoice ? .enhancedVoice : .standard
+        guard preset != .custom else { return }
+        trimSilence = profile.trimSilence; voiceBoost = profile.voiceBoost; normalize = profile.normalize
+    }
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey { case trimSilence, voiceBoost, normalize, skipSegments, segmentKinds, introSkip, outroSkip }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        trimSilence = (try? values.decodeIfPresent(PodcastTrimSilence.self, forKey: .trimSilence)).flatMap { $0 } ?? .off
+        voiceBoost = (try? values.decodeIfPresent(Bool.self, forKey: .voiceBoost)).flatMap { $0 } ?? false
+        normalize = (try? values.decodeIfPresent(Bool.self, forKey: .normalize)).flatMap { $0 } ?? false
+        skipSegments = (try? values.decodeIfPresent(Bool.self, forKey: .skipSegments)).flatMap { $0 } ?? false
+        let kinds = (try? values.decodeIfPresent([String].self, forKey: .segmentKinds)).flatMap { $0 }
+        segmentKinds = kinds.map { Set($0.compactMap(PodcastSegmentKind.init(rawValue:))) } ?? [.ad, .sponsor]
+        let intro = (try? values.decodeIfPresent(Int.self, forKey: .introSkip)).flatMap { $0 } ?? 0
+        let outro = (try? values.decodeIfPresent(Int.self, forKey: .outroSkip)).flatMap { $0 } ?? 0
+        introSkip = Self.lengthOptions.contains(intro) ? intro : 0
+        outroSkip = Self.lengthOptions.contains(outro) ? outro : 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(trimSilence, forKey: .trimSilence)
+        try values.encode(voiceBoost, forKey: .voiceBoost)
+        try values.encode(normalize, forKey: .normalize)
+        try values.encode(skipSegments, forKey: .skipSegments)
+        try values.encode(segmentKinds.map(\.rawValue).sorted(), forKey: .segmentKinds)
+        try values.encode(introSkip, forKey: .introSkip)
+        try values.encode(outroSkip, forKey: .outroSkip)
+    }
 }
 
 // MARK: - Automation settings
@@ -382,9 +472,11 @@ final class KyroPodcastAutomation {
         var refresh = RefreshStatus()
         var autoDownloaded: [String] = []
         var notified: [String] = []
+        var audio = PodcastAudioSettings()
+        var timeSaved: Double = 0
 
         init() {}
-        private enum CodingKeys: String, CodingKey { case autoplay, automation, shows, discover, refresh, autoDownloaded, notified }
+        private enum CodingKeys: String, CodingKey { case autoplay, automation, shows, discover, refresh, autoDownloaded, notified, audio, timeSaved }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             autoplay = (try? values.decodeIfPresent(PodcastAutoplaySettings.self, forKey: .autoplay)).flatMap { $0 } ?? .init()
@@ -395,6 +487,8 @@ final class KyroPodcastAutomation {
             refresh = (try? values.decodeIfPresent(RefreshStatus.self, forKey: .refresh)).flatMap { $0 } ?? .init()
             autoDownloaded = (try? values.decodeIfPresent([String].self, forKey: .autoDownloaded)).flatMap { $0 } ?? []
             notified = (try? values.decodeIfPresent([String].self, forKey: .notified)).flatMap { $0 } ?? []
+            audio = (try? values.decodeIfPresent(PodcastAudioSettings.self, forKey: .audio)).flatMap { $0 } ?? .init()
+            timeSaved = (try? values.decodeIfPresent(Double.self, forKey: .timeSaved)).flatMap { $0 } ?? 0
         }
     }
 
@@ -405,6 +499,9 @@ final class KyroPodcastAutomation {
     private(set) var refresh: RefreshStatus
     /// Episodes this build downloaded automatically; only these are cleaned up.
     private(set) var autoDownloaded: Set<String>
+    private(set) var audio: PodcastAudioSettings
+    /// Listening time saved by Trim Silence and skipping, in seconds.
+    private(set) var timeSaved: Double
     /// Suggestions skipped and episodes autoplay started, this session only.
     private(set) var dismissed: Set<String> = []
     private(set) var history: [String] = []
@@ -423,7 +520,43 @@ final class KyroPodcastAutomation {
         refresh = state.refresh
         autoDownloaded = Set(state.autoDownloaded)
         notified = state.notified
+        audio = state.audio
+        timeSaved = state.timeSaved.isFinite ? max(0, state.timeSaved) : 0
     }
+
+    // MARK: Audio and skipping (Build 145)
+
+    func updateAudio(_ change: (inout PodcastAudioSettings) -> Void) {
+        var value = audio
+        change(&value)
+        if !PodcastAudioSettings.lengthOptions.contains(value.introSkip) { value.introSkip = 0 }
+        if !PodcastAudioSettings.lengthOptions.contains(value.outroSkip) { value.outroSkip = 0 }
+        guard value != audio else { return }
+        audio = value
+        persist()
+    }
+
+    /// The show's own audio choices over the global defaults.
+    func audioProfile(for showID: String?) -> PodcastAudioProfile {
+        let prefs = showID.map(preferences(for:)) ?? .init()
+        return .init(trimSilence: prefs.trimSilence ?? audio.trimSilence, voiceBoost: prefs.voiceBoost ?? audio.voiceBoost,
+                     normalize: prefs.normalize ?? audio.normalize)
+    }
+
+    func skipPolicy(for showID: String?) -> PodcastSkipPolicy {
+        let prefs = showID.map(preferences(for:)) ?? .init()
+        return .init(segmentsEnabled: prefs.skipSegments ?? audio.skipSegments, kinds: audio.segmentKinds,
+                     intro: Double(prefs.introSkip ?? audio.introSkip), outro: Double(prefs.outroSkip ?? audio.outroSkip))
+    }
+
+    /// Batched by the player (on pause and every few minutes), never per tick.
+    func addTimeSaved(_ seconds: Double) {
+        guard seconds.isFinite, seconds > 0 else { return }
+        timeSaved += seconds
+        persist()
+    }
+
+    func resetTimeSaved() { timeSaved = 0; persist() }
 
     // MARK: Autoplay
 
@@ -488,6 +621,22 @@ final class KyroPodcastAutomation {
     func replaceShowPreferences(_ incoming: [String: PodcastShowPreferences], replacing: Set<String>) {
         var value = showPreferences.filter { !replacing.contains($0.key) }
         for (id, prefs) in incoming where !prefs.normalized.isDefault { value[id] = prefs.normalized }
+        guard value != showPreferences else { return }
+        showPreferences = value
+        persist()
+    }
+
+    /// Build 145: merges one backup projection into the shows in `scope`,
+    /// keeping fields the other projection owns.
+    func mergeShowPreferences(_ incoming: [String: PodcastShowPreferences], scope: Set<String>,
+                              apply: (inout PodcastShowPreferences, PodcastShowPreferences) -> Void) {
+        var value = showPreferences
+        for id in scope.union(incoming.keys) {
+            var prefs = value[id] ?? .init()
+            apply(&prefs, incoming[id] ?? .init())
+            prefs = prefs.normalized
+            value[id] = prefs.isDefault ? nil : prefs
+        }
         guard value != showPreferences else { return }
         showPreferences = value
         persist()
@@ -573,6 +722,8 @@ final class KyroPodcastAutomation {
         state.refresh = refresh
         state.autoDownloaded = Array(autoDownloaded).sorted()
         state.notified = notified
+        state.audio = audio
+        state.timeSaved = timeSaved
         if let data = try? JSONEncoder().encode(state) { defaults.set(data, forKey: Self.key) }
     }
 }
@@ -643,14 +794,102 @@ enum KyroPodcastAutomationBackup {
                         let local = library.shows.first { KyroPodcastDiscoveryBackup.identity($0) == portable }?.id ?? portable
                         incoming[local] = prefs
                     }
-                    // Replace every show a backup can describe; private feeds keep theirs.
-                    let portable = Set(automation.showPreferences.keys.filter { id in
-                        library.shows.first { $0.id == id }.map { KyroPodcastDiscoveryBackup.identity($0) != nil }
-                            ?? KyroPodcastDiscoveryBackup.isHash(Substring(id))
-                    })
-                    automation.replaceShowPreferences(incoming, replacing: portable)
-                }, label: { "\(showRows($0)?.count ?? 0) shows" })
+                    automation.mergeShowPreferences(incoming, scope: portableShows(automation, library)) { $0.replaceCore(with: $1) }
+                }, label: { "\(showRows($0)?.count ?? 0) shows" }),
+            // Build 145.
+            BackupSetting(id: "podcasts.audio", group: .podcasts, title: "Podcast audio and skipping",
+                validate: { audioSettings($0) != nil }, read: { audioValue(automation.audio) },
+                write: {
+                    guard let value = audioSettings($0) else { throw InvalidValue() }
+                    automation.updateAudio { $0 = value }
+                }, label: { value in
+                    guard let settings = audioSettings(value) else { return "Custom" }
+                    return PodcastAudioPreset.matching(settings.profile).title + (settings.skipSegments ? ", skipping on" : "")
+                }),
+            BackupSetting(id: "podcasts.showAudio", group: .podcasts, title: "Podcast show audio and skipping",
+                validate: { showAudioRows($0) != nil },
+                read: { showAudioValue(automation.showPreferences, shows: library.shows) },
+                write: {
+                    guard let rows = showAudioRows($0) else { throw InvalidValue() }
+                    var incoming: [String: PodcastShowPreferences] = [:]
+                    for (portable, prefs) in rows {
+                        let local = library.shows.first { KyroPodcastDiscoveryBackup.identity($0) == portable }?.id ?? portable
+                        incoming[local] = prefs
+                    }
+                    automation.mergeShowPreferences(incoming, scope: portableShows(automation, library)) { $0.replaceAudio(with: $1) }
+                }, label: { "\(showAudioRows($0)?.count ?? 0) shows" })
         ]
+    }
+
+    /// Shows a backup can describe; private feeds keep their own preferences.
+    @MainActor
+    private static func portableShows(_ automation: KyroPodcastAutomation, _ library: KyroPodcastLibrary) -> Set<String> {
+        Set(automation.showPreferences.keys.filter { id in
+            library.shows.first { $0.id == id }.map { KyroPodcastDiscoveryBackup.identity($0) != nil }
+                ?? KyroPodcastDiscoveryBackup.isHash(Substring(id))
+        })
+    }
+
+    // MARK: Audio (Build 145)
+
+    static func audioValue(_ value: PodcastAudioSettings) -> BackupValue {
+        .record(["trim": .string(value.trimSilence.rawValue), "voice": .bool(value.voiceBoost), "normalize": .bool(value.normalize),
+                 "skip": .bool(value.skipSegments), "kinds": .string(value.segmentKinds.map(\.rawValue).sorted().joined(separator: ",")),
+                 "intro": .int(value.introSkip), "outro": .int(value.outroSkip)])
+    }
+
+    static func audioSettings(_ value: BackupValue) -> PodcastAudioSettings? {
+        guard case .record(let r) = value, Set(r.keys) == ["trim", "voice", "normalize", "skip", "kinds", "intro", "outro"],
+              case .string(let trim) = r["trim"], let trimValue = PodcastTrimSilence(rawValue: trim),
+              case .bool(let voice) = r["voice"], case .bool(let normalize) = r["normalize"], case .bool(let skip) = r["skip"],
+              case .string(let kindsText) = r["kinds"], case .int(let intro) = r["intro"], case .int(let outro) = r["outro"],
+              PodcastAudioSettings.lengthOptions.contains(intro), PodcastAudioSettings.lengthOptions.contains(outro) else { return nil }
+        let raw = kindsText.isEmpty ? [] : kindsText.split(separator: ",").map(String.init)
+        let kinds = raw.compactMap(PodcastSegmentKind.init(rawValue:))
+        guard kinds.count == raw.count, Set(kinds).count == kinds.count else { return nil }
+        var settings = PodcastAudioSettings()
+        settings.trimSilence = trimValue; settings.voiceBoost = voice; settings.normalize = normalize
+        settings.skipSegments = skip; settings.segmentKinds = Set(kinds); settings.introSkip = intro; settings.outroSkip = outro
+        return settings
+    }
+
+    /// "portable|trim|voice|normalize|skip|intro|outro", empty = inherit.
+    static func showAudioValue(_ prefs: [String: PodcastShowPreferences], shows: [PodcastShow]) -> BackupValue {
+        func flag(_ value: Bool?) -> String { value.map { $0 ? "1" : "0" } ?? "" }
+        let rows: [String] = prefs.compactMap { id, value -> String? in
+            let audio = value.audio
+            guard !audio.isDefault else { return nil }
+            let portable: String?
+            if let show = shows.first(where: { $0.id == id }) { portable = KyroPodcastDiscoveryBackup.identity(show) }
+            else { portable = KyroPodcastDiscoveryBackup.isHash(Substring(id)) ? id : nil }
+            guard let portable else { return nil }
+            return [portable, audio.trimSilence?.rawValue ?? "", flag(audio.voiceBoost), flag(audio.normalize),
+                    flag(audio.skipSegments), audio.introSkip.map(String.init) ?? "", audio.outroSkip.map(String.init) ?? ""]
+                .joined(separator: "|")
+        }.sorted()
+        return .array(rows.prefix(maxShows).map { .string($0) })
+    }
+
+    static func showAudioRows(_ value: BackupValue) -> [(String, PodcastShowPreferences)]? {
+        guard case .array(let rows) = value, rows.count <= maxShows else { return nil }
+        var seen = Set<String>()
+        var result: [(String, PodcastShowPreferences)] = []
+        for row in rows {
+            guard case .string(let text) = row, !SettingsBackupSafety.isSuspiciousValue(row) else { return nil }
+            let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 7, KyroPodcastDiscoveryBackup.isHash(Substring(parts[0])), seen.insert(parts[0]).inserted else { return nil }
+            func flag(_ text: String) -> Bool?? { text.isEmpty ? .some(nil) : text == "1" ? .some(true) : text == "0" ? .some(false) : nil }
+            func number(_ text: String) -> Int?? { text.isEmpty ? .some(nil) : Int(text).map { .some($0) } }
+            var prefs = PodcastShowPreferences()
+            if !parts[1].isEmpty { guard let trim = PodcastTrimSilence(rawValue: parts[1]) else { return nil }; prefs.trimSilence = trim }
+            guard let voice = flag(parts[2]), let normalize = flag(parts[3]), let skip = flag(parts[4]),
+                  let intro = number(parts[5]), let outro = number(parts[6]) else { return nil }
+            prefs.voiceBoost = voice; prefs.normalize = normalize; prefs.skipSegments = skip
+            prefs.introSkip = intro; prefs.outroSkip = outro
+            guard prefs.normalized == prefs, !prefs.isDefault else { return nil }
+            result.append((parts[0], prefs))
+        }
+        return result
     }
 
     // MARK: Autoplay
@@ -725,8 +964,8 @@ enum KyroPodcastAutomationBackup {
             let portable: String?
             if let show = shows.first(where: { $0.id == id }) { portable = KyroPodcastDiscoveryBackup.identity(show) }
             else { portable = KyroPodcastDiscoveryBackup.isHash(Substring(id)) ? id : nil }
-            guard let portable, !value.isDefault else { return nil }
-            return row(portable, value)
+            guard let portable, !value.core.isDefault else { return nil }
+            return row(portable, value.core)
         }.sorted()
         return .array(rows.prefix(maxShows).map { .string($0) })
     }

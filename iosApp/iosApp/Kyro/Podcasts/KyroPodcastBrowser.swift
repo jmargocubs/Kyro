@@ -124,8 +124,6 @@ struct KyroPodcastBrowser: View {
     @State private var fallbackScroll = PageChromeScrollState()
     @State private var showSettings = false
     @State private var showFeedEntry = false
-    @State private var showAutoplay = false
-    @State private var showCustomize = false
     @State private var isDisplayed = false
     private var section: Section { browsing.section }
     private var runway: CGFloat? { isSecondaryDestination ? nil : shellHeader?.runway }
@@ -188,14 +186,13 @@ struct KyroPodcastBrowser: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(hosted ? .hidden : .visible, for: .navigationBar)
         .toolbar { if !hosted { ToolbarItemGroup(placement: .topBarTrailing) { actions } } }
-        .sheet(isPresented: $showSettings) { NavigationStack { KyroPodcastSettings() } }
-        .sheet(isPresented: $showAutoplay) {
+        .sheet(isPresented: $showSettings) {
             NavigationStack {
-                KyroPodcastAutoplaySettingsView()
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showAutoplay = false } } }
+                KyroPodcastSettings()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showSettings = false } } }
             }
         }
-        .sheet(isPresented: $showCustomize) { NavigationStack { KyroPodcastCustomizeDiscover() } }
+
         .sheet(isPresented: $showFeedEntry, onDismiss: discovery.openPendingFeed) {
             NavigationStack { KyroPodcastFeedEntrySheet(discovery: discovery) }
         }
@@ -216,16 +213,13 @@ struct KyroPodcastBrowser: View {
         }
     }
 
-    /// Build 144: one settings menu. Podcast search is Discover's field;
-    /// Silo's global Search stays in the app header.
+    /// Build 145: one Podcast Settings entry. Podcast search is Discover's
+    /// field; Silo's global Search stays in the app header.
     private var actions: some View {
-        Menu {
-            Button("Podcast Settings", systemImage: "gearshape") { showSettings = true }
-            Button("Autoplay", systemImage: "play.circle") { showAutoplay = true }
-            Button("Customize Discover", systemImage: "rectangle.3.group") { showCustomize = true }
-        } label: {
+        Button { showSettings = true } label: {
             Image(systemName: "gearshape").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Podcast Settings")
     }
 }
@@ -759,71 +753,4 @@ struct KyroPodcastQueueView: View {
     }
 }
 
-struct KyroPodcastSettings: View {
-    private let library = KyroPodcastLibrary.shared
-    var body: some View {
-        Form {
-            KyroAudioThemeSection(selection: library.preferences.theme, kind: .cassette,
-                                  identifierPrefix: "kyroPodcastTheme", select: library.selectTheme)
-            Section("Playback") {
-                Picker("Playback Speed", selection: preference(\.speed)) {
-                    ForEach(PodcastPreferences.speeds, id: \.self) { Text($0.formatted() + "×").tag($0) }
-                }
-                Picker("Skip Back", selection: preference(\.back)) {
-                    ForEach(PodcastPreferences.skips, id: \.self) { Text("\($0) seconds").tag($0) }
-                }
-                Picker("Skip Forward", selection: preference(\.forward)) {
-                    ForEach(PodcastPreferences.skips, id: \.self) { Text("\($0) seconds").tag($0) }
-                }
-                Picker("Default Sleep Timer", selection: preference(\.sleepMinutes)) {
-                    ForEach(PodcastPreferences.sleepOptions, id: \.self) { Text(Self.sleepLabel($0)).tag($0) }
-                }
-            }
-            .kyroSettingsRowSurface()
-            Section {
-                Picker("Refresh Feeds", selection: preference(\.refreshHours)) {
-                    ForEach(PodcastPreferences.refreshIntervals, id: \.self) {
-                        Text($0 == 0 ? "Manually" : "Every \($0) hours").tag($0)
-                    }
-                }
-            } header: { Text("Subscriptions") }
-              footer: { Text("Automatic refresh checks feeds older than this interval, in small batches.") }
-            .kyroSettingsRowSurface()
-            KyroPodcastAutomationSections()
-            Section("Downloads") {
-                Toggle("Wi-Fi Only", isOn: preference(\.wifiOnly))
-                Toggle("Remove Downloads After Playing", isOn: preference(\.removeCompleted))
-                NavigationLink("Manage Podcast Storage") {
-                    List { KyroPodcastDownloadRows() }.navigationTitle("Podcast Storage")
-                }
-            }
-            .kyroSettingsRowSurface()
-            Section("Listening History") {
-                Text("View or clear listening history in Podcasts → Library → History.")
-                    .foregroundStyle(.secondary)
-            }
-            .kyroSettingsRowSurface()
-        }
-        .scrollContentBackground(.hidden)
-        .background(SettingsBackdrop())
-        .tint(KyroTheme.accentInk)
-        .navigationTitle("Podcast Settings").navigationBarTitleDisplayMode(.inline)
-    }
-
-    static func sleepLabel(_ minutes: Int) -> String {
-        switch minutes {
-        case -1: "End of Episode"
-        case 0: "Off"
-        default: "\(minutes) minutes"
-        }
-    }
-
-    private func preference<T>(_ key: WritableKeyPath<PodcastPreferences, T>) -> Binding<T> {
-        Binding(get: { library.preferences[keyPath: key] }, set: {
-            var preferences = library.preferences
-            preferences[keyPath: key] = $0
-            KyroPodcastPlayer.shared.updatePreferences(preferences)
-        })
-    }
-}
 #endif

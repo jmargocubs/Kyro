@@ -236,7 +236,10 @@ enum KyroBuild143HostChecks {
         for event in ["\"media_claimed\"", "\"media_suspended\"", "\"media_released\"", "\"remote\"", "\"app_background\"", "\"ended\"", "\"item_failed\""] {
             check(player.contains(event), "podcast journal records \(event)")
         }
-        check(!player.contains("Timer.publish") && player.components(separatedBy: "journal(").count < 20,
+        // Build 145: checked directly: the half-second tick and the trim timer never journal.
+        let tick = player.components(separatedBy: "private func tick(").last?.components(separatedBy: "private func updateDuration").first ?? ""
+        let trim = player.components(separatedBy: "private func trimTick()").last?.components(separatedBy: "private func flushSaved").first ?? ""
+        check(!player.contains("Timer.publish") && !tick.contains("journal(") && !trim.contains("journal("),
               "diagnostics are per transition, never per tick")
 
         check(modern.contains("KyroRadioStationPresentation.source(player.station)") && !modern.contains("Text(\"Internet Radio\")"),

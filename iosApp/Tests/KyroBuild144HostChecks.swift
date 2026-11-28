@@ -322,7 +322,8 @@ enum KyroBuild144HostChecks {
               "background refresh is permitted and registered at launch")
         check(delegate.contains("KyroPodcastNotifications.handleTap(userInfo)"), "notification taps open the episode")
         let service = try source("Kyro/Podcasts/KyroPodcastAutomationService.swift")
-        let views = try source("Kyro/Podcasts/KyroPodcastAutomationViews.swift")
+        // Build 145: the notification toggle moved to the unified Podcast Settings.
+        let views = try source("Kyro/Podcasts/KyroPodcastSettingsHub.swift")
         check(service.components(separatedBy: "requestAuthorization").count == 2
               && views.contains("await KyroPodcastNotifications.requestPermission()"), "permission is asked only when enabling")
         check(service.contains("if let task { await task.value; return }"), "refreshes are coalesced")
@@ -331,7 +332,7 @@ enum KyroBuild144HostChecks {
 
         let browser = try source("Kyro/Podcasts/KyroPodcastBrowser.swift")
         let actions = browser.components(separatedBy: "private var actions: some View").last?.components(separatedBy: "\n    }\n").first ?? ""
-        check(!actions.contains("magnifyingglass") && actions.contains("Customize Discover"),
+        check(!actions.contains("magnifyingglass") && actions.contains("showSettings = true"),  // Build 145: Customize Discover lives in Podcast Settings
               "one podcast search (Discover's field); the header keeps settings only")
         check(browser.contains("case discover = \"Discover\", library = \"Library\", upNext = \"Up Next\""), "three sections unchanged")
         let discover = try source("Kyro/Podcasts/KyroPodcastDiscoverHome.swift")

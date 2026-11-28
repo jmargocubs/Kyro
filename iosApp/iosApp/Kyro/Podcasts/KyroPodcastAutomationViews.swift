@@ -65,79 +65,6 @@ struct KyroPodcastAutoplaySettingsView: View {
     }
 }
 
-// MARK: - Refresh, downloads and notifications (Podcast Settings)
-
-struct KyroPodcastAutomationSections: View {
-    private let automation = KyroPodcastAutomation.shared
-    private let downloads = KyroPodcastDownloads.shared
-    private let refresher = KyroPodcastRefreshCoordinator.shared
-    @State private var notificationProblem: String?
-
-    var body: some View {
-        let settings = automation.automation
-        Section {
-            NavigationLink { KyroPodcastAutoplaySettingsView() } label: {
-                LabeledContent("Autoplay", value: automation.isAutoplayOn ? automation.autoplay.mode.title : "Off")
-            }
-        }
-        .kyroSettingsRowSurface()
-        Section {
-            Toggle("Background Refresh", isOn: Binding(get: { settings.backgroundRefresh },
-                                                       set: { value in automation.updateAutomation { $0.backgroundRefresh = value } }))
-            KyroPodcastRefreshStatusLine()
-            Button(refresher.isRunning ? "Refreshing…" : "Refresh All Now") {
-                Task { await refresher.refresh(.manual) }
-            }
-            .disabled(refresher.isRunning)
-        } header: { Text("Feed Refresh") } footer: {
-            Text("Feeds refresh when you open Podcasts and they are older than the interval above. iOS decides when, or whether, background refresh runs.")
-        }
-        .kyroSettingsRowSurface()
-        Section {
-            Toggle("Download New Episodes", isOn: Binding(get: { settings.autoDownload },
-                                                         set: { value in automation.updateAutomation { $0.autoDownload = value } }))
-            Picker("Keep per Show", selection: Binding(get: { settings.keepPerShow },
-                                                      set: { value in automation.updateAutomation { $0.keepPerShow = value } })) {
-                ForEach(PodcastShowPreferences.keepOptions, id: \.self) { Text("\($0) episode\($0 == 1 ? "" : "s")").tag($0) }
-            }
-            Picker("Storage Limit", selection: Binding(get: { settings.storageLimitMB },
-                                                      set: { value in automation.updateAutomation { $0.storageLimitMB = value } })) {
-                ForEach(PodcastAutomationSettings.storageOptions, id: \.self) {
-                    Text(ByteCountFormatter.string(fromByteCount: Int64($0) * 1_048_576, countStyle: .file)).tag($0)
-                }
-            }
-            LabeledContent("Used", value: ByteCountFormatter.string(fromByteCount: downloads.storage, countStyle: .file))
-            if !KyroPodcastAutoDownloads.shared.pending.isEmpty {
-                LabeledContent("Waiting", value: "\(KyroPodcastAutoDownloads.shared.pending.count) episodes")
-                Button("Cancel Waiting Downloads", role: .destructive) { KyroPodcastAutoDownloads.shared.cancelAll() }
-            }
-        } header: { Text("Automatic Downloads") } footer: {
-            Text("Uses the Wi-Fi Only setting below. Played automatic downloads and ones beyond the per-show limit are removed. Saved episodes, the playing episode and downloads you started yourself are never removed automatically.")
-        }
-        .kyroSettingsRowSurface()
-        Section {
-            Toggle("New Episode Notifications", isOn: Binding(get: { settings.notifications }, set: { on in
-                if on {
-                    Task {
-                        if await KyroPodcastNotifications.requestPermission() {
-                            automation.updateAutomation { $0.notifications = true }
-                            notificationProblem = nil
-                        } else {
-                            notificationProblem = "Notifications are turned off for Kyro in iOS Settings."
-                        }
-                    }
-                } else {
-                    automation.updateAutomation { $0.notifications = false }
-                }
-            }))
-            if let notificationProblem { Text(notificationProblem).font(.footnote).foregroundStyle(.secondary) }
-        } header: { Text("Notifications") } footer: {
-            Text("Only for episodes released after you turn this on, when a refresh finds them. Choose shows in each show's settings.")
-        }
-        .kyroSettingsRowSurface()
-    }
-}
-
 struct KyroPodcastRefreshStatusLine: View {
     private let automation = KyroPodcastAutomation.shared
     private let refresher = KyroPodcastRefreshCoordinator.shared
@@ -231,6 +158,24 @@ struct KyroPodcastShowSettingsView: View {
                     Text("Off").tag(Optional(false))
                 }
             }
+            .kyroSettingsRowSurface()
+            // Build 145: audio effects and skipping for this show.
+            KyroPodcastAudioEffectsSections(showID: show.id)
+            Section {
+                Picker("Skip Ads and Sponsors", selection: binding(\.skipSegments)) {
+                    Text("Default (\(automation.audio.skipSegments ? "On" : "Off"))").tag(Bool?.none)
+                    Text("On").tag(Optional(true))
+                    Text("Off").tag(Optional(false))
+                }
+                Picker("Skip Intro", selection: binding(\.introSkip)) {
+                    Text("Default (\(automation.audio.introSkip == 0 ? "Off" : "\(automation.audio.introSkip) s"))").tag(Int?.none)
+                    ForEach(PodcastAudioSettings.lengthOptions, id: \.self) { Text($0 == 0 ? "Off" : "\($0) seconds").tag(Optional($0)) }
+                }
+                Picker("Skip Outro", selection: binding(\.outroSkip)) {
+                    Text("Default (\(automation.audio.outroSkip == 0 ? "Off" : "\(automation.audio.outroSkip) s"))").tag(Int?.none)
+                    ForEach(PodcastAudioSettings.lengthOptions, id: \.self) { Text($0 == 0 ? "Off" : "\($0) seconds").tag(Optional($0)) }
+                }
+            } header: { Text("Skipping") }
             .kyroSettingsRowSurface()
             Section {
                 Button("Reset to Defaults", role: .destructive) {

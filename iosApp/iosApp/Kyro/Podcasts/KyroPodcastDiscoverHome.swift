@@ -391,16 +391,6 @@ struct KyroPodcastDiscoverHome: View {
                         .onSubmit { searchFocused = false; discovery.submit() }
                         .autocorrectionDisabled()
                 }
-                Menu {
-                    Button("Add RSS Feed", systemImage: "link.badge.plus", action: openFeedEntry)
-                    Button("Podcast Settings", systemImage: "slider.horizontal.3", action: openSettings)
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 48, height: 48)
-                        .background { KyroControlSurface() }
-                }
-                .accessibilityLabel("Podcast settings and RSS")
             }
             if let problem = discovery.problem {
                 Text(problem).font(.footnote).foregroundStyle(KyroModernStyle.secondary)
@@ -1091,26 +1081,6 @@ struct KyroPodcastLibraryHome: View {
         return count > 0 ? (shelf == .latest ? "\(count) new" : "\(count)") : nil
     }
 
-    private var manageMenu: some View {
-        Menu {
-            Button("Add RSS Feed", systemImage: "link.badge.plus", action: openFeedEntry)
-            Button("Refresh All Feeds", systemImage: "arrow.clockwise") {
-                Task {
-                    let failures = await library.refreshAll(automatic: false)
-                    message = failures > 0 ? "Couldn’t refresh \(failures) feeds. Cached episodes are still available." : nil
-                }
-            }
-            Button("Import OPML", systemImage: "square.and.arrow.down") { importing = true }
-            Button("Export OPML", systemImage: "square.and.arrow.up") {
-                exportDocument = KyroPodcastOPMLFile(data: PodcastOPML.write(library.shows))
-                exporting = true
-            }
-        } label: {
-            Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
-        }
-        .accessibilityLabel("Manage Library")
-    }
-
     // MARK: Your Shows
 
     private var latestDates: [String: Date] {
@@ -1144,7 +1114,6 @@ struct KyroPodcastLibraryHome: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(grid ? "Show as List" : "Show as Grid")
-                manageMenu
             }
             .padding(.horizontal, 20)
             if !library.shows.isEmpty {
