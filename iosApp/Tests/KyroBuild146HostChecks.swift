@@ -74,7 +74,10 @@ enum KyroBuild146HostChecks {
         let window = library.latest()
         check(window.count == 100 && library.newReleases() == window, "the release window is still the newest 100")
 
+        var marks: [(String, Bool)] = []
+        library.onMark = { marks.append(($0.id, $1)) }
         library.mark(entries[0], played: true)
+        check(marks.count == 1 && marks[0] == (entries[0].id, true), "Mark Played tells the player")
         check(library.newReleases().count == 99 && !library.newReleases().contains(entries[0]),
               "Mark Played leaves New Releases at once, without a refresh")
         check(!library.newReleases().contains(entries[100]), "finishing an episode never pulls older ones in")
@@ -85,6 +88,22 @@ enum KyroBuild146HostChecks {
         library.toggleSaved(entries[0])
         check(library.newReleases().count == 98 && library.saved.contains(entries[0].id), "saved items are untouched")
         library.mark(entries[0], played: false)
+        check(marks.last.map { $0 == (entries[0].id, false) } == true, "Mark Unplayed tells the player")
+
+        // The playing episode: Mark Played, then the player's next automatic
+        // checkpoint, which now carries the listener's choice.
+        library.checkpoint(entries[5], position: 300, duration: 1_800, played: false, publish: true)
+        library.mark(entries[5], played: true)
+        library.checkpoint(entries[5], position: 315, duration: 1_800, played: true, publish: false)
+        check(library.progress[entries[5].id]?.played == true && library.resumePosition(for: entries[5].id) == 0
+              && !library.newReleases().contains(entries[5]), "a later checkpoint keeps it listened")
+        library.mark(entries[5], played: false)
+        library.checkpoint(entries[5], position: 330, duration: 1_800, played: false, publish: true)
+        check(library.resumePosition(for: entries[5].id) == 330 && library.newReleases().contains(entries[5]),
+              "Mark Unplayed while playing keeps the real position and returns it")
+        library.checkpoint(entries[6], position: 1_800, duration: 1_800, played: true, publish: true)
+        library.checkpoint(entries[6], position: 60, duration: 1_800, played: false, publish: true)
+        check(library.progress[entries[6].id]?.played == false, "replaying a listened episode without marking still resumes as before")
         check(library.newReleases().count == 99 && library.newReleases().first == entries[0],
               "Mark Unplayed brings it back in release order")
         check(PodcastEpisodeStatus(progress: library.progress[entries[0].id], isNew: false) == .unplayed, "and shows Unplayed")
@@ -237,6 +256,16 @@ enum KyroBuild146HostChecks {
         check(listening.contains("KyroPodcastNowPlayingCard(") && listening.contains("Button(\"Edit\")")
               && listening.contains("Nothing queued."), "Now Playing, queue editing and a short empty state")
         check(!discover.contains("choosingRegion"), "the duplicate region control is gone")
+        let shelf = discover.components(separatedBy: "private var newEpisodes: some View").last?
+            .components(separatedBy: "/// Present while empty").first ?? ""
+        check(shelf.contains("library.newReleases()") && shelf.contains("seeAll: showLatest"),
+              "Discover's New Releases shelf uses the Library filter and opens that page")
+        let latest = discover.components(separatedBy: "private var latest: some View").last ?? ""
+        check(latest.contains("library.latest(limit: 8)") && !latest.prefix(400).contains("newReleases"),
+              "Latest Episodes stays chronological and unfiltered")
+        let radio = try String(contentsOfFile: "iosApp/iosApp/Kyro/Radio/KyroRadioViews.swift", encoding: .utf8)
+        check(radio.contains("KyroSignatureBackdrop(finish: .dense)") && !radio.contains(".discovery :")
+              && radio.contains("Color.siloPageCanvas.ignoresSafeArea()"), "Radio Discover uses the dark finish; Classic unchanged")
 
         let effects = try source("KyroPodcastAudioEffects")
         let hub = try source("KyroPodcastSettingsHub")
@@ -247,6 +276,11 @@ enum KyroBuild146HostChecks {
         let player = try source("KyroPodcastPlayer")
         check(player.contains("mark.trust(duration: clock.duration, current: audioIdentity, session: sessionMarks)")
               && player.contains("case .unverified: unverified.append"), "only trusted marks enter the automatic list")
+        check(player.contains("played: didReachEnd || markedPlayed, publish: publish)")
+              && player.contains("markedPlayed = false\n        initialPosition")
+              && player.contains("KyroPodcastLibrary.shared.onMark"), "the player keeps the listener's Mark Played for this playback")
+        let ended = player.components(separatedBy: "private func ended()").last ?? ""
+        check(ended.contains("advance(after: current"), "autoplay still advances at the end")
         let offer = player.components(separatedBy: "private func offerSkip").last?.components(separatedBy: "private func checkSkips").first ?? ""
         check(!offer.components(separatedBy: "private func showNotice").first!.contains("seekReady"), "an offer never seeks by itself")
     }

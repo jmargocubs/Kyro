@@ -578,20 +578,14 @@ struct KyroPodcastDiscoverHome: View {
         }
     }
 
+    /// Build 146: the same episodes as Library's New Releases (the newest
+    /// releases, without listened ones), opening that page.
     @ViewBuilder
     private var newEpisodes: some View {
-        let entries = KyroPodcastEpisodePool.newEntries(limit: 50)
+        let entries = library.newReleases()
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                NavigationLink { KyroPodcastFilterPage(filter: .new) } label: {
-                    KyroPodcastShelfHeader(title: "New Episodes", caption: "\(entries.count) since you subscribed")
-                        .overlay(alignment: .trailing) {
-                            Image(systemName: "chevron.right").foregroundStyle(KyroSignature.secondary).padding(.trailing, 20)
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Shows all new episodes")
+                KyroPodcastShelfHeader(title: "New Releases", caption: "\(entries.count) to listen", seeAll: showLatest)
                 LazyVStack(spacing: 10) {
                     ForEach(entries.prefix(3)) { KyroPodcastEpisodeCard(entry: $0) }
                 }

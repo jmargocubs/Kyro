@@ -26,9 +26,10 @@ bash scripts/run-build144-host-checks.sh --behavior-only
 
 BASE=718b07928b56d3a80fa6cb156298844cf32ce9ae
 git diff --exit-code "$BASE" -- \
-  "$ROOT"/Radio "$ROOT"/Home "$ROOT"/Sports "$ROOT"/Shell "$ROOT"/LiveTVNavigation "$ROOT"/Settings \
+  "$ROOT"/Radio ':(exclude)'"$ROOT"/Radio/KyroRadioViews.swift "$ROOT"/Home "$ROOT"/Sports "$ROOT"/Shell "$ROOT"/LiveTVNavigation "$ROOT"/Settings \
   "$ROOT"/Podcasts/KyroHomePodcastRail.swift "$ROOT"/Podcasts/KyroModernPlayers.swift \
   "$ROOT"/Podcasts/KyroPodcast{Cassette,Downloads,Backup,Automation}.swift \
   iosApp/iosApp/Screens iosApp/iosApp/Control/iOS/NowPlayingShelf.swift iosApp/iosApp/LiveTV \
   iosApp/iosApp/tvOS iosApp/Signing fastlane
+git diff "$BASE" -- "$ROOT"/Radio/KyroRadioViews.swift | grep '^[-+][^-+]' | grep -v 'KyroSignatureBackdrop\|Build 146' && { echo "Radio views changed beyond the backdrop"; exit 1; }
 echo "Build 146: Radio, IPTV audio, Home, Sports, Live TV, Settings Backup, player themes, video players and tvOS unchanged since Build 145."

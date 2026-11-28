@@ -243,6 +243,9 @@ final class KyroPodcastLibrary {
     @ObservationIgnored private var automaticCursor = ""
     @ObservationIgnored private var automaticChecked: [String: Date] = [:]
     @ObservationIgnored private var lastAutomaticPass: Date?
+    /// Build 146: told when the listener marks an episode played or unplayed,
+    /// so the player keeps that choice for the episode that is playing.
+    @ObservationIgnored var onMark: ((PodcastEntry, Bool) -> Void)?
 
     init(defaults: UserDefaults = .standard, base: URL? = nil) {
         self.defaults = defaults
@@ -512,6 +515,7 @@ final class KyroPodcastLibrary {
         let prior = state.progress[entry.id]
         checkpoint(entry, position: played ? prior?.position ?? 0 : 0,
                    duration: prior?.duration ?? entry.episode.duration ?? 0, played: played, publish: true)
+        onMark?(entry, played)
     }
 
     func enqueue(_ entry: PodcastEntry, currentID: String?) {
