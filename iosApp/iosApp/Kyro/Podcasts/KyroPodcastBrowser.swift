@@ -257,10 +257,13 @@ struct KyroPodcastArtwork: View {
     let url: URL?
     let size: CGFloat
     var decodeSize: CGFloat? = nil
+    var cachedOnly = false
     @Environment(\.displayScale) private var scale
     var body: some View {
         LazyImage(request: url.flatMap {
-            PosterImageCache.displayRequest(url: $0, pointSize: CGSize(width: decodeSize ?? size, height: decodeSize ?? size), scale: scale)
+            var request = PosterImageCache.displayRequest(url: $0, pointSize: CGSize(width: decodeSize ?? size, height: decodeSize ?? size), scale: scale)
+            if cachedOnly { request?.options.insert(.returnCacheDataDontLoad) }
+            return request
         }) { state in
             if let image = state.image {
                 image.resizable().scaledToFill()

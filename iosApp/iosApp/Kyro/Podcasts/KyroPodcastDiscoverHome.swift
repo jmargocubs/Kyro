@@ -934,7 +934,8 @@ struct KyroPodcastLibraryHome: View {
     /// "Downloads", "History") so stored state and links stay valid.
     enum Shelf: String, CaseIterable, Identifiable, Hashable {
         case shows = "Shows", new = "New", latest = "Latest", continueListening = "Continue Listening",
-             downloads = "Downloads", saved = "Saved", playlists = "Playlists", history = "History"
+             downloads = "Downloads", saved = "Saved", playlists = "Playlists", history = "History",
+             statistics = "Statistics"
         var id: String { rawValue }
         var symbol: String {
             switch self {
@@ -945,6 +946,7 @@ struct KyroPodcastLibraryHome: View {
             case .saved: "bookmark"
             case .playlists: "music.note.list"
             case .history: "clock.arrow.circlepath"
+            case .statistics: "chart.bar.xaxis"
             }
         }
         var title: String {
@@ -956,6 +958,7 @@ struct KyroPodcastLibraryHome: View {
             case .saved: "Saved Episodes"
             case .playlists: "Playlists & Filters"
             case .history: "Listening History"
+            case .statistics: "Listening Statistics"
             }
         }
         var subtitle: String {
@@ -967,9 +970,10 @@ struct KyroPodcastLibraryHome: View {
             case .saved: "Your saved episodes"
             case .playlists: "Custom and smart playlists"
             case .history: "Previously played episodes"
+            case .statistics: "Listening time, streaks and time saved"
             }
         }
-        static let shortcuts: [Shelf] = [.latest, .continueListening, .downloads, .saved, .playlists, .history]
+        static let shortcuts: [Shelf] = [.latest, .continueListening, .downloads, .saved, .playlists, .history, .statistics]
     }
 
     @Binding var shelf: Shelf
@@ -1203,6 +1207,7 @@ struct KyroPodcastLibraryPage: View {
         .foregroundStyle(.white)
         .tint(KyroModernStyle.crimson)
         .siloPageBackground()
+        .scrollDismissesKeyboard(shelf == .history ? .interactively : .automatic)
         .environment(\.colorScheme, .dark)
         .navigationTitle(shelf.title).navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openedEpisode) { KyroPodcastEpisodeDetailPage(entry: $0) }
@@ -1210,6 +1215,8 @@ struct KyroPodcastLibraryPage: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { if !shelfCoversPushedPages { KyroRadioPageNowPlayingBar() } }
         .confirmationDialog("Clear podcast listening history?", isPresented: $confirmClear) {
             Button("Clear History", role: .destructive) { library.clearHistory() }
+        } message: {
+            Text("This removes history entries, not their listening progress or statistics.")
         }
     }
 
@@ -1240,11 +1247,9 @@ struct KyroPodcastLibraryPage: View {
         case .saved:
             episodes(savedEntries, empty: "Save episodes from their menus or the player.")
         case .history:
-            if !library.history.isEmpty {
-                Button("Clear Listening History", role: .destructive) { confirmClear = true }
-                    .font(.subheadline.weight(.semibold))
-            }
-            episodes(library.history, empty: "No episodes played yet.")
+            KyroPodcastHistoryContent { confirmClear = true }
+        case .statistics:
+            KyroPodcastStatisticsContent()
         case .shows, .playlists:
             EmptyView()
         }

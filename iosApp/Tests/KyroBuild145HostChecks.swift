@@ -381,10 +381,12 @@ enum KyroBuild145HostChecks {
         check(player.contains("if profile.needsTap, !audioMixAttached, PodcastAudioTap.supports(asset.url)"),
               "the tap is attached once, only when needed and supported")
         check(player.contains("if profile.trimSilence != .off, wantsPlayback { startTrimTimer() } else { stopTrimTimer() }")
-              && player.contains("stopTrimTimer()\n        wantsPlayback = false"), "the trim timer runs only while trimming and playing")
+              && player.contains("wantsPlayback = false\n        engine.pause()\n        stopTrimTimer()"),
+              "pausing stops the active trim timer without restarting transport")
         check(player.contains("if wantsPlayback { checkSkips(position) }") && player.contains("suppressedSegments.insert(segment.id)"),
               "skips run on the existing half-second tick and never repeat")
-        check(player.contains("engine.pause()\n            ended()"), "the outro finishes through the normal end (sleep timer, queue, autoplay)")
+        check(player.contains("engine.pause()\n            ended(outroFrom: from)"),
+              "the outro finishes through the normal end (sleep timer, queue, autoplay)")
         check(player.contains("if let intro = skipPolicy.startPosition(resume: initialPosition"), "the intro is applied once, when the item loads")
         for reason in ["\"sleep\"", "\"remote\"", "\"interruption\"", "\"route_lost\"", "\"user\""] {
             check(player.contains("reason: \(reason)") || player.contains("pause(reason: \(reason))"), "pause records cause \(reason)")

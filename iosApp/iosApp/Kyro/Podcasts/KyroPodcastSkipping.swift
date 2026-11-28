@@ -147,8 +147,6 @@ struct PodcastSkipNotice: Equatable, Identifiable, Sendable {
     /// Where Undo returns to.
     var undo: Double
     var segmentID: String?
-    /// Media seconds skipped.
-    var saved: Double
     /// An unverified mark: nothing was skipped, and the button skips to `undo`.
     var offer = false
 }

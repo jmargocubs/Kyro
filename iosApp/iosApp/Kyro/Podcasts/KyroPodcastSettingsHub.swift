@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 struct KyroPodcastSettings: View {
     enum Destination: String, CaseIterable, Identifiable, Hashable {
-        case playback, skipping, autoplay, subscriptions, downloads, appearance, notifications, shows, importExport
+        case playback, skipping, autoplay, subscriptions, downloads, appearance, notifications, shows, statistics, importExport
         var id: String { rawValue }
 
         var title: String {
@@ -21,6 +21,7 @@ struct KyroPodcastSettings: View {
             case .appearance: "Appearance & Discover"
             case .notifications: "Notifications"
             case .shows: "Per-Show Preferences"
+            case .statistics: "Listening Statistics"
             case .importExport: "Import & Export"
             }
         }
@@ -35,6 +36,7 @@ struct KyroPodcastSettings: View {
             case .appearance: "paintpalette"
             case .notifications: "bell.badge"
             case .shows: "square.grid.2x2"
+            case .statistics: "chart.bar.xaxis"
             case .importExport: "square.and.arrow.up.on.square"
             }
         }
@@ -58,10 +60,6 @@ struct KyroPodcastSettings: View {
                         }
                     }
                 }
-            } footer: {
-                if automation.timeSaved >= 60 {
-                    Text("Trim Silence and skipping have saved \(Self.duration(automation.timeSaved)) of listening.")
-                }
             }
             .kyroSettingsRowSurface()
         }
@@ -84,6 +82,7 @@ struct KyroPodcastSettings: View {
         case .appearance: return library.preferences.theme.title
         case .notifications: return automation.automation.notifications ? "On" : "Off"
         case .shows: return "\(automation.showPreferences.count) customized"
+        case .statistics: return "On-device activity"
         case .importExport: return "RSS, OPML"
         }
     }
@@ -129,6 +128,7 @@ struct KyroPodcastSettingsPage: View {
         case .downloads: KyroPodcastDownloadSettingsSections()
         case .appearance: KyroPodcastAppearanceSettingsSections()
         case .notifications: KyroPodcastNotificationSettingsSections()
+        case .statistics: KyroPodcastStatisticsSettingsSection()
         case .importExport: KyroPodcastImportExportSections()
         case .autoplay, .shows: EmptyView()
         }
@@ -234,8 +234,7 @@ struct KyroPodcastAudioEffectsSections: View {
         .kyroSettingsRowSurface()
         if showID == nil {
             Section {
-                LabeledContent("Listening Time Saved", value: automation.timeSaved >= 60 ? KyroPodcastSettings.duration(automation.timeSaved) : "None yet")
-                if automation.timeSaved > 0 { Button("Reset", role: .destructive) { automation.resetTimeSaved() } }
+                NavigationLink("Listening Time Saved") { KyroPodcastLibraryPage(shelf: .statistics) }
             }
             .kyroSettingsRowSurface()
         }

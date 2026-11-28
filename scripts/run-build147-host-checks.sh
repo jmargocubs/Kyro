@@ -1,0 +1,15 @@
+#!/bin/bash
+# Exercise the activity meter, real local SQLite storage and history on macOS.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+OUTPUT="$(mktemp -d /private/tmp/kyro-build147-checks.XXXXXX)"
+ROOT=iosApp/iosApp/Kyro
+xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_PODCAST_HOST_TESTS -parse-as-library -o "$OUTPUT/build147" \
+  iosApp/Tests/KyroBuild147HostChecks.swift \
+  "$ROOT"/Podcasts/KyroPodcast{Activity,History,Feed,Network,Library,Charts,Catalog,Playlists,EpisodeText,Automation,AudioDSP,AudioTap,Skipping}.swift \
+  "$ROOT"/Radio/KyroRadio{PlayerTheme,Models,PlaybackMachine}.swift \
+  "$ROOT"/Radio/KyroIPTVMusicClassifier.swift \
+  "$ROOT"/Settings/Backup/SettingsBackupCore.swift
+"$OUTPUT/build147" "$OUTPUT"
+if [[ ${1:-} == --behavior-only ]]; then exit 0; fi
+bash scripts/run-build146-host-checks.sh

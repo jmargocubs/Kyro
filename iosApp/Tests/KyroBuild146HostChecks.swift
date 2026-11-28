@@ -279,7 +279,7 @@ enum KyroBuild146HostChecks {
         check(player.contains("played: didReachEnd || markedPlayed, publish: publish)")
               && player.contains("markedPlayed = false\n        initialPosition")
               && player.contains("KyroPodcastLibrary.shared.onMark"), "the player keeps the listener's Mark Played for this playback")
-        let ended = player.components(separatedBy: "private func ended()").last ?? ""
+        let ended = player.components(separatedBy: "private func ended(outroFrom:").dropFirst().first ?? ""
         check(ended.contains("advance(after: current"), "autoplay still advances at the end")
         let offer = player.components(separatedBy: "private func offerSkip").last?.components(separatedBy: "private func checkSkips").first ?? ""
         check(!offer.components(separatedBy: "private func showNotice").first!.contains("seekReady"), "an offer never seeks by itself")
