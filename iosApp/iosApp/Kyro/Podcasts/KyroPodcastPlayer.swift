@@ -63,6 +63,22 @@ final class KyroPodcastPlayer {
     private(set) var audioProcessing = false
     /// Start of an ad segment being marked, if any.
     private(set) var markStart: Double?
+    // Build 146: runtime facts for the status view, and mark version safety.
+    /// Fingerprint of the playing downloaded file, once needed and computed.
+    private(set) var audioIdentity: String?
+    /// Marks made during this playback; safe to apply to this same audio.
+    private(set) var sessionMarks: Set<UUID> = []
+    /// Whether the chapter search for the current episode has finished.
+    private(set) var segmentsLoaded = false
+    /// Segments skipped since Kyro opened.
+    private(set) var skipTally = PodcastSkipTally()
+    private(set) var audioTapFailed = false
+    @ObservationIgnored private var playingURL: URL?
+    @ObservationIgnored private var identityTask: Task<Void, Never>?
+    @ObservationIgnored private var chapterSegments: [PodcastSkipSegment] = []
+    /// Same-length marks that can't be verified: offered, never auto-skipped.
+    @ObservationIgnored private var unverifiedSegments: [PodcastSkipSegment] = []
+    @ObservationIgnored private var offeredSegments: Set<String> = []
     @ObservationIgnored private var audioContext = PodcastAudioTapContext()
     @ObservationIgnored private var audioMixAttached = false
     @ObservationIgnored private var trimmer = PodcastSilenceTrimmer()
@@ -98,6 +114,7 @@ final class KyroPodcastPlayer {
             Task { [weak self] in
                 guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
                       let mix = PodcastAudioTap.audioMix(for: track, context: context) else {
+                    if let self, self.generation == expected { self.audioTapFailed = true }
                     self?.journal("audio_tap", "unavailable")
                     return
                 }
@@ -115,6 +132,22 @@ final class KyroPodcastPlayer {
         let url = KyroPodcastDownloads.shared.localURL(for: entry) ?? entry.episode.media
         return PodcastAudioTap.supports(url)
     }
+
+    func audioStatus() -> PodcastAudioStatus {
+        let supported = playingURL.map(PodcastAudioTap.supports) ?? true
+        return .init(enabled: audioProfile.needsTap, hasEpisode: current != nil && hasSession,
+                     supported: supported && !audioTapFailed && !audioContext.rejectedFormat,
+                     playing: isAdvancing, processedRecently: audioContext.processed(within: 1.5))
+    }
+
+    /// The loudness adjustment the processor is applying now, in dB.
+    var normalizationGain: Float { audioContext.meter.normalizationGain }
+    /// True while Trim Silence is speeding through a pause.
+    var isTrimmingNow: Bool { trimTimer != nil && trimmer.boosting }
+    /// Listening time Trim Silence has saved since Kyro opened.
+    var sessionSilenceSaved: Double { trimmer.savedSeconds }
+    /// AirPlay video output plays on the receiver, past the local processor.
+    var isExternalPlayback: Bool { hasSession && engine.isExternalPlaybackActive }
 
     /// Ten checks a second, only while Trim Silence is on and audio plays.
     private func startTrimTimer() {
@@ -168,8 +201,9 @@ final class KyroPodcastPlayer {
         guard let current, let asset = engine.currentItem?.asset else { return }
         let duration = clock.duration
         let chaptersURL = current.episode.chaptersURL
-        let manual = KyroPodcastSegmentStore.shared.segments(for: current.id, duration: duration).map(\.segment)
-        skipSegments = manual
+        segmentsLoaded = false
+        reloadMarkedSegments()
+        if !KyroPodcastSegmentStore.shared.segments(for: current.id, duration: duration).isEmpty { loadAudioIdentity() }
         segmentsTask?.cancel()
         segmentsTask = Task { [weak self] in
             var chapters: [PodcastSkipSegment] = []
@@ -190,24 +224,70 @@ final class KyroPodcastPlayer {
                 chapters = PodcastChapterClassifier.segments(feed, duration: duration, source: .feedChapter)
             }
             guard let self, !Task.isCancelled, self.generation == expected else { return }
-            self.skipSegments = (manual + chapters).sorted { $0.start < $1.start }
+            self.chapterSegments = chapters
+            self.segmentsLoaded = true
+            self.reloadMarkedSegments()
         }
     }
 
     func reloadMarkedSegments() {
         guard let current else { return }
-        let manual = KyroPodcastSegmentStore.shared.segments(for: current.id, duration: clock.duration).map(\.segment)
-        skipSegments = (skipSegments.filter { $0.source != .manual } + manual).sorted { $0.start < $1.start }
+        var verified: [PodcastSkipSegment] = [], unverified: [PodcastSkipSegment] = []
+        for mark in KyroPodcastSegmentStore.shared.segments(for: current.id, duration: clock.duration) {
+            switch mark.trust(duration: clock.duration, current: audioIdentity, session: sessionMarks) {
+            case .verified: verified.append(mark.segment)
+            case .unverified: unverified.append(mark.segment)
+            case .otherVersion: break
+            }
+        }
+        unverifiedSegments = unverified
+        skipSegments = (chapterSegments + verified).sorted { $0.start < $1.start }
+    }
+
+    /// Fingerprints the playing download, off the main thread and only when a
+    /// mark needs it. Streams have no fingerprint.
+    private func loadAudioIdentity() {
+        guard audioIdentity == nil, identityTask == nil, let url = playingURL, url.isFileURL, let current else { return }
+        let expected = generation
+        identityTask = Task { [weak self] in
+            let value = await Task.detached(priority: .utility) { PodcastAudioIdentity.fingerprint(file: url) }.value
+            guard let self, !Task.isCancelled, self.generation == expected, let value else { return }
+            self.audioIdentity = value
+            for id in self.sessionMarks {
+                KyroPodcastSegmentStore.shared.verify(episodeID: current.id, id: id, audioID: value)
+            }
+            self.reloadMarkedSegments()
+        }
+    }
+
+    /// The listener confirms a mark belongs to the playing download.
+    func confirmMark(_ id: UUID) {
+        guard let current, let audioIdentity else { return }
+        KyroPodcastSegmentStore.shared.verify(episodeID: current.id, id: id, audioID: audioIdentity)
+        reloadMarkedSegments()
+    }
+
+    /// Offers, once per playback, to skip a mark that can't be verified.
+    private func offerSkip(at position: Double) {
+        let policy = skipPolicy
+        guard policy.segmentsEnabled, let segment = unverifiedSegments.first(where: {
+            policy.kinds.contains($0.kind) && !offeredSegments.contains($0.id) && !suppressedSegments.contains($0.id)
+                && $0.contains(position) && $0.end - position > 1
+        }) else { return }
+        offeredSegments.insert(segment.id)
+        showNotice(.init(title: "Marked \(segment.kind.noticeTitle) · Unverified", undo: segment.end,
+                         segmentID: segment.id, saved: 0, offer: true))
     }
 
     private func checkSkips(_ position: Double) {
         switch skipPolicy.action(at: position, duration: clock.duration, segments: skipSegments,
                                  suppressed: suppressedSegments, outroSuppressed: outroSuppressed) {
-        case .none: return
+        case .none: offerSkip(at: position)
         case .skip(let segment):
             // Each segment is skipped once per playback; Undo or a manual seek
             // into it keeps it audible, so the player never loops.
             suppressedSegments.insert(segment.id)
+            skipTally.skipped(segment.source)
             pendingSaved += max(0, segment.end - position) / max(0.5, effectiveSpeed)
             journal("skip", "\(segment.source.rawValue) \(segment.kind.rawValue) \(Int(segment.length))s")
             seekReady(segment.end)
@@ -234,26 +314,46 @@ final class KyroPodcastPlayer {
 
     /// Returns to the skipped audio and keeps it audible this time.
     func undoSkip() {
-        guard let notice = skipNotice, hasReadyItem else { return }
+        guard let notice = skipNotice, !notice.offer, hasReadyItem else { return }
+        if notice.segmentID != nil { skipTally.undone += 1 }
         if let id = notice.segmentID { suppressedSegments.insert(id) }
         pendingSaved = max(0, pendingSaved - notice.saved / max(0.5, effectiveSpeed))
         skipNotice = nil
         seekReady(notice.undo)
     }
 
+    /// Skips an unverified mark because the listener asked to.
+    func acceptSkipOffer() {
+        guard let notice = skipNotice, notice.offer, hasReadyItem else { return }
+        skipNotice = nil
+        // A late tap, after the segment passed, never jumps backwards.
+        guard clock.position < notice.undo else { return }
+        skipTally.skipped(.manual)
+        pendingSaved += (notice.undo - clock.position) / max(0.5, effectiveSpeed)
+        journal("skip", "manual confirmed")
+        seekReady(notice.undo)
+    }
+
     func dismissNotice() { skipNotice = nil }
 
     // Marking an ad by hand: start, then end, at the current position.
-    func markAdStart() { guard hasReadyItem else { return }; markStart = clock.position }
+    func markAdStart() {
+        guard hasReadyItem else { return }
+        markStart = clock.position
+        loadAudioIdentity()
+    }
     func cancelMark() { markStart = nil }
 
     @discardableResult
     func markAdEnd() -> Bool {
         guard let start = markStart, let current, clock.duration > 0 else { return false }
         markStart = nil
-        let saved = KyroPodcastSegmentStore.shared.add(episodeID: current.id, start: start, end: clock.position, duration: clock.duration)
-        if saved { reloadMarkedSegments() }
-        return saved
+        let id = UUID()
+        guard KyroPodcastSegmentStore.shared.add(episodeID: current.id, start: start, end: clock.position,
+                                                 duration: clock.duration, id: id, audioID: audioIdentity) else { return false }
+        sessionMarks.insert(id)
+        reloadMarkedSegments()
+        return true
     }
 
     var currentDuration: Double { clock.duration }
@@ -309,6 +409,8 @@ final class KyroPodcastPlayer {
         audioContext = PodcastAudioTapContext()
         audioMixAttached = false
         audioProcessing = false
+        audioTapFailed = false
+        playingURL = url
         engine.replaceCurrentItem(with: item)
         applyAudioSettings()
         transportObservation = engine.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
@@ -602,6 +704,16 @@ final class KyroPodcastPlayer {
         stopTrimTimer()
         segmentsTask?.cancel()
         skipSegments = []
+        chapterSegments = []
+        unverifiedSegments = []
+        offeredSegments = []
+        sessionMarks = []
+        segmentsLoaded = false
+        identityTask?.cancel()
+        identityTask = nil
+        audioIdentity = nil
+        playingURL = nil
+        audioTapFailed = false
         suppressedSegments = []
         outroSuppressed = false
         markStart = nil

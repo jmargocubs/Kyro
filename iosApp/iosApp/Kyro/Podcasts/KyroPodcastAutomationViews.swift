@@ -57,11 +57,44 @@ struct KyroPodcastAutoplaySettingsView: View {
                 }
                 .kyroSettingsRowSurface()
             }
+            KyroPodcastShowAutoplayOverrides()
         }
         .scrollContentBackground(.hidden)
         .background(SettingsBackdrop())
         .tint(KyroTheme.accentInk)
-        .navigationTitle("Autoplay").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Autoplay & Queue").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Build 146: per-show autoplay choices, listed with the global ones. Each
+/// opens the show's existing settings.
+private struct KyroPodcastShowAutoplayOverrides: View {
+    private let automation = KyroPodcastAutomation.shared
+    private let library = KyroPodcastLibrary.shared
+
+    var body: some View {
+        let customized = library.shows.filter {
+            let prefs = automation.preferences(for: $0.id)
+            return prefs.autoplayMode != nil || prefs.autoplayFallback != nil || prefs.includeInSubscriptionAutoplay != nil
+        }
+        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        Section {
+            ForEach(customized) { show in
+                let prefs = automation.preferences(for: show.id)
+                NavigationLink { KyroPodcastShowSettingsView(show: show) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(show.title).lineLimit(1)
+                        Text((prefs.autoplayMode ?? automation.autoplay.mode).title
+                             + (prefs.includeInSubscriptionAutoplay == false ? " · Excluded from subscription autoplay" : ""))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            NavigationLink("Choose a Show") { KyroPodcastShowPreferencesList() }
+        } header: { Text("Per-Show Autoplay") } footer: {
+            Text("A show’s own choice replaces the setting above for its episodes.")
+        }
+        .kyroSettingsRowSurface()
     }
 }
 
@@ -242,35 +275,30 @@ struct KyroPodcastCustomizeDiscover: View {
 
 // MARK: - Up Next: autoplay
 
+/// Predictions after the manual queue. Build 146: read-only about the mode;
+/// autoplay is configured in Podcast Settings, under Autoplay & Queue.
 struct KyroPodcastAutoplayComingUp: View {
-    @State private var showingSettings = false
     private let automation = KyroPodcastAutomation.shared
     private let library = KyroPodcastLibrary.shared
 
     var body: some View {
-        let choices = automation.isAutoplayOn ? KyroPodcastAutoplayController.upcoming(count: 3) : []
+        let anchor = KyroPodcastAutoplayController.anchor
+        let override = anchor.flatMap { automation.preferences(for: $0.episode.showID).autoplayMode }
+        let mode = override ?? automation.autoplay.mode
+        let choices = KyroPodcastAutoplayController.upcoming(count: 3)
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Autoplay — Coming Up").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
-                    Text(automation.isAutoplayOn ? automation.autoplay.mode.title : "Off · playback stops after Up Next")
-                        .font(.caption).foregroundStyle(KyroModernStyle.secondary)
-                }
-                Spacer()
-                Toggle("Autoplay", isOn: Binding(get: { automation.isAutoplayOn }, set: { automation.setAutoplay(on: $0) }))
-                    .labelsHidden().tint(KyroModernStyle.crimson)
-                Button { showingSettings = true } label: {
-                    Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Autoplay Settings")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Autoplay — Coming Up").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                Text((mode == .off ? "Off · playback stops after Up Next" : mode.title)
+                     + (override == nil ? "" : " · set for \(anchor?.showTitle ?? "this show")"))
+                    .font(.caption).foregroundStyle(KyroModernStyle.secondary)
             }
+            .accessibilityElement(children: .combine)
             .padding(.horizontal, 20)
-            if automation.isAutoplayOn {
+            if mode != .off {
                 if choices.isEmpty {
-                    Text(KyroPodcastPlayer.shared.current == nil && library.queue.entries.isEmpty
-                         ? "Play an episode to see what autoplay will choose next."
-                         : "No eligible episode right now. Playback stops after Up Next.")
+                    Text(anchor == nil ? "Play an episode to see what’s next."
+                         : "Nothing eligible. Playback stops after Up Next.")
                         .font(.subheadline).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20)
                 }
                 ForEach(choices, id: \.entry.id) { choice in
@@ -280,12 +308,6 @@ struct KyroPodcastAutoplayComingUp: View {
                     Button("Restore Skipped Suggestions") { automation.restoreSuggestions() }
                         .font(.footnote.weight(.semibold)).padding(.horizontal, 20)
                 }
-            }
-        }
-        .sheet(isPresented: $showingSettings) {
-            NavigationStack {
-                KyroPodcastAutoplaySettingsView()
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSettings = false } } }
             }
         }
     }
@@ -305,6 +327,8 @@ private struct KyroPodcastSuggestionRow: View {
                         Text(choice.entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                         Text(choice.entry.showTitle).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
                         Label(choice.reason.label, systemImage: "sparkles").font(.caption2).foregroundStyle(KyroModernStyle.tertiary)
+                        KyroPodcastStatusBadge(entry: choice.entry)
+                        KyroPodcastStatusProgress(entry: choice.entry)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }

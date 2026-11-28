@@ -129,7 +129,6 @@ struct KyroPodcastBrowser: View {
     private var runway: CGFloat? { isSecondaryDestination ? nil : shellHeader?.runway }
     private var hosted: Bool { runway != nil }
     private let library = KyroPodcastLibrary.shared
-    private let appearance = KyroAppAppearanceStore.shared
 
     var body: some View {
         @Bindable var discovery = browsing.discovery
@@ -164,13 +163,9 @@ struct KyroPodcastBrowser: View {
         .refreshable { await KyroPodcastRefreshCoordinator.shared.refresh(.manual) }
         .foregroundStyle(.white)
         .tint(KyroModernStyle.crimson)
-        .background {
-            if appearance.selection == .signature {
-                KyroSignatureBackdrop(finish: section == .discover ? .discovery : .dense)
-            } else {
-                SiloPageBackdrop()
-            }
-        }
+        // Build 146: one backdrop for every section. Signature draws the dark
+        // burgundy-to-black finish; Classic keeps Silo's own backdrop.
+        .siloPageBackground()
         .environment(\.colorScheme, .dark)
         .safeAreaInset(edge: .top, spacing: 0) {
             if let runway { Color.clear.frame(height: runway) }
@@ -595,16 +590,12 @@ struct KyroPodcastShowEpisodeRow: View {
 
     var body: some View {
         let progress = library.progress[entry.id]
-        let isNew = KyroPodcastPlaylists.shared.isNew(entry, progress: progress)
         HStack(alignment: .top, spacing: 8) {
             KyroPodcastEpisodeLink(entry: entry) {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
-                        if isNew {
-                            Circle().fill(KyroPodcastPalette.accent).frame(width: 8, height: 8).accessibilityLabel("New episode")
-                        }
+                        KyroPodcastStatusBadge(entry: entry)
                         Text(PodcastEpisodeText.meta(published: entry.episode.published, duration: entry.episode.duration))
-                        if progress?.played == true { Image(systemName: "checkmark.circle.fill").accessibilityLabel("Played") }
                         if library.saved.contains(entry.id) { Image(systemName: "bookmark.fill").accessibilityLabel("Saved") }
                         if downloads.hasDownload(entry) { Image(systemName: "arrow.down.circle.fill").accessibilityLabel("Downloaded") }
                     }
@@ -615,17 +606,7 @@ struct KyroPodcastShowEpisodeRow: View {
                     if !preview.isEmpty {
                         Text(preview).font(.footnote).foregroundStyle(KyroModernStyle.secondary).lineLimit(2)
                     }
-                    if let progress, progress.resumable > 0 {
-                        HStack(spacing: 8) {
-                            ProgressView(value: progress.fraction).tint(KyroPodcastPalette.accent)
-                            if progress.duration > 0 {
-                                Text(PodcastEpisodeText.length(progress.duration - progress.position) + " left")
-                                    .font(.caption2.monospacedDigit()).foregroundStyle(KyroModernStyle.tertiary).fixedSize()
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Listening progress")
-                    }
+                    KyroPodcastStatusProgress(entry: entry)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -671,15 +652,13 @@ struct KyroPodcastEpisodeRow: View {
                         Text(entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                         HStack(spacing: 4) {
                             if entry.episode.explicit { Image(systemName: "e.square.fill").accessibilityLabel("Explicit") }
-                            if library.progress[entry.id]?.played == true { Image(systemName: "checkmark.circle").accessibilityLabel("Played") }
+                            KyroPodcastStatusBadge(entry: entry)
                             if library.saved.contains(entry.id) { Image(systemName: "bookmark.fill").accessibilityLabel("Saved") }
                             if downloads.hasDownload(entry) { Image(systemName: "arrow.down.circle.fill").accessibilityLabel("Downloaded") }
                             Text(entry.showTitle).lineLimit(1)
                             if let date = entry.episode.published { Text(date, format: .dateTime.month(.abbreviated).day()) }
                         }.font(.caption).foregroundStyle(.secondary)
-                        if let p = library.progress[entry.id], p.resumable > 0 {
-                            ProgressView(value: p.fraction).accessibilityLabel("Listening progress")
-                        }
+                        KyroPodcastStatusProgress(entry: entry)
                         if let status = downloads.status[entry.id] {
                             switch status {
                             case .downloading(let fraction):
@@ -721,7 +700,11 @@ struct KyroPodcastQueueView: View {
             Section {
                 if library.queue.entries.isEmpty { Text("Choose Play Next or Add to End of Up Next from an episode’s menu.").foregroundStyle(.secondary) }
                 ForEach(library.queue.entries) { entry in
-                    KyroPodcastShowLabel(title: entry.episode.title, publisher: entry.showTitle, artwork: entry.artwork)
+                    VStack(alignment: .leading, spacing: 4) {
+                        KyroPodcastShowLabel(title: entry.episode.title, publisher: entry.showTitle, artwork: entry.artwork)
+                        KyroPodcastStatusBadge(entry: entry)
+                        KyroPodcastStatusProgress(entry: entry)
+                    }
                         .swipeActions(edge: .leading) {
                             Button("Play", systemImage: "play.fill") { player.play(entry) }.tint(KyroModernStyle.crimson)
                         }

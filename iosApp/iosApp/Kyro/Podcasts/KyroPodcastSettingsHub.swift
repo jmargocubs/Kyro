@@ -180,6 +180,7 @@ struct KyroPodcastPlaybackSettingsSections: View {
         }
         .kyroSettingsRowSurface()
         KyroPodcastAudioEffectsSections(showID: nil)
+        KyroPodcastAudioStatusSection()
     }
 }
 
@@ -257,7 +258,7 @@ struct KyroPodcastSkippingSettingsSections: View {
                 .disabled(!automation.audio.skipSegments)
             }
         } header: { Text("Segments") } footer: {
-            Text("Off by default. Kyro skips only segments with exact start and end times: chapters in the audio file named as ads, sponsors or promotions, the feed's chapter list when it matches the episode's length, and segments you mark in the player. After each skip, Undo plays the segment and it is not skipped again.")
+            Text("Off by default. Kyro skips only segments with exact start and end times: chapters in the audio file named as ads, sponsors or promotions, the feed's chapter list when it matches the episode's length, and segments you mark that match the playing audio. After each skip, Undo plays the segment and it is not skipped again.")
         }
         .kyroSettingsRowSurface()
         Section {
@@ -275,7 +276,7 @@ struct KyroPodcastSkippingSettingsSections: View {
             LabeledContent("Marked Segments", value: "\(segments.marked.values.reduce(0) { $0 + $1.count })")
             NavigationLink("Per-Show Overrides") { KyroPodcastShowPreferencesList() }
         } header: { Text("Your Marks") } footer: {
-            Text("Mark an ad from the player’s Audio Effects. Marks apply only to the same audio version; a re-cut episode with new ads keeps playing normally. Automatic transcript- or AI-based detection isn't offered: it can't run reliably on this iPhone without cloud services.")
+            Text("Mark an ad from the player’s Audio Effects. Marks skip automatically only on the same downloaded file or during the playback you made them in; otherwise Kyro asks first. Automatic transcript- or AI-based detection isn't offered: it can't run reliably on this iPhone without cloud services.")
         }
         .kyroSettingsRowSurface()
     }

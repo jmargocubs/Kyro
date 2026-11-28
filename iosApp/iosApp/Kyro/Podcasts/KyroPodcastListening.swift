@@ -113,7 +113,9 @@ struct KyroPodcastUpNextHome: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(upcoming.isEmpty ? "Queued" : "Queued (\(upcoming.count))").font(.title3.weight(.bold))
                         .accessibilityAddTraits(.isHeader)
-                    Text(Self.summary(upcoming)).font(.caption).foregroundStyle(KyroModernStyle.secondary)
+                    if !upcoming.isEmpty {
+                        Text(Self.summary(upcoming)).font(.caption).foregroundStyle(KyroModernStyle.secondary)
+                    }
                 }
                 Spacer()
                 if !upcoming.isEmpty {
@@ -124,7 +126,7 @@ struct KyroPodcastUpNextHome: View {
             }
             .padding(.horizontal, 20)
             if upcoming.isEmpty {
-                Text("Choose Play Next or Add to End of Up Next from any episode’s menu. Queued episodes always play before autoplay.")
+                Text("Nothing queued. Add episodes from any episode’s menu.")
                     .font(.subheadline).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20)
             }
             ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, entry in
@@ -213,12 +215,13 @@ private struct KyroPodcastUpNextRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(entry.episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                         Text(entry.showTitle).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
-                        if let duration = entry.episode.duration, duration > 0 {
-                            Text(PodcastEpisodeText.length(duration)).font(.caption).foregroundStyle(KyroModernStyle.tertiary)
+                        HStack(spacing: 5) {
+                            KyroPodcastStatusBadge(entry: entry)
+                            if let duration = entry.episode.duration, duration > 0 {
+                                Text(PodcastEpisodeText.length(duration)).font(.caption).foregroundStyle(KyroModernStyle.tertiary)
+                            }
                         }
-                        if let progress = library.progress[entry.id], progress.resumable > 0 {
-                            ProgressView(value: progress.fraction).tint(KyroPodcastPalette.accent).accessibilityLabel("Listening progress")
-                        }
+                        KyroPodcastStatusProgress(entry: entry)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }

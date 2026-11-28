@@ -22,8 +22,21 @@ final class PodcastAudioTapContext: @unchecked Sendable {
     var isProcessing: Bool { supported }
     /// True once it was ever prepared that way (diagnostics and checks).
     fileprivate(set) var wasPrepared = false
+    /// True when AVFoundation offered a format Kyro leaves untouched.
+    fileprivate(set) var rejectedFormat = false
+    /// Uptime of the last processed block, written by the audio thread.
+    private(set) var lastProcessed: UInt64 = 0
 
-    fileprivate func publish(_ value: PodcastAudioMeter) { meter = value }
+    /// Whether audio ran through the processor in the last `seconds`.
+    func processed(within seconds: Double) -> Bool {
+        let last = lastProcessed, now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        return last > 0 && Double(now &- min(last, now)) <= seconds * 1_000_000_000
+    }
+
+    fileprivate func publish(_ value: PodcastAudioMeter) {
+        meter = value
+        lastProcessed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    }
 
     deinit {
         for pointer in interleavedScratch { pointer.deallocate() }
@@ -79,6 +92,7 @@ private let tapPrepare: MTAudioProcessingTapPrepareCallback = { tap, maxFrames, 
     box.interleaved = description.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0 && channels > 1
     box.supported = description.mFormatID == kAudioFormatLinearPCM && isFloat && (1...8).contains(channels)
     box.maxFrames = Int(maxFrames)
+    box.rejectedFormat = !box.supported
     guard box.supported else { return }
     box.wasPrepared = true
     box.processor = PodcastAudioProcessor(sampleRate: description.mSampleRate, channels: channels)

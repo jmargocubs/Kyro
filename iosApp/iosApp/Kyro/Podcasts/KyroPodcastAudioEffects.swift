@@ -44,12 +44,7 @@ struct KyroPodcastAudioEffectsSheet: View {
         let showID = entry.map(\.episode.showID)
         let subscribed = showID.map { id in library.shows.contains { $0.id == id } } ?? false
         Form {
-            if let entry, !player.audioProcessingSupported(for: entry) {
-                Section {
-                    Label("This episode is an HLS stream, which plays without audio effects. Download it to use them.",
-                          systemImage: "info.circle").font(.footnote)
-                }
-            }
+            KyroPodcastAudioStatusSection()
             if subscribed {
                 Section {
                     Picker("Apply To", selection: $scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
@@ -72,10 +67,6 @@ struct KyroPodcastAudioEffectsSheet: View {
                         ForEach(PodcastAudioSettings.lengthOptions, id: \.self) { Text($0 == 0 ? "Off" : "\($0) seconds").tag($0) }
                     }
                 }
-                let found = player.skipSegments.filter { $0.source != .manual }
-                if !found.isEmpty {
-                    LabeledContent("Ad Chapters Found", value: "\(found.count)")
-                }
             } header: { Text("Skipping") } footer: {
                 Text("Intro and outro lengths apply to this show. A resumed episode never skips its intro again.")
             }
@@ -91,7 +82,11 @@ struct KyroPodcastAudioEffectsSheet: View {
     @ViewBuilder
     private func markSection(_ entry: PodcastEntry) -> some View {
         let duration = player.currentDuration
-        let marks = store.segments(for: entry.id, duration: duration)
+        let sameLength = store.segments(for: entry.id, duration: duration)
+        let trust = { (mark: PodcastMarkedSegment) in
+            mark.trust(duration: duration, current: player.audioIdentity, session: player.sessionMarks)
+        }
+        let marks = sameLength.filter { trust($0) != .otherVersion }
         Section {
             if let start = player.markStart {
                 Text("Ad starts at \(KyroModernStyle.time(start)). Play to its end, then mark the end.").font(.footnote)
@@ -103,6 +98,15 @@ struct KyroPodcastAudioEffectsSheet: View {
             ForEach(marks) { mark in
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(KyroModernStyle.time(mark.start)) – \(KyroModernStyle.time(mark.end))").font(.subheadline.monospacedDigit())
+                    if trust(mark) == .verified {
+                        Text("Skips automatically on this audio").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("Unverified: Kyro asks before skipping").font(.caption).foregroundStyle(.secondary)
+                        if player.audioIdentity != nil {
+                            Button("Confirm for This Download") { player.confirmMark(mark.id) }
+                                .font(.caption.weight(.semibold)).buttonStyle(.borderless)
+                        }
+                    }
                     HStack {
                         Stepper("Start", onIncrement: { adjust(entry, mark, start: 5) }, onDecrement: { adjust(entry, mark, start: -5) })
                             .labelsHidden()
@@ -120,19 +124,125 @@ struct KyroPodcastAudioEffectsSheet: View {
                     }
                 }
             }
-            let others = store.otherVersions(for: entry.id, duration: duration).count
+            let others = store.otherVersions(for: entry.id, duration: duration).count + sameLength.count - marks.count
             if others > 0 {
                 Text("\(others) mark\(others == 1 ? "" : "s") from a different version of this episode won’t be used.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } header: { Text("Marked Ads in This Episode") } footer: {
-            Text("Marked ads are skipped when Skip Ads and Sponsors is on, for this exact audio version only. Adjust in 5-second steps or swipe to remove.")
+            Text("With Skip Ads and Sponsors on, a mark skips automatically only on the same downloaded file, or during the playback you marked it in. A stream or another download of the same length shows a Skip button instead, because ads can change without changing the length. Adjust in 5-second steps or swipe to remove.")
         }
     }
 
     private func adjust(_ entry: PodcastEntry, _ mark: PodcastMarkedSegment, start: Double = 0, end: Double = 0) {
         store.update(episodeID: entry.id, id: mark.id, start: mark.start + start, end: mark.end + end)
         player.reloadMarkedSegments()
+    }
+}
+
+/// Build 146: what audio processing and skipping are doing now. Read-only; it
+/// refreshes once a second and only while this section is on screen.
+struct KyroPodcastAudioStatusSection: View {
+    private let player = KyroPodcastPlayer.shared
+
+    var body: some View {
+        Section {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                VStack(alignment: .leading, spacing: 10) {
+                    processing
+                    Divider()
+                    skipping
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } header: { Text("Status Now") } footer: {
+            Text("Counts cover the time since Kyro opened. Silence time saved is calculated from the faster playback during pauses.")
+        }
+        .kyroSettingsRowSurface()
+    }
+
+    @ViewBuilder
+    private var processing: some View {
+        let status = player.audioStatus()
+        let profile = player.audioProfile
+        Label(title(status), systemImage: symbol(status))
+            .font(.subheadline.weight(.semibold))
+        Text(detail(status)).foregroundStyle(.secondary)
+        if status == .active {
+            if profile.voiceBoost { row("Voice Boost", "Processing") }
+            if profile.normalize { row("Volume Normalization", String(format: "%+.1f dB now", player.normalizationGain)) }
+            if profile.trimSilence != .off { row("Trim Silence", player.isTrimmingNow ? "Speeding through a pause" : "Listening for pauses") }
+        }
+        row("Silence time saved", saved(player.sessionSilenceSaved))
+    }
+
+    @ViewBuilder
+    private var skipping: some View {
+        let policy = player.skipPolicy
+        let eligible = player.skipSegments.filter { policy.kinds.contains($0.kind) }
+        let chapters = eligible.filter { $0.source != .manual }.count
+        let marks = eligible.count - chapters
+        Text(policy.segmentsEnabled ? "Ad skipping is on" : "Ad skipping is off").font(.subheadline.weight(.semibold))
+        if player.current == nil {
+            Text("Segments are checked when an episode plays.").foregroundStyle(.secondary)
+        } else if !player.segmentsLoaded {
+            Text("Checking this episode’s chapters…").foregroundStyle(.secondary)
+        } else {
+            row("Publisher-labeled ad chapters here", "\(chapters)")
+            row("Your verified marks here", "\(marks)")
+            if chapters + marks == 0 {
+                Text("No segments in this episode can skip automatically. Kyro doesn’t recognize ads on its own; it uses chapters the publisher labels and segments you mark.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        let tally = player.skipTally
+        row("Chapters skipped", "\(tally.chapters)")
+        row("Marked segments skipped", "\(tally.marked)")
+        if tally.undone > 0 { row("Skips undone", "\(tally.undone)") }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+            Spacer(minLength: 8)
+            Text(value).monospacedDigit().foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func saved(_ seconds: Double) -> String {
+        seconds < 60 ? "\(Int(seconds)) s" : KyroPodcastSettings.duration(seconds)
+    }
+
+    private func title(_ status: PodcastAudioStatus) -> String {
+        switch status {
+        case .disabled: "Audio effects off"
+        case .waiting: "Enabled, waiting for audio"
+        case .active: "Processing audio"
+        case .unsupported: "Not available for this audio"
+        }
+    }
+
+    private func symbol(_ status: PodcastAudioStatus) -> String {
+        switch status {
+        case .disabled: "circle.slash"
+        case .waiting: "hourglass"
+        case .active: "waveform.circle.fill"
+        case .unsupported: "exclamationmark.triangle"
+        }
+    }
+
+    private func detail(_ status: PodcastAudioStatus) -> String {
+        switch status {
+        case .disabled: return "Voice Boost, Volume Normalization and Trim Silence are off for what’s playing."
+        case .waiting:
+            if player.isExternalPlayback { return "AirPlay is playing this on the receiver, so no audio is passing through the effects." }
+            return player.current == nil ? "Play a podcast episode to start processing."
+                : "Effects apply once audio is playing through them."
+        case .active: return player.current.map { "Applied to “\($0.episode.title)”." } ?? ""
+        case .unsupported: return "This stream plays unprocessed. HLS streams can’t use effects; a downloaded episode usually can."
+        }
     }
 }
 
@@ -148,11 +258,11 @@ struct KyroPodcastSkipNoticeView: View {
                 Image(systemName: "forward.end.fill").foregroundStyle(KyroModernStyle.crimson)
                 Text(notice.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 Spacer(minLength: 8)
-                Button("Undo") { player.undoSkip() }
+                Button(notice.offer ? "Skip" : "Undo") { notice.offer ? player.acceptSkipOffer() : player.undoSkip() }
                     .font(.subheadline.weight(.bold)).foregroundStyle(.white)
                     .padding(.horizontal, 12).frame(minHeight: 36)
                     .background(Capsule().fill(KyroModernStyle.crimson))
-                    .accessibilityHint("Plays the skipped part")
+                    .accessibilityHint(notice.offer ? "Skips your marked segment" : "Plays the skipped part")
                 Button { player.dismissNotice() } label: { Image(systemName: "xmark").foregroundStyle(.white.opacity(0.7)).frame(width: 32, height: 36) }
                     .accessibilityLabel("Dismiss")
             }

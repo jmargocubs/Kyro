@@ -7,15 +7,34 @@ import SwiftUI
 // Every episode list opens it from the row body; the separate Play button
 // keeps playing directly.
 
+/// A page's own way of opening details. Every instance compares equal, so
+/// setting it again never redraws the rows.
+struct KyroPodcastEpisodeOpener: Equatable {
+    let open: (PodcastEntry) -> Void
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
+extension EnvironmentValues {
+    /// Set by a page whose rows can disappear while their details are open.
+    @Entry var kyroPodcastEpisodeOpener: KyroPodcastEpisodeOpener? = nil
+}
+
 /// Wraps an episode row's body so a tap opens its details.
 struct KyroPodcastEpisodeLink<Label: View>: View {
     let entry: PodcastEntry
     @ViewBuilder let label: () -> Label
+    @Environment(\.kyroPodcastEpisodeOpener) private var opener
 
     var body: some View {
-        NavigationLink { KyroPodcastEpisodeDetailPage(entry: entry) } label: { label().contentShape(Rectangle()) }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens episode details")
+        Group {
+            if let opener {
+                Button { opener.open(entry) } label: { label().contentShape(Rectangle()) }
+            } else {
+                NavigationLink { KyroPodcastEpisodeDetailPage(entry: entry) } label: { label().contentShape(Rectangle()) }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens episode details")
     }
 }
 
@@ -99,7 +118,7 @@ struct KyroPodcastEpisodeDetailPage: View {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 actions
-                progress
+                KyroPodcastStatusProgress(entry: entry)
                 notes
                 if !chapters.isEmpty { chapterList }
                 details
@@ -173,7 +192,7 @@ struct KyroPodcastEpisodeDetailPage: View {
                     .font(.footnote).foregroundStyle(KyroModernStyle.tertiary)
                 HStack(spacing: 6) {
                     if entry.episode.explicit { Image(systemName: "e.square.fill").accessibilityLabel("Explicit") }
-                    if library.progress[entry.id]?.played == true { Label("Played", systemImage: "checkmark.circle.fill") }
+                    KyroPodcastStatusBadge(entry: entry)
                     if library.saved.contains(entry.id) { Label("Saved", systemImage: "bookmark.fill") }
                     if downloads.hasDownload(entry) { Label("Downloaded", systemImage: "arrow.down.circle.fill") }
                 }
@@ -219,19 +238,6 @@ struct KyroPodcastEpisodeDetailPage: View {
                     .frame(width: 44, height: 44).background(Circle().fill(KyroPodcastPalette.chip))
             }
             .accessibilityLabel("More Episode Actions")
-        }
-    }
-
-    @ViewBuilder
-    private var progress: some View {
-        if let value = library.progress[entry.id], value.resumable > 0 {
-            VStack(alignment: .leading, spacing: 4) {
-                ProgressView(value: value.fraction).tint(KyroPodcastPalette.accent)
-                Text(KyroModernStyle.time(value.position) + (value.duration > 0 ? " of " + KyroModernStyle.time(value.duration) : ""))
-                    .font(.caption.monospacedDigit()).foregroundStyle(KyroModernStyle.tertiary)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Listening progress")
         }
     }
 
