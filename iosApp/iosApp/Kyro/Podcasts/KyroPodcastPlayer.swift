@@ -79,6 +79,9 @@ final class KyroPodcastPlayer {
     /// Same-length marks that can't be verified: offered, never auto-skipped.
     @ObservationIgnored private var unverifiedSegments: [PodcastSkipSegment] = []
     @ObservationIgnored private var offeredSegments: Set<String> = []
+    /// Build 146: the listener marked the playing episode played. Later
+    /// checkpoints keep it listened instead of writing `played: false`.
+    @ObservationIgnored private var markedPlayed = false
     @ObservationIgnored private var audioContext = PodcastAudioTapContext()
     @ObservationIgnored private var audioMixAttached = false
     @ObservationIgnored private var trimmer = PodcastSilenceTrimmer()
@@ -372,6 +375,13 @@ final class KyroPodcastPlayer {
 
     private init() {
         claim = AetherAudioSessionOwnership.Claim { [weak self] in self?.wantsPlayback == true }
+        KyroPodcastLibrary.shared.onMark = { [weak self] entry, played in
+            guard let self, self.current?.id == entry.id else { return }
+            self.markedPlayed = played
+            // Mark Unplayed resets the saved position to 0; keep the playing
+            // episode's real position instead.
+            if !played { self.save(publish: true) }
+        }
         KyroPlaybackExclusivity.shared.register(self, source: .podcast) { [weak self] in self?.yieldPlayback() }
         observeAudioSession()
     }
@@ -396,6 +406,7 @@ final class KyroPodcastPlayer {
         didReachEnd = false
         hasReadyItem = false
         didStartListening = false
+        markedPlayed = false
         initialPosition = library.resumePosition(for: entry.id)
         lastSavedPosition = initialPosition
         clock.duration = entry.episode.duration ?? 0
@@ -660,7 +671,7 @@ final class KyroPodcastPlayer {
 
     private func save(publish: Bool) {
         guard let current, hasReadyItem, !clock.seeking else { return }
-        library.checkpoint(current, position: clock.position, duration: clock.duration, played: didReachEnd, publish: publish)
+        library.checkpoint(current, position: clock.position, duration: clock.duration, played: didReachEnd || markedPlayed, publish: publish)
         lastSavedPosition = clock.position
     }
 

@@ -111,7 +111,8 @@ struct KyroRadioView: View {
         .scrollContentBackground(.hidden)
         .background {
             if appearance.selection == .signature {
-                KyroSignatureBackdrop(finish: section == .discover ? .discovery : .dense)
+                // Build 146: the same dark finish as Podcasts, in every section.
+                KyroSignatureBackdrop(finish: .dense)
             } else {
                 Color.siloPageCanvas.ignoresSafeArea()
             }
