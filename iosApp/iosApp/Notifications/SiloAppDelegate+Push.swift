@@ -21,6 +21,8 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
         // launch finishes — the system traps when it launches the app for a
         // task with no handler.
         DownloadBackgroundRefresh.register()
+        // Build 144: podcast feed refresh, when iOS grants background time.
+        KyroPodcastBackgroundRefresh.register()
         ApplePushRegistrationCoordinator.migrateLegacyDisplayToken()
         Self.recordApplePushDisplayOutcomes()
         // A removed or signed-out server keeps pushing until its retirement
@@ -169,6 +171,8 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
         // Navigation depends only on the payload already in hand — post the
         // deep link before any network work so the tap routes instantly.
         let userInfo = response.notification.request.content.userInfo
+        // Build 144: a local new-episode notification opens that episode.
+        if await MainActor.run(body: { KyroPodcastNotifications.handleTap(userInfo) }) { return }
         ApplePushDeepLinkCoordinator.postDeepLink(from: userInfo)
         if response.notification.request.trigger is UNPushNotificationTrigger {
             Task { @MainActor in

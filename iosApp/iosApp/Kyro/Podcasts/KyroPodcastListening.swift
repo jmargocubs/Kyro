@@ -111,7 +111,7 @@ struct KyroPodcastUpNextHome: View {
             }
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(upcoming.isEmpty ? "Up Next" : "Up Next (\(upcoming.count))").font(.title3.weight(.bold))
+                    Text(upcoming.isEmpty ? "Queued" : "Queued (\(upcoming.count))").font(.title3.weight(.bold))
                         .accessibilityAddTraits(.isHeader)
                     Text(Self.summary(upcoming)).font(.caption).foregroundStyle(KyroModernStyle.secondary)
                 }
@@ -124,12 +124,14 @@ struct KyroPodcastUpNextHome: View {
             }
             .padding(.horizontal, 20)
             if upcoming.isEmpty {
-                Text("Choose Play Next or Add to End of Up Next from any episode’s menu. Episodes play in this order after the current one.")
+                Text("Choose Play Next or Add to End of Up Next from any episode’s menu. Queued episodes always play before autoplay.")
                     .font(.subheadline).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20)
             }
             ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, entry in
                 KyroPodcastUpNextRow(entry: entry, index: index, count: upcoming.count).padding(.horizontal, 20)
             }
+            // Build 144: what plays after the queue. Separate from the queue itself.
+            KyroPodcastAutoplayComingUp().padding(.top, 10)
         }
         .padding(.bottom, 24)
         .sheet(isPresented: $editing) { NavigationStack { KyroPodcastQueueView() } }

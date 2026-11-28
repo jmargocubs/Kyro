@@ -53,6 +53,9 @@ final class KyroPodcastPlayer {
     @ObservationIgnored private var initialPosition = 0.0
     @ObservationIgnored private var hasReadyItem = false
     @ObservationIgnored private var didStartListening = false
+    @ObservationIgnored private var startedAutomatically = false
+    @ObservationIgnored private var automaticFailures = 0
+    static let maxAutomaticFailures = 3
 
     /// Build 143: device evidence for Background and Lock Screen reports. One
     /// line per transition (never per tick) in the existing lifecycle journal.
@@ -71,7 +74,11 @@ final class KyroPodcastPlayer {
         observeAudioSession()
     }
 
-    func play(_ entry: PodcastEntry) {
+    /// `automatic` is set for Up Next and autoplay starts; only those recover
+    /// from a failed episode by moving on.
+    func play(_ entry: PodcastEntry, automatic: Bool = false) {
+        startedAutomatically = automatic
+        if !automatic { automaticFailures = 0 }
         if current?.id == entry.id, engine.currentItem != nil, state != .failed, !didReachEnd {
             resume()
             return
@@ -153,7 +160,7 @@ final class KyroPodcastPlayer {
         }
         bindSystemMedia()
         state = hasReadyItem ? .playing : .loading
-        if hasReadyItem, !clock.seeking { engine.playImmediately(atRate: Float(library.preferences.speed)) }
+        if hasReadyItem, !clock.seeking { engine.playImmediately(atRate: Float(effectiveSpeed)) }
         publishSystemMedia()
     }
 
@@ -191,12 +198,32 @@ final class KyroPodcastPlayer {
 
     func skip(_ interval: Double) { seek(clock.position + interval) }
 
+    // MARK: Build 144 per-show playback
+
+    private var showPreferences: PodcastShowPreferences {
+        current.map { KyroPodcastAutomation.shared.preferences(for: $0.episode.showID) } ?? .init()
+    }
+    /// A show's own speed and skip intervals win over the global defaults.
+    var effectiveSpeed: Double { showPreferences.speed ?? library.preferences.speed }
+    var effectiveBack: Int { showPreferences.back ?? library.preferences.back }
+    var effectiveForward: Int { showPreferences.forward ?? library.preferences.forward }
+
+    /// Re-applies speed and skip intervals after a show setting changes.
+    func applyShowPreferences() {
+        if wantsPlayback, hasReadyItem, !clock.seeking { engine.rate = Float(effectiveSpeed) }
+        if systemMedia, SharedNowPlayingArbiter.shared.isCurrentClaimant(self) {
+            updateSkipIntervals()
+            publishSystemMedia()
+        }
+    }
+
     func updatePreferences(_ preferences: PodcastPreferences) {
+        let oldSpeed = effectiveSpeed
         let old = library.preferences
         library.updatePreferences(preferences)
         guard old != library.preferences else { return }
-        if wantsPlayback, hasReadyItem, !clock.seeking, old.speed != library.preferences.speed {
-            engine.rate = Float(library.preferences.speed)
+        if wantsPlayback, hasReadyItem, !clock.seeking, oldSpeed != effectiveSpeed {
+            engine.rate = Float(effectiveSpeed)
         }
         if systemMedia, SharedNowPlayingArbiter.shared.isCurrentClaimant(self) {
             updateSkipIntervals()
@@ -234,18 +261,26 @@ final class KyroPodcastPlayer {
         case .readyToPlay:
             guard !hasReadyItem else { return }
             hasReadyItem = true
+            automaticFailures = 0
             updateDuration(item.duration.seconds)
             if initialPosition > 0 {
                 seekReady(initialPosition)
             } else if wantsPlayback {
                 state = .playing
-                engine.playImmediately(atRate: Float(library.preferences.speed))
+                engine.playImmediately(atRate: Float(effectiveSpeed))
             }
             publishSystemMedia()
         case .failed:
             wantsPlayback = false
             state = .failed
             journal("item_failed", item.error.map { ($0 as NSError).domain + ":\(($0 as NSError).code)" } ?? "")
+            // Bounded recovery: an episode Up Next or autoplay started moves on,
+            // at most three times in a row. A tapped episode just shows its error.
+            if startedAutomatically, hasSession, let current, automaticFailures < Self.maxAutomaticFailures {
+                automaticFailures += 1
+                KyroPodcastAutomation.shared.noteAutoplayed(current.id)
+                if advance(after: current, reason: "recover") { return }
+            }
             publishSystemMedia()
         default: break
         }
@@ -268,7 +303,7 @@ final class KyroPodcastPlayer {
                 if actual.isFinite { self.clock.position = PodcastProgress.clamped(actual, duration: self.clock.duration) }
                 if self.wantsPlayback {
                     self.state = .playing
-                    self.engine.playImmediately(atRate: Float(self.library.preferences.speed))
+                    self.engine.playImmediately(atRate: Float(self.effectiveSpeed))
                 }
                 self.save(publish: true)
                 self.publishSystemMedia()
@@ -306,10 +341,29 @@ final class KyroPodcastPlayer {
         if clock.duration > 0 { clock.position = clock.duration }
         save(publish: true)
         if library.preferences.removeCompleted { KyroPodcastDownloads.shared.remove(current) }
+        // Never offered again by autoplay this session, played or not.
+        KyroPodcastAutomation.shared.noteAutoplayed(current.id)
         if sleep.shouldPause(at: Date(), ended: true) { setSleep(0); journal("ended", "sleep") }
-        else if let next = library.nextInQueue() { journal("ended", "advance"); play(next); return }
-        else { journal("ended", "queue_empty") }
+        else if advance(after: current, reason: "ended") { return }
+        else { journal("ended", "stop") }
         publishSystemMedia()
+    }
+
+    /// Build 144: Up Next first, then the autoplay policy. Uses cached feeds
+    /// only; never fetches while advancing. Returns false when nothing is eligible.
+    private func advance(after current: PodcastEntry, reason: String) -> Bool {
+        if let next = library.nextInQueue() {
+            journal(reason, "queue")
+            play(next, automatic: true)
+            return true
+        }
+        if let choice = KyroPodcastAutoplayController.next(after: current) {
+            KyroPodcastAutomation.shared.noteAutoplayed(choice.entry.id)
+            journal(reason, "autoplay=\(choice.reason.rawValue)")
+            play(choice.entry, automatic: true)
+            return true
+        }
+        return false
     }
 
     private func disposeItem() {
@@ -418,16 +472,16 @@ final class KyroPodcastPlayer {
         add(center.pauseCommand) { player, _ in player.pause() }
         add(center.togglePlayPauseCommand) { player, _ in player.toggle() }
         add(center.stopCommand) { player, _ in player.stop() }
-        add(center.skipBackwardCommand) { player, _ in player.skip(-Double(player.library.preferences.back)) }
-        add(center.skipForwardCommand) { player, _ in player.skip(Double(player.library.preferences.forward)) }
+        add(center.skipBackwardCommand) { player, _ in player.skip(-Double(player.effectiveBack)) }
+        add(center.skipForwardCommand) { player, _ in player.skip(Double(player.effectiveForward)) }
         add(center.changePlaybackPositionCommand) { player, position in
             if let position { player.seek(position) }
         }
         // Headphone and car buttons send next/previous track. A podcast has no
         // track list, so they skip by the configured intervals, as the skip
         // buttons do. The Lock Screen keeps showing the skip buttons.
-        add(center.nextTrackCommand) { player, _ in player.skip(Double(player.library.preferences.forward)) }
-        add(center.previousTrackCommand) { player, _ in player.skip(-Double(player.library.preferences.back)) }
+        add(center.nextTrackCommand) { player, _ in player.skip(Double(player.effectiveForward)) }
+        add(center.previousTrackCommand) { player, _ in player.skip(-Double(player.effectiveBack)) }
         updateSkipIntervals()
     }
 
@@ -457,8 +511,8 @@ final class KyroPodcastPlayer {
 
     private func updateSkipIntervals() {
         let center = MPRemoteCommandCenter.shared()
-        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: library.preferences.back)]
-        center.skipForwardCommand.preferredIntervals = [NSNumber(value: library.preferences.forward)]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: effectiveBack)]
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: effectiveForward)]
     }
 
     private func publishSystemMedia() {
@@ -467,8 +521,8 @@ final class KyroPodcastPlayer {
             MPMediaItemPropertyTitle: current.episode.title,
             MPMediaItemPropertyArtist: current.showTitle,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: clock.position,
-            MPNowPlayingInfoPropertyPlaybackRate: isAdvancing && !clock.seeking ? library.preferences.speed : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: library.preferences.speed,
+            MPNowPlayingInfoPropertyPlaybackRate: isAdvancing && !clock.seeking ? effectiveSpeed : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: effectiveSpeed,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
         if clock.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = clock.duration }
