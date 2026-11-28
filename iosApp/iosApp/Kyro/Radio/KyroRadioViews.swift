@@ -160,6 +160,11 @@ struct KyroRadioView: View {
             browsing.widgetCollection = nil
             directoryLink = .collection(value)
         }
+        .onChange(of: KyroShortcutInbox.shared.internetRequest, initial: true) { _, _ in
+            if KyroShortcutInbox.shared.takeInternetRadio() {
+                openShelf(.directory(title: "Internet Radio", query: .worldwide()))
+            }
+        }
         .onChange(of: library.preferences.discoveryQuery) { old, new in
             if discover.query == old { discover.update(new) }
         }

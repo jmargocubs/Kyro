@@ -15,7 +15,7 @@ enum IOSSettingsOverviewGroup: String, CaseIterable {
 /// Presentation and search metadata only. Existing stores and destinations
 /// continue to own every setting and action.
 enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
-    case appearanceNavigation, playback, liveTV, sports, radio, podcasts
+    case appearanceNavigation, playback, liveTV, sports, radio, podcasts, siriShortcuts
     case accountConnections
     case backup, downloadsStorage
     case privacy, advancedDiagnostics, aboutKyro
@@ -28,7 +28,7 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
         case .playback: .media
         case .liveTV: .liveTV
         case .sports: .sports
-        case .radio, .podcasts: .audio
+        case .radio, .podcasts, .siriShortcuts: .audio
         case .accountConnections: .account
         case .backup, .downloadsStorage: .data
         case .privacy, .advancedDiagnostics, .aboutKyro: .advanced
@@ -42,6 +42,7 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
         case .sports: "Sports Dashboard"
         case .radio: KyroRadioSettingsEntry.title
         case .podcasts: "Podcast Settings"
+        case .siriShortcuts: "Siri & Shortcuts"
         case .appearanceNavigation: "Appearance & Navigation"
         case .downloadsStorage: "Downloads & Storage"
         case .backup: "Backup & Restore"
@@ -64,6 +65,8 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
             KyroRadioSettingsEntry.searchTerms
         case .podcasts:
             ["podcasts", "rss", "cassette", "sleep timer", "skip intervals", "downloads", "offline", "refresh"]
+        case .siriShortcuts:
+            ["siri", "shortcuts", "voice", "automation", "station shortcuts", "audio controls"]
         case .appearanceNavigation:
             ["appearance & navigation", "appearance", "interface", "navigation", "menu", "cards", "posters", "theme music", "theme song", "features", "extra features", "experimental", "audiobooks", "watch party", "home", "shelves", "teams", "leagues"]
         case .downloadsStorage:
@@ -285,6 +288,10 @@ struct IOSSettingsOverview: View {
         case .podcasts:
             NavigationLink { KyroPodcastSettings() } label: {
                 SettingsOverviewRow(title: category.title, subtitle: "Player appearance, feed refresh, and downloads", systemImage: "headphones")
+            }
+        case .siriShortcuts:
+            NavigationLink { KyroShortcutsSettings() } label: {
+                SettingsOverviewRow(title: category.title, subtitle: "Voice commands, automation, and media choices", systemImage: "waveform")
             }
         case .accountConnections:
             NavigationLink { IOSAccountConnectionsSettingsView(viewModel: viewModel, showSignOutConfirm: $showSignOutConfirm) } label: {
