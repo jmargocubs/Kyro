@@ -171,18 +171,35 @@ enum KyroPodcastNotifications {
         let automation = KyroPodcastAutomation.shared
         guard !items.isEmpty, await authorized() else { return }
         let since = automation.automation.notificationsSince ?? .distantFuture
+        // Build 151: the master switch and quiet hours. Held-back episodes are
+        // still claimed, so they are never announced hours later.
+        let look = KyroNotifications.shared.presentation()
         for (show, entries) in items {
             let eligible = entries.filter { ($0.episode.published ?? .distantPast) > since }
             let fresh = automation.claimNotifications(eligible.map(\.id))
-            guard let first = eligible.first(where: { fresh.contains($0.id) }) else { continue }
+            guard let look, let first = eligible.first(where: { fresh.contains($0.id) }) else { continue }
             let content = UNMutableNotificationContent()
-            content.title = show.title.isEmpty ? "New Episode" : show.title
-            content.body = fresh.count == 1 ? first.episode.title : "\(first.episode.title) and \(fresh.count - 1) more"
-            content.sound = .default
+            content.title = look.generic ? "Kyro" : (show.title.isEmpty ? "New Episode" : show.title)
+            content.body = look.generic ? "A show you follow has a new episode."
+                : (fresh.count == 1 ? first.episode.title : "\(first.episode.title) and \(fresh.count - 1) more")
+            content.sound = look.silent ? nil : .default
+            content.interruptionLevel = look.silent ? .passive : .active
             content.threadIdentifier = "kyro.podcast." + show.id
             content.userInfo = [episodeKey: first.id, showKey: show.id]
             let request = UNNotificationRequest(identifier: "kyro.podcast.\(first.id)", content: content, trigger: nil)
             try? await UNUserNotificationCenter.current().add(request)
+        }
+    }
+
+    /// Build 151: a finished podcast download. Automatic and manual downloads
+    /// are separate choices; one alert per episode.
+    static func downloaded(_ entry: PodcastEntry) {
+        let automatic = KyroPodcastAutomation.shared.autoDownloaded.contains(entry.id)
+        Task {
+            await KyroNotifications.shared.post(automatic ? .podcastAutoDownloads : .podcastDownloads,
+                key: "podcast.download.\(entry.id)", title: entry.showTitle.isEmpty ? "Downloaded" : entry.showTitle,
+                body: "Ready offline: \(entry.episode.title)", genericBody: "A podcast episode is ready offline.",
+                route: nil, thread: "podcast", extraInfo: [episodeKey: entry.id, showKey: entry.episode.showID])
         }
     }
 

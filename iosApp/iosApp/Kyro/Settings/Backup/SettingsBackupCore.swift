@@ -114,6 +114,8 @@ enum SettingsBackupGroup: String, CaseIterable, Codable, Sendable, Identifiable 
     /// Build 128: favorite stations, Discover region and radio Home shelves.
     case radio
     case podcasts
+    /// Build 151: notification choices, quiet hours and followed teams.
+    case notifications
     case downloads
     case playbackOptions
     case pictureInPicture
@@ -130,7 +132,7 @@ enum SettingsBackupGroup: String, CaseIterable, Codable, Sendable, Identifiable 
 
     var isDeviceSpecific: Bool {
         switch self {
-        case .general, .calendar, .navigation, .liveTVCategories, .guideLayout, .sports, .radio, .podcasts, .downloads, .streaming,
+        case .general, .calendar, .navigation, .liveTVCategories, .guideLayout, .sports, .radio, .podcasts, .notifications, .downloads, .streaming,
              .subtitles, .features, .player, .interface: false
         case .playbackOptions, .pictureInPicture, .advancedAudioVideo, .subtitleDisplay, .navigationLayout: true
         }
@@ -146,6 +148,7 @@ enum SettingsBackupGroup: String, CaseIterable, Codable, Sendable, Identifiable 
         case .sports: "Sports dashboard"
         case .radio: "Radio"
         case .podcasts: "Podcasts"
+        case .notifications: "Notifications"
         case .downloads: "Downloads"
         case .playbackOptions: "Playback options"
         case .pictureInPicture: "Picture in Picture"
@@ -170,6 +173,7 @@ enum SettingsBackupGroup: String, CaseIterable, Codable, Sendable, Identifiable 
         case .sports: "Preferred dashboard view for each sport."
         case .radio: "Favorite stations, Discover region and radio Home shelves. Not listening history."
         case .podcasts: "Public Apple Podcasts subscriptions, saved episodes, progress, playlists, discovery region and preferences. Not private feeds, audio or history."
+        case .notifications: "Alert choices, quiet hours and followed teams. Not reminders, push registration or delivery history."
         case .downloads: "Wi-Fi only, quality, limits and sorting."
         case .playbackOptions: "Buffering and lossless audio."
         case .pictureInPicture: "Keep playing when you leave the app."

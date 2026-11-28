@@ -121,6 +121,7 @@ struct KyroRadioStationTile: View {
                    systemImage: library.isFavorite(station.id) ? "heart.slash" : "heart") {
                 library.toggleFavorite(station)
             }
+            KyroStationReminderButton(station: station)
         }
     }
 }

@@ -70,9 +70,14 @@ enum DownloadNotifier {
             default:
                 return
             }
+            // Build 151: the unified Notifications settings own this category,
+            // the master switch, quiet hours and title previews.
+            let alerts = KyroNotifications.shared
+            guard alerts.preferences.isOn(.mediaDownloads), let look = alerts.presentation() else { return }
             let content = UNMutableNotificationContent()
-            content.body = body
-            content.sound = .default
+            content.body = look.generic ? "A download finished or needs attention." : body
+            content.sound = look.silent ? nil : .default
+            content.interruptionLevel = look.silent ? .passive : .active
             content.userInfo = [ApplePushDisplayWire.urlUserInfoKey: downloadsDeepLink]
             let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
             try? await center.add(request)

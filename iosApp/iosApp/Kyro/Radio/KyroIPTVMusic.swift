@@ -615,6 +615,7 @@ struct KyroIPTVChannelActions: View {
 
     var body: some View {
         if let source = station.iptv {
+            KyroStationReminderButton(station: station)
             Button("Watch in Live TV", systemImage: "tv") { Task { await library.watchInLiveTV(station) } }
             Menu("Move to Collection", systemImage: "folder") {
                 ForEach(KyroMusicCollection.allCases.filter { $0 != source.collection }) { collection in

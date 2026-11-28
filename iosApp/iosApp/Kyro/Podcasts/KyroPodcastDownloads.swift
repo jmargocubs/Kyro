@@ -77,6 +77,7 @@ final class KyroPodcastDownloads {
             case .success(let bytes):
                 self.completed[self.key(entry)] = bytes
                 self.status[entry.id] = nil
+                KyroPodcastNotifications.downloaded(entry)
             case .failure(let error):
                 self.status[entry.id] = .failed(error.localizedDescription)
             }

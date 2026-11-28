@@ -334,6 +334,25 @@ struct KyroSportsHubView: View {
                                    watch: { pendingPreviewWatch = game; eventPreview = nil },
                                    detailStore: previewDetailStore)
         }
+        // Build 151: a tapped sports alert opens Event Details. Watching stays a separate tap.
+        .task(id: KyroNotifications.shared.pendingGame?.id) { await openAlertGame() }
+    }
+
+    private func openAlertGame() async {
+        let alerts = KyroNotifications.shared
+        guard let target = alerts.pendingGame else { return }
+        alerts.pendingGame = nil
+        let league = KyroSportLeague(rawValue: target.league)
+        func find() -> KyroSportsGame? {
+            let loaded = league.map { store.loadedGames(for: $0) } ?? []
+            return (store.liveGames + store.scheduleGames + loaded).first { $0.id.stringValue == target.id }
+        }
+        if find() == nil {
+            if let league { store.selectedLeague = league }
+            if let start = target.start { store.selectDay(start) }
+            await store.loadIfNeeded()
+        }
+        if let game = find() { eventPreview = KyroSportsEventSelection(game: game) }
     }
 
     private var sportsFeed: some View {
