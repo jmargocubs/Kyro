@@ -14,7 +14,7 @@ import Foundation
 /// Requests are on demand (Discover open, a category chosen, See All), at least
 /// `PodcastCharts.spacing` seconds apart, coalesced, and cached on disk for
 /// `PodcastCharts.maxAge`. Nothing refreshes in the background.
-enum PodcastCategory: String, CaseIterable, Identifiable, Sendable {
+enum PodcastCategory: String, Codable, CaseIterable, Identifiable, Sendable {
     case comedy, sports, news, trueCrime, religion, society, business, technology, health, music, history, education, tvFilm
 
     var id: String { rawValue }
@@ -337,7 +337,7 @@ actor PodcastCharts {
         storedDocument(key).flatMap { try? JSONDecoder().decode(T.self, from: $0.value) }
     }
 
-    func document<T: Codable & Sendable>(_ type: T.Type, key: String, request: URLRequest, maxAge: TimeInterval,
+    func document<T: Codable & Sendable>(_ type: T.Type, key: String, request: URLRequest, maxAge: TimeInterval, fallbackToStale: Bool = true,
                                          decode: @escaping @Sendable (Data) throws -> T) async throws -> T {
         guard Self.isDocumentKey(key) else { throw PodcastError.invalidURL }
         if let stored = storedDocument(key), now().timeIntervalSince(stored.fetched) >= 0,
@@ -352,7 +352,7 @@ actor PodcastCharts {
             }
             return try JSONDecoder().decode(T.self, from: encoded)
         } catch {
-            if !(error is CancellationError), let stale = cachedDocument(T.self, key: key) { return stale }
+            if fallbackToStale, !(error is CancellationError), let stale = cachedDocument(T.self, key: key) { return stale }
             throw error
         }
     }

@@ -74,6 +74,7 @@ struct PodcastShow: Codable, Identifiable, Hashable, Sendable {
     var summary = ""
     var artwork: URL?
     var portableFeed: URL?
+    var categories: [String]?
 }
 
 struct PodcastEpisode: Codable, Identifiable, Hashable, Sendable {
@@ -219,6 +220,10 @@ private final class PodcastXML: NSObject, XMLParserDelegate {
         if stack.count == 3, parent == "channel", name == "itunes:image" {
             show.artwork = PodcastAddress.url(attributes["href"], relativeTo: base) ?? show.artwork
         }
+        if (3...4).contains(stack.count), name == "itunes:category",
+           stack[1].name == "channel", stack[2].name == "itunes:category" {
+            addCategory(attributes["text"])
+        }
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) { append(string) }
@@ -242,6 +247,7 @@ private final class PodcastXML: NSObject, XMLParserDelegate {
             case "itunes:author", "dc:creator", "author": show.publisher = String(text.prefix(300))
             case "description", "itunes:summary": if show.summary.isEmpty { show.summary = Self.plain(text) }
             case "itunes:new-feed-url": migration = PodcastAddress.url(text, relativeTo: base)
+            case "category": addCategory(text)
             default: break
             }
         } else if stack.count == 3, parent == "image", entry.name == "url" {
@@ -251,6 +257,15 @@ private final class PodcastXML: NSObject, XMLParserDelegate {
         } else if stack.count > 3, !text.isEmpty {
             append(" " + text)
         }
+    }
+
+    private func addCategory(_ value: String?) {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let name = String(value.prefix(100))
+        var categories = show.categories ?? []
+        guard categories.count < 16, !categories.contains(name) else { return }
+        categories.append(name)
+        show.categories = categories
     }
 
     private func finishEpisode() {

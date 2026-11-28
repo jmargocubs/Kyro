@@ -8,6 +8,7 @@ struct KyroPodcastStatisticsContent: View {
     @State private var failed = false
     @State private var request = 0
     @Environment(\.scenePhase) private var scenePhase
+    private let player = KyroPodcastPlayer.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -40,6 +41,8 @@ struct KyroPodcastStatisticsContent: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { request += 1 } }
+        .onChange(of: player.isShowingNowPlaying) { _, showing in if !showing { request += 1 } }
+        .onChange(of: player.state) { old, new in if old == .playing && new != .playing { request += 1 } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             request += 1
         }
@@ -51,12 +54,25 @@ struct KyroPodcastStatisticsContent: View {
     private struct Load: Equatable { let period: PodcastActivityPeriod; let request: Int }
 
     private var periodPicker: some View {
-        Picker("Reporting period", selection: $period) {
-            ForEach(PodcastActivityPeriod.allCases) { Text($0.rawValue).tag($0) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 3) { periodButtons }
+            ScrollView(.horizontal) { HStack(spacing: 3) { periodButtons } }.scrollIndicators(.hidden)
         }
-        .pickerStyle(.segmented)
         .padding(3)
         .background(KyroModernStyle.card(cornerRadius: 11))
+        .accessibilityElement(children: .contain).accessibilityLabel("Reporting period")
+    }
+
+    private var periodButtons: some View {
+        ForEach(PodcastActivityPeriod.allCases) { option in
+            Button { period = option } label: {
+                Text(option.rawValue).font(.subheadline.weight(.semibold)).fixedSize()
+                    .padding(.horizontal, 8).frame(minHeight: 44)
+                    .background(period == option ? KyroPodcastPalette.accent : .clear, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(period == option ? .isSelected : [])
+        }
     }
 }
 
@@ -66,7 +82,7 @@ private struct KyroPodcastStatisticsReport: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Measured since \(report.since.formatted(date: .abbreviated, time: .omitted)) on this device. Earlier history and progress don’t contain listening time.")
+            Text("Measured on this device since \(report.since.formatted(date: .abbreviated, time: .omitted)).")
                 .font(.footnote).foregroundStyle(KyroModernStyle.secondary)
             if totals.elapsed == 0, report.completed == 0, totals.saved == 0 {
                 podcastStatsCard("No activity in this period", symbol: "headphones") {

@@ -287,6 +287,12 @@ struct PodcastActivityReport: Sendable {
 
 /// Serial, device-only SQLite storage. Playback submits daily per-episode
 /// deltas; SQL, JSON encoding and report calculations never run on the player.
+struct PodcastActivityAffinity: Equatable, Sendable {
+    let seconds: Double
+    let days: Int
+    let completions: Int
+}
+
 final class PodcastActivityStore: @unchecked Sendable {
     static let shared = PodcastActivityStore()
     private let queue = DispatchQueue(label: "kyro.podcasts.activity", qos: .utility)
@@ -359,6 +365,43 @@ final class PodcastActivityStore: @unchecked Sendable {
                     }
                 }
                 self.pending = PodcastActivityBatch()
+            }
+        }
+    }
+
+    /// Discover reads a bounded window of committed measurements. It does not
+    /// flush playback, initialize coverage or build a statistics report.
+    func discoveryAffinity(now: Date = Date(), calendar: Calendar = PodcastActivityDay.calendar()) async throws
+        -> [String: PodcastActivityAffinity] {
+        let cutoff = calendar.date(byAdding: .day, value: -89, to: now) ?? now
+        let first = PodcastActivityDay.key(cutoff, calendar: calendar)
+        let last = PodcastActivityDay.key(now, calendar: calendar)
+        return try await perform {
+            let url = self.directory.appendingPathComponent("Activity.sqlite3")
+            guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+            var connection: OpaquePointer?
+            let result = sqlite3_open_v2(url.path, &connection, SQLITE_OPEN_READONLY, nil)
+            defer { sqlite3_close(connection) }
+            guard result == SQLITE_OK, let db = connection else { throw StoreError.database(result) }
+            return try self.statement(db, """
+                SELECT json_extract(CAST(metadata AS TEXT), '$.showID') AS showID,
+                       SUM(elapsed), COUNT(DISTINCT CASE WHEN elapsed > 0 THEN day END),
+                       COUNT(DISTINCT CASE WHEN completions > 0 THEN episodeID END)
+                FROM activity WHERE day BETWEEN ? AND ? AND (elapsed > 0 OR completions > 0)
+                GROUP BY showID ORDER BY SUM(elapsed) DESC, showID LIMIT 150
+                """) { statement in
+                try self.check(sqlite3_bind_int(statement, 1, Int32(first)), equals: SQLITE_OK)
+                try self.check(sqlite3_bind_int(statement, 2, Int32(last)), equals: SQLITE_OK)
+                var result: [String: PodcastActivityAffinity] = [:]
+                while true {
+                    let step = sqlite3_step(statement)
+                    if step == SQLITE_DONE { return result }
+                    try self.check(step, equals: SQLITE_ROW)
+                    guard let id = sqlite3_column_text(statement, 0) else { continue }
+                    result[String(cString: id)] = .init(seconds: sqlite3_column_double(statement, 1),
+                                                        days: Int(sqlite3_column_int(statement, 2)),
+                                                        completions: Int(sqlite3_column_int(statement, 3)))
+                }
             }
         }
     }

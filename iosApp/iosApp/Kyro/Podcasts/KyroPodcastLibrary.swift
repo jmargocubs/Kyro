@@ -44,6 +44,7 @@ struct PodcastEntry: Codable, Hashable, Identifiable, Sendable {
     let episode: PodcastEpisode
     let showTitle: String
     let showArtwork: URL?
+    let showCategories: [String]?
     var id: String { episode.id }
     var artwork: URL? { episode.artwork ?? showArtwork }
 
@@ -51,6 +52,7 @@ struct PodcastEntry: Codable, Hashable, Identifiable, Sendable {
         self.episode = episode
         showTitle = show.title
         showArtwork = show.artwork
+        showCategories = show.categories
     }
 }
 
