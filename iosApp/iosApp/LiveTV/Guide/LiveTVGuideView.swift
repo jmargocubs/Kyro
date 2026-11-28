@@ -67,13 +67,38 @@ struct LiveTVGuideView: View {
 
     private var metrics: LiveTVGuideMetrics { .forWatchScreen(watch != nil) }
 
+    /// Build 151: a tapped program reminder opens the program's details, never playback.
+    private var remindedChrome: some View {
+        #if os(iOS)
+        chrome.task(id: watch == nil ? KyroNotifications.shared.pendingProgram?.id : nil) { await openRemindedProgram() }
+        #else
+        chrome
+        #endif
+    }
+
+    #if os(iOS)
+    private func openRemindedProgram() async {
+        let alerts = KyroNotifications.shared
+        guard watch == nil, let reminder = alerts.pendingProgram, let providerText = reminder.providerID,
+              let providerID = UUID(uuidString: providerText), let channelID = reminder.channelID,
+              let start = reminder.start else { return }
+        alerts.pendingProgram = nil
+        guard let channel = await service.channel(providerID: providerID, id: channelID) else { return }
+        let listings = service.guidePrograms(for: channel, overlapping: DateInterval(start: start, duration: 60))
+        let program = listings.first { $0.start == start }
+            ?? EPGProgram(channelID: channel.guideID ?? channel.id, start: start,
+                          end: reminder.end ?? start.addingTimeInterval(3600), title: reminder.title)
+        detail = LiveTVGuideDetail(channel: channel, program: program)
+    }
+    #endif
+
     private var embeddedStyle: LiveTVEmbeddedGuideStyle {
         LiveTVEmbeddedGuideStyle.resolve(stored: embeddedGuideStyleRaw)
     }
 
     var body: some View {
         let _ = KyroPerformanceDiagnostics.event("Guide body", .guideBody)
-        chrome
+        remindedChrome
             .modifier(LiveTVChannelCover(service: service, presenter: .guide, isEnabled: watch == nil))
             #if os(iOS)
             // The full TV Guide counts as on screen until a channel's watch screen covers it; the
@@ -1674,13 +1699,21 @@ struct LiveTVProgramDetailView: View {
                     .padding(20)
                 }
                 .safeAreaInset(edge: .bottom) {
-                    Button(action: onWatch) {
-                        Label(state == .current ? "Watch Now" : "Watch \(detail.channel.name) Now", systemImage: "play.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
+                    VStack(spacing: 10) {
+                        #if os(iOS)
+                        // Build 151: a reminder for an upcoming program. Watching stays a separate choice.
+                        if state == .upcoming {
+                            KyroProgramReminderMenu(channel: detail.channel, program: detail.program)
+                        }
+                        #endif
+                        Button(action: onWatch) {
+                            Label(state == .current ? "Watch Now" : "Watch \(detail.channel.name) Now", systemImage: "play.fill")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(LiveTVAccent.primary)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(LiveTVAccent.primary)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
                 }

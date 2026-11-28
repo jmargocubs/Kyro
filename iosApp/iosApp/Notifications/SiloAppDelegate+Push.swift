@@ -23,6 +23,9 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
         DownloadBackgroundRefresh.register()
         // Build 144: podcast feed refresh, when iOS grants background time.
         KyroPodcastBackgroundRefresh.register()
+        // Build 151: followed teams, series, requests and update checks.
+        KyroNotificationBackgroundRefresh.register()
+        _ = KyroNotifications.shared
         ApplePushRegistrationCoordinator.migrateLegacyDisplayToken()
         Self.recordApplePushDisplayOutcomes()
         // A removed or signed-out server keeps pushing until its retirement
@@ -117,6 +120,7 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
         Task { @MainActor in
+            KyroPushDiagnostics.shared.token = .registered
             await ApplePushRegistrationCoordinator.shared.didRegisterForRemoteNotifications(deviceToken: deviceToken)
         }
     }
@@ -125,6 +129,7 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
         _ application: UIApplication,
         didFailToRegisterForRemoteNotificationsWithError error: Error
     ) {
+        KyroPushDiagnostics.shared.token = .failed((error as NSError).code.description)
         ApplePushRegistrationCoordinator.shared.didFailToRegisterForRemoteNotifications(error: error)
     }
 
@@ -161,6 +166,8 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
                 await ApplePushNotificationSyncCoordinator.shared.refreshFromRemoteNotification()
             }
         }
+        // Build 151: a quiet-hours alert goes to Notification Center only.
+        if notification.request.content.interruptionLevel == .passive { return [.list] }
         return [.banner, .list, .sound]
     }
 

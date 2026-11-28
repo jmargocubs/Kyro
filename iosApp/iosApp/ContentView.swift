@@ -234,6 +234,13 @@ struct ContentView: View {
             }
         }
         .modifier(KyroShortcutFeedback())
+        // Build 151: listening reminder editor and the station a reminder opens.
+        .modifier(KyroNotificationHost())
+        // Guide changes move or cancel program reminders; never a catalogue scan.
+        .onChange(of: LiveTVService.shared.guideRevision) { _, _ in
+            Task { await KyroNotifications.shared.reconcileLiveTV(); KyroNotifications.shared.scheduleSoon() }
+        }
+        .onChange(of: LiveTVService.shared.channelCatalogRevision) { _, _ in KyroNotifications.shared.scheduleSoon() }
         .onChange(of: LiveTVService.shared.favoriteChannelIDs) { _, _ in KyroWidgetPublisher.shared.invalidateRadio() }
         .onChange(of: LiveTVService.shared.channelCatalogRevision) { _, _ in KyroWidgetPublisher.shared.invalidateRadio(visibilityChange: true) }
         #endif
@@ -1095,6 +1102,17 @@ struct ContentView: View {
             handleWidgetRoute(route, revision: revision)
             return
         }
+        // Build 151: a Kyro local notification. Opens content, never plays it,
+        // and waits for the authenticated profile like any other link.
+        if url.scheme == "kyro", url.host == "alert" {
+            guard let route = KyroAlertRoute(url) else { return }
+            guard router.authState == .authenticated, !launchPreferences.requiresSelectionAfterBackground() else {
+                pendingDeepLink = url
+                return
+            }
+            handleAlertRoute(route, revision: revision)
+            return
+        }
         // A notification from another server or profile does not navigate,
         // whichever branch below its link would take. A link held for
         // profile selection is decided again for the profile chosen.
@@ -1252,6 +1270,7 @@ struct ContentView: View {
         let allowed = isAuthenticatedAppVisible && launchPreferences.behavior == .automatic
             && !launchPreferences.requiresSelectionAfterBackground()
         KyroWidgetPublisher.shared.setAuthorized(allowed)
+        KyroNotifications.shared.scopeChanged(to: isAuthenticatedAppVisible ? shortcutScope : nil)
         KyroShortcutInbox.shared.updateAccess(scope: isAuthenticatedAppVisible ? shortcutScope : nil,
                                               choicesAllowed: allowed)
         if !allowed {
@@ -1330,6 +1349,34 @@ struct ContentView: View {
         case .siriusXM: handleWidgetRoute(.collection("siriusXM"), revision: revision)
         case .musicChoice: handleWidgetRoute(.collection("musicChoice"), revision: revision)
         case .stingray: handleWidgetRoute(.collection("stingray"), revision: revision)
+        }
+    }
+
+    private func handleAlertRoute(_ route: KyroAlertRoute, revision: UInt) {
+        let alerts = KyroNotifications.shared
+        switch route {
+        case .program(let id):
+            openShortcutDestination(.guide, revision: revision)
+            alerts.pendingProgram = alerts.reminders.first { $0.id == id }
+        case .reminder(let id):
+            openShortcutDestination(.sports, revision: revision)
+            if let reminder = alerts.reminders.first(where: { $0.id == id }), let gameID = reminder.gameID {
+                alerts.pendingGame = alerts.state.games.first { $0.id == gameID }
+                    ?? KyroAlertGame(id: gameID, league: reminder.league ?? "", title: reminder.title, start: reminder.start,
+                                     status: .scheduled, startTBD: false, homeID: "", awayID: "")
+            }
+        case .game(let token):
+            openShortcutDestination(.sports, revision: revision)
+            alerts.pendingGame = alerts.game(token: token)
+        case .station(let id):
+            handleWidgetRoute(.open(.favorites), revision: revision)
+            alerts.pendingStation = alerts.reminders.first { $0.id == id }
+        case .series(let token):
+            if let contentId = alerts.seriesContent(token: token) { router.navigate(to: .itemDetail(contentId: contentId)) }
+        case .request(let token):
+            if let contentId = alerts.requestContent(token: token) { router.navigate(to: .itemDetail(contentId: contentId)) }
+        case .update, .settings:
+            router.navigate(to: .settings)
         }
     }
 

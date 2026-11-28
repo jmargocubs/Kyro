@@ -114,6 +114,9 @@ enum SettingsBackupLiveRegistry {
         // Build 144: autoplay, refresh/download/notification policy, Discover layout and
         // per-show preferences. Never audio files, feed credentials or stream addresses.
         settings.append(contentsOf: KyroPodcastAutomationBackup.make(automation: .shared, library: .shared))
+        // Build 151: notification choices, quiet hours and followed teams. Never push tokens,
+        // registration data, reminders or delivery history.
+        settings.append(contentsOf: KyroNotificationBackup.make(center: .shared))
 
         // Only the behavior is portable. The containing launch-state record also holds server IDs,
         // remembered profile IDs and PIN state; never serialize that record wholesale.

@@ -6,6 +6,7 @@
 	<array>
 		<string>com.cubbiestream.kyro.downloads-refresh</string>
 		<string>com.cubbiestream.kyro.podcasts-refresh</string>
+		<string>com.cubbiestream.kyro.notifications-refresh</string>
 		<string>com.continuum.play.downloads-refresh</string>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).downloads.continued.*</string>
 	</array>

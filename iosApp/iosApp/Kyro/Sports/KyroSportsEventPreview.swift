@@ -117,7 +117,11 @@ struct KyroSportsEventPreview: View {
             }
             .navigationTitle("Event Details")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                // Build 151: follow either team or set a reminder for this game.
+                ToolbarItem(placement: .topBarLeading) { KyroSportsAlertMenu(game: game) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
         .presentationDetents([.medium, .large])
         // Build 68: one pregame request when an upcoming event opens (ESPN's summary, or theScore

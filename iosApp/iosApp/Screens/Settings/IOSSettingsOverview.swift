@@ -15,7 +15,7 @@ enum IOSSettingsOverviewGroup: String, CaseIterable {
 /// Presentation and search metadata only. Existing stores and destinations
 /// continue to own every setting and action.
 enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
-    case appearanceNavigation, playback, liveTV, sports, radio, podcasts, siriShortcuts
+    case appearanceNavigation, notifications, playback, liveTV, sports, radio, podcasts, siriShortcuts
     case accountConnections
     case backup, downloadsStorage
     case privacy, advancedDiagnostics, aboutKyro
@@ -24,7 +24,7 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
 
     var group: IOSSettingsOverviewGroup {
         switch self {
-        case .appearanceNavigation: .appearance
+        case .appearanceNavigation, .notifications: .appearance
         case .playback: .media
         case .liveTV: .liveTV
         case .sports: .sports
@@ -43,6 +43,7 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
         case .radio: KyroRadioSettingsEntry.title
         case .podcasts: "Podcast Settings"
         case .siriShortcuts: "Siri & Shortcuts"
+        case .notifications: "Notifications"
         case .appearanceNavigation: "Appearance & Navigation"
         case .downloadsStorage: "Downloads & Storage"
         case .backup: "Backup & Restore"
@@ -67,6 +68,8 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
             ["podcasts", "rss", "cassette", "sleep timer", "skip intervals", "downloads", "offline", "refresh"]
         case .siriShortcuts:
             ["siri", "shortcuts", "voice", "automation", "station shortcuts", "audio controls"]
+        case .notifications:
+            ["notifications", "alerts", "reminders", "quiet hours", "push", "remind me", "new episodes", "game reminders", "final scores", "program reminders"]
         case .appearanceNavigation:
             ["appearance & navigation", "appearance", "interface", "navigation", "menu", "cards", "posters", "theme music", "theme song", "features", "extra features", "experimental", "audiobooks", "watch party", "home", "shelves", "teams", "leagues"]
         case .downloadsStorage:
@@ -274,6 +277,10 @@ struct IOSSettingsOverview: View {
             KyroAppAppearancePicker()
             NavigationLink { IOSAppearanceNavigationSettingsView(uiCustomization: uiCustomization) } label: {
                 SettingsOverviewRow(title: category.title, subtitle: "Home, interface, navigation, and optional features", systemImage: "rectangle.3.group.fill")
+            }
+        case .notifications:
+            NavigationLink { KyroNotificationSettings() } label: {
+                SettingsOverviewRow(title: category.title, subtitle: "Alerts, reminders, quiet hours, and delivery status", systemImage: "bell.badge")
             }
         case .playback:
             NavigationLink { IOSPlaybackSettingsGroupView(viewModel: viewModel) } label: {

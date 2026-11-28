@@ -127,7 +127,17 @@ struct KyroPodcastSettingsPage: View {
         case .subscriptions: KyroPodcastSubscriptionSettingsSections()
         case .downloads: KyroPodcastDownloadSettingsSections()
         case .appearance: KyroPodcastAppearanceSettingsSections()
-        case .notifications: KyroPodcastNotificationSettingsSections()
+        case .notifications:
+            // Build 151: the same sections as Settings › Notifications › Podcasts.
+            KyroNotificationAreaSections(area: .podcasts)
+            Section {
+                NavigationLink { KyroNotificationSettings() } label: {
+                    Label("All Notification Settings", systemImage: "bell.badge")
+                }
+            } footer: {
+                Text("Quiet hours, previews and the master switch apply to podcast alerts too.")
+            }
+            .kyroSettingsRowSurface()
         case .statistics: KyroPodcastStatisticsSettingsSection()
         case .importExport: KyroPodcastImportExportSections()
         case .autoplay, .shows: EmptyView()
@@ -423,6 +433,7 @@ struct KyroPodcastNotificationSettingsSections: View {
                     Task {
                         if await KyroPodcastNotifications.requestPermission() {
                             automation.updateAutomation { $0.notifications = true }
+                            KyroNotifications.shared.update { $0.enabled = true }
                             problem = nil
                         } else {
                             problem = "Notifications are turned off for Kyro in iOS Settings."

@@ -423,6 +423,11 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
         .disabled(isFindingTrailers)
         NotInterestedMenuButton(isNotInterested: isNotInterested, action: onToggleNotInterested)
+        #if os(iOS)
+        // Build 151: new-episode alerts for this series on this server and profile.
+        Divider()
+        KyroSeriesNotifyButton(contentID: detail.seriesId ?? detail.contentId, title: detail.title)
+        #endif
     }
 
     private var canShuffleSeries: Bool {
