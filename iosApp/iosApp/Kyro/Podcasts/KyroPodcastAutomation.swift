@@ -234,7 +234,7 @@ struct PodcastAutomationSettings: Codable, Equatable, Sendable {
 
 enum PodcastDiscoverSection: String, Codable, CaseIterable, Identifiable, Sendable {
     case featured, categories, continueListening, newReleases, trending, popular, networks, collections, spotlight,
-         subscriptions, latest
+         subscriptions, latest, recommended, becauseYouListen, favoriteNetworks, discoverNew, favoriteCategories
     var id: String { rawValue }
 
     var title: String {
@@ -250,21 +250,35 @@ enum PodcastDiscoverSection: String, Codable, CaseIterable, Identifiable, Sendab
         case .spotlight: "Today’s Collection"
         case .subscriptions: "Subscriptions"
         case .latest: "Latest Episodes"
+        case .recommended: "Recommended for You"
+        case .becauseYouListen: "Because You Listen To…"
+        case .favoriteNetworks: "More From Your Favorite Networks"
+        case .discoverNew: "Discover New Shows"
+        case .favoriteCategories: "Your Favorite Categories"
         }
     }
 
     /// Whether the section loads public data from the network when shown.
-    var usesNetwork: Bool { [.featured, .trending, .popular, .networks, .spotlight].contains(self) }
+    var usesNetwork: Bool { [.featured, .trending, .popular, .networks, .spotlight].contains(self) || (personalized && self != .favoriteCategories) }
+
+    var personalized: Bool { Self.personalSections.contains(self) }
+    static let personalSections: [Self] = [.recommended, .becauseYouListen, .favoriteNetworks, .discoverNew, .favoriteCategories]
 }
 
 struct PodcastDiscoverArrangement: Codable, Equatable, Sendable {
-    var order: [PodcastDiscoverSection] = PodcastDiscoverSection.allCases
+    static let legacyOrder = PodcastDiscoverSection.allCases.filter { !$0.personalized }
+    private static let defaultOrder: [PodcastDiscoverSection] = [.recommended, .featured, .becauseYouListen, .discoverNew,
+        .favoriteCategories, .categories, .continueListening, .newReleases, .trending, .popular, .favoriteNetworks,
+        .networks, .collections, .spotlight, .subscriptions, .latest]
+    var order: [PodcastDiscoverSection] = Self.defaultOrder
     var hidden: Set<PodcastDiscoverSection> = []
 
     static let standard = Self()
 
-    /// Every section exactly once; sections added later go at the end.
+    /// Upgrade the untouched old default. For custom layouts, keep the old
+    /// order and visibility intact and append unfamiliar sections.
     var normalized: Self {
+        if hidden.isEmpty, order == Self.legacyOrder || order.isEmpty { return .standard }
         var seen = Set<PodcastDiscoverSection>()
         var value = self
         value.order = order.filter { seen.insert($0).inserted } + PodcastDiscoverSection.allCases.filter { !seen.contains($0) }
@@ -469,6 +483,7 @@ final class KyroPodcastAutomation {
         var automation = PodcastAutomationSettings()
         var shows: [String: PodcastShowPreferences] = [:]
         var discover = PodcastDiscoverArrangement()
+        var personalizedDiscover = true
         var refresh = RefreshStatus()
         var autoDownloaded: [String] = []
         var notified: [String] = []
@@ -476,7 +491,7 @@ final class KyroPodcastAutomation {
         var timeSaved: Double = 0
 
         init() {}
-        private enum CodingKeys: String, CodingKey { case autoplay, automation, shows, discover, refresh, autoDownloaded, notified, audio, timeSaved }
+        private enum CodingKeys: String, CodingKey { case autoplay, automation, shows, discover, personalizedDiscover, refresh, autoDownloaded, notified, audio, timeSaved }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             autoplay = (try? values.decodeIfPresent(PodcastAutoplaySettings.self, forKey: .autoplay)).flatMap { $0 } ?? .init()
@@ -484,6 +499,7 @@ final class KyroPodcastAutomation {
             shows = ((try? values.decodeIfPresent([String: PodcastShowPreferences].self, forKey: .shows)).flatMap { $0 } ?? [:])
                 .mapValues(\.normalized).filter { !$0.value.isDefault }
             discover = (try? values.decodeIfPresent(PodcastDiscoverArrangement.self, forKey: .discover)).flatMap { $0 } ?? .init()
+            personalizedDiscover = (try? values.decodeIfPresent(Bool.self, forKey: .personalizedDiscover)) ?? true
             refresh = (try? values.decodeIfPresent(RefreshStatus.self, forKey: .refresh)).flatMap { $0 } ?? .init()
             autoDownloaded = (try? values.decodeIfPresent([String].self, forKey: .autoDownloaded)).flatMap { $0 } ?? []
             notified = (try? values.decodeIfPresent([String].self, forKey: .notified)).flatMap { $0 } ?? []
@@ -496,6 +512,7 @@ final class KyroPodcastAutomation {
     private(set) var automation: PodcastAutomationSettings
     private(set) var showPreferences: [String: PodcastShowPreferences]
     private(set) var discover: PodcastDiscoverArrangement
+    private(set) var personalizedDiscover: Bool
     private(set) var refresh: RefreshStatus
     /// Episodes this build downloaded automatically; only these are cleaned up.
     private(set) var autoDownloaded: Set<String>
@@ -517,6 +534,7 @@ final class KyroPodcastAutomation {
         automation = state.automation
         showPreferences = state.shows
         discover = state.discover.normalized
+        personalizedDiscover = state.personalizedDiscover
         refresh = state.refresh
         autoDownloaded = Set(state.autoDownloaded)
         notified = state.notified
@@ -697,6 +715,12 @@ final class KyroPodcastAutomation {
 
     func resetDiscover() { updateDiscover { $0 = .standard } }
 
+    func setPersonalizedDiscover(_ enabled: Bool) {
+        guard enabled != personalizedDiscover else { return }
+        personalizedDiscover = enabled
+        persist()
+    }
+
     // MARK: Refresh status
 
     func refreshStarted(now: Date = Date()) {
@@ -719,6 +743,7 @@ final class KyroPodcastAutomation {
         state.automation = automation
         state.shows = showPreferences
         state.discover = discover
+        state.personalizedDiscover = personalizedDiscover
         state.refresh = refresh
         state.autoDownloaded = Array(autoDownloaded).sorted()
         state.notified = notified
@@ -784,6 +809,13 @@ enum KyroPodcastAutomationBackup {
                     guard let value = arrangement($0) else { throw InvalidValue() }
                     automation.updateDiscover { $0 = value }
                 }, label: { "\(arrangement($0)?.visible.count ?? 0) sections shown" }),
+            BackupSetting(id: "podcasts.personalizedDiscover", group: .podcasts, title: "Personalized podcast discovery",
+                validate: { if case .bool = $0 { true } else { false } },
+                read: { .bool(automation.personalizedDiscover) },
+                write: {
+                    guard case .bool(let value) = $0 else { throw InvalidValue() }
+                    automation.setPersonalizedDiscover(value)
+                }, label: { if case .bool(true) = $0 { "On" } else { "Off" } }),
             BackupSetting(id: "podcasts.showPreferences", group: .podcasts, title: "Podcast show preferences",
                 validate: { showRows($0) != nil },
                 read: { showValue(automation.showPreferences, shows: library.shows) },
@@ -942,7 +974,8 @@ enum KyroPodcastAutomationBackup {
     }
 
     static func arrangement(_ value: BackupValue) -> PodcastDiscoverArrangement? {
-        guard case .array(let rows) = value, rows.count == PodcastDiscoverSection.allCases.count else { return nil }
+        guard case .array(let rows) = value,
+              rows.count == PodcastDiscoverSection.allCases.count || rows.count == PodcastDiscoverArrangement.legacyOrder.count else { return nil }
         var result = PodcastDiscoverArrangement()
         result.order = []
         for row in rows {
@@ -953,7 +986,9 @@ enum KyroPodcastAutomationBackup {
             result.order.append(section)
             if hidden { result.hidden.insert(section) }
         }
-        return result
+        if rows.count == PodcastDiscoverArrangement.legacyOrder.count,
+           Set(result.order) != Set(PodcastDiscoverArrangement.legacyOrder) { return nil }
+        return result.normalized
     }
 
     // MARK: Show preferences

@@ -372,6 +372,9 @@ struct KyroPodcastDownloadSettingsSections: View {
 struct KyroPodcastAppearanceSettingsSections: View {
     private let library = KyroPodcastLibrary.shared
     private let region = PodcastRegionStore.shared
+    private let automation = KyroPodcastAutomation.shared
+    private let recommendations = KyroPodcastRecommendationControls.shared
+    @State private var confirmingReset = false
 
     var body: some View {
         KyroAudioThemeSection(selection: library.preferences.theme, kind: .cassette,
@@ -381,8 +384,19 @@ struct KyroPodcastAppearanceSettingsSections: View {
             NavigationLink { KyroPodcastRegionPicker() } label: {
                 LabeledContent("Discovery Region", value: region.name)
             }
+            Toggle("Personalized Recommendations", isOn: Binding(get: { automation.personalizedDiscover },
+                                                                  set: automation.setPersonalizedDiscover))
+            Button("Refresh Recommendations", action: recommendations.refresh)
+                .disabled(!automation.personalizedDiscover)
+            Button("Reset Dismissed Recommendations") { confirmingReset = true }
+            if let problem = recommendations.problem { Text(problem).font(.footnote) }
         }
         .kyroSettingsRowSurface()
+        .confirmationDialog("Reset dismissed recommendations?", isPresented: $confirmingReset, titleVisibility: .visible) {
+            Button("Reset Dismissals", role: .destructive, action: recommendations.reset)
+        } message: {
+            Text("Shows marked Not Interested can appear again. This does not change your library or listening activity.")
+        }
     }
 }
 

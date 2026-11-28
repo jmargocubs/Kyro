@@ -287,10 +287,31 @@ struct KyroPodcastDiscoverHome: View {
     let openFeedEntry: () -> Void
     @FocusState private var searchFocused: Bool
     @State private var fullChart: KyroPodcastFullChart.Selection?
+    @State private var recommendations: PodcastRecommendationResult?
+    @State private var recommendationShelf: PodcastDiscoverSection?
+    @Environment(\.scenePhase) private var scenePhase
     private let library = KyroPodcastLibrary.shared
     private let region = PodcastRegionStore.shared
     private let quick = KyroPodcastQuickSubscribe.shared
     private let automation = KyroPodcastAutomation.shared
+    private let recommendationControls = KyroPodcastRecommendationControls.shared
+
+    private struct RecommendationLoad: Equatable {
+        let region: String
+        let sections: Set<PodcastDiscoverSection>
+        let shows: [String]
+        let revision: Int
+        let dismissed: Set<String>
+        let active: Bool
+    }
+
+    private var recommendationLoad: RecommendationLoad {
+        .init(region: region.storefront,
+              sections: PodcastRecommendationService.sections(enabled: automation.personalizedDiscover && !discovery.isShowingResults,
+                                                               visible: automation.discover.visible),
+              shows: library.shows.map(\.id), revision: recommendationControls.revision,
+              dismissed: recommendationControls.dismissed, active: scenePhase == .active)
+    }
 
     private var needsTopChart: Bool {
         automation.discover.isVisible(.featured) || automation.discover.isVisible(.popular)
@@ -312,6 +333,8 @@ struct KyroPodcastDiscoverHome: View {
         case .spotlight: spotlight
         case .subscriptions: subscriptions
         case .latest: latest
+        case .recommended, .becauseYouListen, .favoriteNetworks, .discoverNew, .favoriteCategories:
+            if automation.personalizedDiscover { personalizedShelf(section) }
         }
     }
     private let spotlightCollection = PodcastCollections.spotlight()
@@ -335,6 +358,32 @@ struct KyroPodcastDiscoverHome: View {
             }
         }
         .padding(.bottom, 24)
+        .task(id: recommendationLoad) {
+            let load = recommendationLoad
+            guard !load.sections.isEmpty else { recommendations = nil; return }
+            guard load.active else { return }
+            recommendationControls.loadIfNeeded()
+            let input = PodcastRecommendationInput(shows: library.shows, history: library.history)
+            do {
+                let result = try await PodcastRecommendationService.shared.recommendations(
+                    country: load.region, input: input, active: load.sections,
+                    dismissed: recommendationControls.dismissed, revision: load.revision)
+                if !Task.isCancelled { recommendations = result }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { recommendations = .init(offline: true) }
+            }
+        }
+        .onChange(of: region.storefront) { _, _ in recommendations = nil }
+        .navigationDestination(item: $recommendationShelf) { section in
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 18) {
+                    ForEach(recommendations?.shelves[section] ?? []) { recommendationTile($0) }
+                }
+                .padding(20)
+            }
+            .navigationTitle(section.title)
+        }
         .task(id: "\(region.storefront)|\(needsTopChart)") {
             charts.setCountry(region.storefront)
             // Build 144: only when Featured or Popular is shown.
@@ -538,6 +587,59 @@ struct KyroPodcastDiscoverHome: View {
     }
 
     // MARK: Personal shelves
+
+    @ViewBuilder
+    private func personalizedShelf(_ section: PodcastDiscoverSection) -> some View {
+        let entries = recommendations?.shelves[section] ?? []
+        let categories = recommendations?.categories ?? []
+        if section == .favoriteCategories, !categories.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                KyroPodcastShelfHeader(title: section.title)
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(categories) { category in
+                            Button(category.title) { fullChart = .init(category: category) }
+                                .buttonStyle(.bordered).tint(KyroPodcastPalette.accent)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }.scrollIndicators(.hidden)
+            }
+        } else if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                KyroPodcastShelfHeader(title: section.title,
+                                       caption: section == .becauseYouListen ? recommendations?.sourceTitle.map { "Based on \($0)" } : nil,
+                                       seeAll: entries.count > 8 ? { recommendationShelf = section } : nil)
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(entries.prefix(8)) { recommendationTile($0) }
+                    }
+                    .padding(.horizontal, 20)
+                }.scrollIndicators(.hidden)
+            }
+        } else if section == automation.discover.visible.first(where: \.personalized),
+                  recommendations?.shelves.values.allSatisfy(\.isEmpty) != false, categories.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                KyroPodcastShelfHeader(title: section.title)
+                Group {
+                    if recommendations == nil { ProgressView("Finding podcasts…") }
+                    else if recommendations?.offline == true { Text("Personalized discovery is offline. Try again later.") }
+                    else { Text("No matches yet. Follow shows you enjoy to help Kyro find more podcasts for you.") }
+                }
+                .font(.subheadline).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20)
+            }
+        }
+    }
+
+    private func recommendationTile(_ item: PodcastRecommendation) -> some View {
+        KyroPodcastSubscribableTile(request: item.candidate.opening, subtitle: item.reason) {
+            discovery.open(item.candidate.opening)
+        }
+        .contextMenu {
+            Button("Not Interested", systemImage: "hand.thumbsdown") { recommendationControls.dismiss(item.candidate) }
+            Button("Refresh Recommendations", systemImage: "arrow.clockwise", action: recommendationControls.refresh)
+        }
+    }
 
     @ViewBuilder
     private var continueListening: some View {
