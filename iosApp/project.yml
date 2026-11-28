@@ -116,8 +116,8 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Silo
-        MARKETING_VERSION: "1.0.148"
-        CURRENT_PROJECT_VERSION: 148
+        MARKETING_VERSION: "1.0.149"
+        CURRENT_PROJECT_VERSION: 149
         INFOPLIST_FILE: iosApp/Info.plist
         # Kyro's iPhone icon lives in Kyro/KyroBrand.xcassets; the Silo
         # AppIcon set stays in place for the macOS target.
@@ -148,6 +148,8 @@ targets:
       - target: SiloNotificationService
         embed: true
       - target: SiloDownloadsActivity
+        embed: true
+      - target: KyroWidgets
         embed: true
 
   # NOTE: tvOS-specific source files live under iosApp/tvOS/. They are guarded
@@ -317,8 +319,8 @@ targets:
     settings:
       base:
         PRODUCT_NAME: SiloNotificationService
-        MARKETING_VERSION: "1.0.148"
-        CURRENT_PROJECT_VERSION: 148
+        MARKETING_VERSION: "1.0.149"
+        CURRENT_PROJECT_VERSION: 149
         INFOPLIST_FILE: NotificationService/Info.plist
         SDKROOT: iphoneos
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
@@ -346,9 +348,35 @@ targets:
     settings:
       base:
         PRODUCT_NAME: SiloDownloadsActivity
-        MARKETING_VERSION: "1.0.148"
-        CURRENT_PROJECT_VERSION: 148
+        MARKETING_VERSION: "1.0.149"
+        CURRENT_PROJECT_VERSION: 149
         INFOPLIST_FILE: DownloadsActivity/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+
+  KyroWidgets:
+    templates: [ShippableProduct]
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: KyroWidgets
+        excludes: ["Info.plist", "*.entitlements"]
+      - path: iosApp/Kyro/Widgets/KyroWidgetSnapshot.swift
+    configFiles:
+      Debug: Signing/KyroWidgets.xcconfig
+      Release: Signing/KyroWidgets.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: KyroWidgets
+        MARKETING_VERSION: "1.0.149"
+        CURRENT_PROJECT_VERSION: 149
+        INFOPLIST_FILE: KyroWidgets/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
         TARGETED_DEVICE_FAMILY: "1,2"
         SDKROOT: iphoneos
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"

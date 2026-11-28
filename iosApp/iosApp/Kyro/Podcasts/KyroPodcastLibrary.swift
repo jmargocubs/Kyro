@@ -603,6 +603,9 @@ final class KyroPodcastLibrary {
     }
 
     private func setEpisodes(_ result: PodcastFeedCache) {
+        #if os(iOS)
+        KyroWidgetPublisher.shared.invalidate()
+        #endif
         let list = result.episodes.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
         if episodes[result.show.id] != list { episodes[result.show.id] = list }
     }
@@ -614,6 +617,9 @@ final class KyroPodcastLibrary {
     }
 
     private func persist() {
+        #if os(iOS)
+        KyroWidgetPublisher.shared.invalidate()
+        #endif
         state.shows = shows
         state.saved = saved
         state.favoriteShows = favoriteShows
@@ -624,6 +630,9 @@ final class KyroPodcastLibrary {
 
     private func persistProgress() {
         progressWriter.submit(state.progress)
+        #if os(iOS)
+        KyroWidgetPublisher.shared.invalidate()
+        #endif
     }
 
     #if KYRO_PODCAST_HOST_TESTS

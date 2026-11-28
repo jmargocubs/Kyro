@@ -100,6 +100,8 @@ struct KyroAudioGuestAccess: ViewModifier {
 
 @MainActor @Observable
 final class KyroPodcastBrowsing {
+    static let shared = KyroPodcastBrowsing()
+    var widgetEpisode: PodcastEntry?
     var section: KyroPodcastBrowser.Section = .discover
     var libraryShelf: KyroPodcastLibraryHome.Shelf = .shows
     /// Set by the header's search button; Discover focuses its search field.
@@ -193,6 +195,9 @@ struct KyroPodcastBrowser: View {
         }
         .navigationDestination(item: $discovery.destination) { request in
             KyroPodcastOpeningPage(request: request)
+        }
+        .navigationDestination(item: $browsing.widgetEpisode) { entry in
+            KyroPodcastEpisodeDetailPage(entry: entry)
         }
         .task(id: discovery.submitted) {
             if section == .discover { await discovery.search() }
