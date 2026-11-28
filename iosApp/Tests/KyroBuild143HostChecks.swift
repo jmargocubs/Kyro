@@ -213,8 +213,8 @@ enum KyroBuild143HostChecks {
         check(browser.contains("case discover = \"Discover\", library = \"Library\", upNext = \"Up Next\"")
               && !browser.contains("playlists = \"Playlists\""), "exactly three Podcast sections")
         check(discover.contains("case .playlists: KyroPodcastPlaylistsHome()")
-              && discover.contains("static let shortcuts: [Shelf] = [.latest, .continueListening, .downloads, .saved, .playlists, .history]"),
-              "Playlists and the other shortcuts live in Library")
+              && discover.contains("static let shortcuts: [Shelf] = [.latest, .continueListening, .downloads, .saved, .playlists, .history, .statistics]"),
+              "Playlists and the other shortcuts live in Library, with Statistics directly below History")
         for name in ["Shows", "Latest", "Saved", "Downloads", "History"] {
             check(discover.contains("\"\(name)\""), "Build 135 shelf name \(name) kept")
         }
@@ -238,7 +238,8 @@ enum KyroBuild143HostChecks {
         }
         // Build 145: checked directly: the half-second tick and the trim timer never journal.
         let tick = player.components(separatedBy: "private func tick(").last?.components(separatedBy: "private func updateDuration").first ?? ""
-        let trim = player.components(separatedBy: "private func trimTick()").last?.components(separatedBy: "private func flushSaved").first ?? ""
+        let trim = player.components(separatedBy: "private func trimTick()").dropFirst().first?
+            .components(separatedBy: "// MARK: Device-local listening activity").first ?? ""
         check(!player.contains("Timer.publish") && !tick.contains("journal(") && !trim.contains("journal("),
               "diagnostics are per transition, never per tick")
 

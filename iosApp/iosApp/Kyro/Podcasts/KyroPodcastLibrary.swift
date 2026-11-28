@@ -214,13 +214,15 @@ final class KyroPodcastLibrary {
         var saved: Set<String> = []
         var favoriteShows: Set<String> = []
         var history: [PodcastEntry] = []
+        // Builds before 147 stored order but no playback timestamps.
+        var historyDates: [String: Date]? = nil
         var retained: [String: PodcastEntry] = [:]
         var queue = PodcastQueue()
 
         // Progress is written separately on playback checkpoints. Never
         // encode feeds, listening history and the complete queue on a tick.
         private enum CodingKeys: String, CodingKey {
-            case shows, saved, favoriteShows, history, retained, queue
+            case shows, saved, favoriteShows, history, historyDates, retained, queue
         }
     }
     private static let progressKey = "kyrox.podcasts.progress.v1"
@@ -487,14 +489,32 @@ final class KyroPodcastLibrary {
         persist()
     }
 
-    func recordStart(_ entry: PodcastEntry) {
+    func recordStart(_ entry: PodcastEntry, at date: Date = Date()) {
         history.removeAll { $0.id == entry.id }
         history.insert(entry, at: 0)
-        if history.count > 150 { history.removeLast() }
+        if state.historyDates == nil { state.historyDates = [:] }
+        state.historyDates?[entry.id] = date
+        if history.count > 150 {
+            let removed = history.removeLast()
+            state.historyDates?.removeValue(forKey: removed.id)
+        }
         retain(entry)
     }
 
-    func clearHistory() { history = []; persist() }
+    func historyDate(for id: String) -> Date? { state.historyDates?[id] }
+
+    func removeHistory(_ id: String) {
+        guard history.contains(where: { $0.id == id }) else { return }
+        history.removeAll { $0.id == id }
+        state.historyDates?.removeValue(forKey: id)
+        persist()
+    }
+
+    func clearHistory() {
+        history = []
+        state.historyDates = nil
+        persist()
+    }
 
     func checkpoint(_ entry: PodcastEntry, position: Double, duration: Double, played: Bool, publish: Bool) {
         let safeDuration = duration.isFinite && duration > 0 ? min(604_800, duration) : 0

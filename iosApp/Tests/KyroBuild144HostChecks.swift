@@ -299,7 +299,7 @@ enum KyroBuild144HostChecks {
 
     private static func contracts() throws {
         let player = try source("Kyro/Podcasts/KyroPodcastPlayer.swift")
-        let ended = player.components(separatedBy: "private func ended()").last ?? ""
+        let ended = player.components(separatedBy: "private func ended(outroFrom:").dropFirst().first ?? ""
         func position(_ text: String, in body: String) -> Int { body.range(of: text).map { body.distance(from: body.startIndex, to: $0.lowerBound) } ?? -1 }
         check(position("save(publish: true)", in: ended) < position("sleep.shouldPause", in: ended)
               && position("sleep.shouldPause", in: ended) < position("advance(after: current", in: ended),
@@ -311,7 +311,8 @@ enum KyroBuild144HostChecks {
         check(!advance.contains("refresh(") && !advance.contains("PodcastFeedService"), "advancing never fetches feeds")
         let stop = player.components(separatedBy: "func stop()").last?.components(separatedBy: "func seek(").first ?? ""
         check(stop.contains("current = nil") && !stop.contains("advance("), "an explicit stop never starts another episode")
-        check(player.contains("guard let current, hasSession else { return }") && player.contains("static let maxAutomaticFailures = 3")
+        check(ended.contains("guard let current, hasSession, !didReachEnd, !clock.seeking else { return }")
+              && player.contains("static let maxAutomaticFailures = 3")
               && player.contains("startedAutomatically, hasSession"), "yielded or stopped sessions never advance; recovery is bounded")
         check(player.contains("var effectiveSpeed: Double { showPreferences.speed ?? library.preferences.speed }"),
               "playback speed inherits per show")
