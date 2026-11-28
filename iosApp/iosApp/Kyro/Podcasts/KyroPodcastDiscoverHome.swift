@@ -303,6 +303,30 @@ struct KyroPodcastDiscoverHome: View {
     private let library = KyroPodcastLibrary.shared
     private let region = PodcastRegionStore.shared
     private let quick = KyroPodcastQuickSubscribe.shared
+    private let automation = KyroPodcastAutomation.shared
+
+    private var needsTopChart: Bool {
+        automation.discover.isVisible(.featured) || automation.discover.isVisible(.popular)
+    }
+
+    @ViewBuilder
+    private func discoverSection(_ section: PodcastDiscoverSection) -> some View {
+        switch section {
+        case .featured: featured
+        case .categories:
+            categories
+            if let category = charts.category { categoryShelf(category) }
+        case .continueListening: continueListening
+        case .newReleases: newEpisodes
+        case .trending: trending
+        case .popular: popular
+        case .networks: networks
+        case .collections: collections
+        case .spotlight: spotlight
+        case .subscriptions: subscriptions
+        case .latest: latest
+        }
+    }
     private let spotlightCollection = PodcastCollections.spotlight()
 
     var body: some View {
@@ -311,18 +335,12 @@ struct KyroPodcastDiscoverHome: View {
             if discovery.isShowingResults {
                 searchResults
             } else {
-                featured
-                categories
-                if let category = charts.category { categoryShelf(category) }
-                continueListening
-                newEpisodes
-                trending
-                popular
-                networks
-                collections
-                subscriptions
-                latest
-                if charts.failed && charts.top == nil {
+                // Build 144: the listener's order; hidden sections are never built,
+                // so they load nothing.
+                ForEach(automation.discover.visible) { section in
+                    discoverSection(section)
+                }
+                if needsTopChart && charts.failed && charts.top == nil {
                     Text("Apple Podcasts charts are unavailable right now. Search by title or add a public RSS feed.")
                         .font(.footnote).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20)
                 }
@@ -330,9 +348,10 @@ struct KyroPodcastDiscoverHome: View {
             }
         }
         .padding(.bottom, 24)
-        .task(id: region.storefront) {
+        .task(id: "\(region.storefront)|\(needsTopChart)") {
             charts.setCountry(region.storefront)
-            await charts.loadTop()
+            // Build 144: only when Featured or Popular is shown.
+            if needsTopChart { await charts.loadTop() }
         }
         .sheet(isPresented: $choosingRegion) { NavigationStack { KyroPodcastRegionPicker() } }
         .alert("Subscription", isPresented: Binding(get: { quick.message != nil }, set: { if !$0 { quick.message = nil } })) {
@@ -675,6 +694,11 @@ struct KyroPodcastDiscoverHome: View {
                 }
                 .padding(.horizontal, 20)
             }
+        }
+    }
+
+    private var spotlight: some View {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 12) {
                 if !charts.spotlight.isEmpty {
                     NavigationLink { KyroPodcastCollectionPage(collection: spotlightCollection) } label: {
@@ -1123,6 +1147,10 @@ struct KyroPodcastLibraryHome: View {
                 manageMenu
             }
             .padding(.horizontal, 20)
+            if !library.shows.isEmpty {
+                // Build 144: last successful refresh, failures and Retry.
+                KyroPodcastRefreshStatusLine().padding(.horizontal, 20)
+            }
             if library.shows.count > 6 {
                 KyroAudioSearchField(hasText: !query.isEmpty, clear: { query = "" }) {
                     TextField("Search your shows", text: $query).autocorrectionDisabled()

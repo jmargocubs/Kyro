@@ -238,9 +238,18 @@ struct PodcastFeedCache: Codable, Sendable {
     let show: PodcastShow
     let episodes: [PodcastEpisode]
     var documentAddress: URL? = nil
+    /// Build 144: 2 when notes kept paragraphs and links (Build 143 parser).
+    /// Older caches are refetched once in full; episode IDs do not change.
+    var notesFormat: Int? = nil
+    static let notesFormat = 2
 
     func isFresh(for url: URL, maxAge: TimeInterval, now: Date = Date()) -> Bool {
         address == url && (0..<maxAge).contains(now.timeIntervalSince(fetched))
+    }
+
+    /// Fresh and parsed with the current notes format; only then is a fetch skipped.
+    func isUsable(for url: URL, maxAge: TimeInterval, now: Date = Date()) -> Bool {
+        notesFormat == Self.notesFormat && isFresh(for: url, maxAge: maxAge, now: now)
     }
 }
 
@@ -270,7 +279,7 @@ actor PodcastFeedService {
         if response.status == 304, let cached {
             return .init(address: cached.address, fetched: Date(), etag: cached.etag,
                          modified: cached.modified, show: cached.show, episodes: cached.episodes,
-                         documentAddress: cached.documentAddress)
+                         documentAddress: cached.documentAddress, notesFormat: cached.notesFormat)
         }
         var feed = try PodcastFeed.parse(response.data, at: response.address, showID: show.id)
         var resolved = response
@@ -306,13 +315,14 @@ actor PodcastFeedService {
         }
         return .init(address: canonical, fetched: Date(), etag: resolved.etag,
                      modified: resolved.modified, show: current, episodes: episodes,
-                     documentAddress: resolved.address)
+                     documentAddress: resolved.address, notesFormat: PodcastFeedCache.notesFormat)
     }
 
     private func request(_ url: URL, cache: PodcastFeedCache?) async throws -> Response {
         try await requests.run(url) {
             var request = URLRequest(url: url)
-            if let cache, cache.address == url {
+            // An outdated parse asks for the whole feed so its notes are re-read.
+            if let cache, cache.address == url, cache.notesFormat == PodcastFeedCache.notesFormat {
                 request.setValue(cache.etag, forHTTPHeaderField: "If-None-Match")
                 request.setValue(cache.modified, forHTTPHeaderField: "If-Modified-Since")
             }

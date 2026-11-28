@@ -124,6 +124,8 @@ struct KyroPodcastBrowser: View {
     @State private var fallbackScroll = PageChromeScrollState()
     @State private var showSettings = false
     @State private var showFeedEntry = false
+    @State private var showAutoplay = false
+    @State private var showCustomize = false
     @State private var isDisplayed = false
     private var section: Section { browsing.section }
     private var runway: CGFloat? { isSecondaryDestination ? nil : shellHeader?.runway }
@@ -160,6 +162,8 @@ struct KyroPodcastBrowser: View {
             .padding(.top, 8)
         }
         .scrollDismissesKeyboard(.interactively)
+        // Build 144: pull to refresh every subscribed feed (bounded batches).
+        .refreshable { await KyroPodcastRefreshCoordinator.shared.refresh(.manual) }
         .foregroundStyle(.white)
         .tint(KyroModernStyle.crimson)
         .background {
@@ -185,6 +189,13 @@ struct KyroPodcastBrowser: View {
         .toolbar(hosted ? .hidden : .visible, for: .navigationBar)
         .toolbar { if !hosted { ToolbarItemGroup(placement: .topBarTrailing) { actions } } }
         .sheet(isPresented: $showSettings) { NavigationStack { KyroPodcastSettings() } }
+        .sheet(isPresented: $showAutoplay) {
+            NavigationStack {
+                KyroPodcastAutoplaySettingsView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showAutoplay = false } } }
+            }
+        }
+        .sheet(isPresented: $showCustomize) { NavigationStack { KyroPodcastCustomizeDiscover() } }
         .sheet(isPresented: $showFeedEntry, onDismiss: discovery.openPendingFeed) {
             NavigationStack { KyroPodcastFeedEntrySheet(discovery: discovery) }
         }
@@ -200,22 +211,22 @@ struct KyroPodcastBrowser: View {
         .task(id: isDisplayed && scenePhase == .active) {
             // Bounded, interval-gated batches (Build 133), never every feed at once.
             guard isDisplayed, scenePhase == .active else { return }
-            await library.restoreAll()
-            KyroPodcastPlaylists.shared.reconcile(subscribed: library.shows.map(\.id))
-            _ = await library.refreshAll(automatic: true)
-            KyroPodcastPlaylists.shared.resolvePending { KyroPodcastDiscoveryBackup.lookup($0, library: library) }
+            // Build 144: interval-gated refresh plus new-episode downloads and notifications.
+            await KyroPodcastRefreshCoordinator.shared.refresh(.open)
         }
     }
 
+    /// Build 144: one settings menu. Podcast search is Discover's field;
+    /// Silo's global Search stays in the app header.
     private var actions: some View {
-        Group {
-            Button {
-                browsing.section = .discover
-                browsing.focusSearch = true
-            } label: { Label("Search Podcasts", systemImage: "magnifyingglass") }
-            Button { showSettings = true } label: { Label("Podcast Settings", systemImage: "gearshape") }
+        Menu {
+            Button("Podcast Settings", systemImage: "gearshape") { showSettings = true }
+            Button("Autoplay", systemImage: "play.circle") { showAutoplay = true }
+            Button("Customize Discover", systemImage: "rectangle.3.group") { showCustomize = true }
+        } label: {
+            Image(systemName: "gearshape").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
         }
-        .labelStyle(.iconOnly)
+        .accessibilityLabel("Podcast Settings")
     }
 }
 
@@ -425,6 +436,8 @@ struct KyroPodcastShowView: View {
     @State private var episodeQuery = ""
     @State private var episodeSort = PodcastEpisodeSort.newest
     @State private var episodeFilter = PodcastEpisodeShowFilter.all
+    @State private var showSettings = false
+    @State private var appliedSavedSort = false
     private let library = KyroPodcastLibrary.shared
     private var show: PodcastShow { library.show(for: initialShow.id) ?? initialShow }
 
@@ -465,6 +478,12 @@ struct KyroPodcastShowView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Refresh Feed")
+                            Button { showSettings = true } label: {
+                                Image(systemName: "gearshape").frame(width: 46, height: 46)
+                                    .background(Circle().fill(KyroPodcastPalette.chip))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Show Settings")
                         }
                     }
                 }
@@ -544,7 +563,13 @@ struct KyroPodcastShowView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if needsPageShelf && !shelfCoversPushedPages { KyroRadioPageNowPlayingBar() }
         }
+        .sheet(isPresented: $showSettings) { NavigationStack { KyroPodcastShowSettingsView(show: show) } }
         .task {
+            if !appliedSavedSort {
+                appliedSavedSort = true
+                if let saved = KyroPodcastAutomation.shared.preferences(for: show.id).sort,
+                   let sort = PodcastEpisodeSort(rawValue: saved) { episodeSort = sort }
+            }
             await library.restore(show)
             if library.entries(for: show).isEmpty, !Task.isCancelled { await refresh() }
         }
@@ -762,8 +787,9 @@ struct KyroPodcastSettings: View {
                     }
                 }
             } header: { Text("Subscriptions") }
-              footer: { Text("Automatic refresh runs in the foreground when you open Podcasts, in small batches.") }
+              footer: { Text("Automatic refresh checks feeds older than this interval, in small batches.") }
             .kyroSettingsRowSurface()
+            KyroPodcastAutomationSections()
             Section("Downloads") {
                 Toggle("Wi-Fi Only", isOn: preference(\.wifiOnly))
                 Toggle("Remove Downloads After Playing", isOn: preference(\.removeCompleted))

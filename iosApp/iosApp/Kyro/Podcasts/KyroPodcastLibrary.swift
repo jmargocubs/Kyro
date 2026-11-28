@@ -348,8 +348,10 @@ final class KyroPodcastLibrary {
         await restore(show)
         guard let current = shows.first(where: { $0.id == show.id }) else { return }
         let existing = cache[show.id]
-        if existing?.isFresh(for: current.feed, maxAge: maxAge) == true { return }
-        let result = try await PodcastFeedService.shared.load(current, cached: existing, maxAge: maxAge)
+        if existing?.isUsable(for: current.feed, maxAge: maxAge) == true { return }
+        // Build 144: an outdated notes format is refetched once in full.
+        let notesCurrent = existing?.notesFormat == PodcastFeedCache.notesFormat
+        let result = try await PodcastFeedService.shared.load(current, cached: existing, maxAge: notesCurrent ? maxAge : 0)
         try Task.checkCancellation()
         guard isSubscribed(current) else { return }
         if let duplicate = shows.first(where: {
@@ -371,10 +373,17 @@ final class KyroPodcastLibrary {
     }
 
     func refreshAll(automatic: Bool) async -> Int {
-        guard !isRefreshing, !automatic || preferences.refreshHours > 0 else { return 0 }
+        await refreshAllDetailed(automatic: automatic).failures.count
+    }
+
+    /// Build 144: which shows were checked and why any failed. Same bounded,
+    /// interval-gated batches as before; never every feed at once in the
+    /// automatic pass.
+    func refreshAllDetailed(automatic: Bool) async -> (attempted: Int, failures: [String: String]) {
+        guard !isRefreshing, !automatic || preferences.refreshHours > 0 else { return (0, [:]) }
         if automatic {
             let now = Date()
-            guard now.timeIntervalSince(lastAutomaticPass ?? .distantPast) >= 120 else { return 0 }
+            guard now.timeIntervalSince(lastAutomaticPass ?? .distantPast) >= 120 else { return (0, [:]) }
             lastAutomaticPass = now
         }
         isRefreshing = true
@@ -385,26 +394,32 @@ final class KyroPodcastLibrary {
         let candidates = automatic ? Array(rotated.filter {
             Date().timeIntervalSince(automaticChecked[$0.id] ?? .distantPast) >= interval
         }.prefix(8)) : sorted
-        var failures = 0
+        var failures: [String: String] = [:]
         // Small parallel batches, with a hard per-operation bound.
         for index in stride(from: 0, to: candidates.count, by: 3) {
             if Task.isCancelled { break }
             let batch = candidates[index..<min(index + 3, candidates.count)]
-            await withTaskGroup(of: Bool.self) { group in
+            await withTaskGroup(of: (String, String?).self) { group in
                 for show in batch {
                     group.addTask { @MainActor in
-                        do { try await self.refresh(show, maxAge: interval); return true }
-                        catch { return false }
+                        do { try await self.refresh(show, maxAge: interval); return (show.id, nil) }
+                        catch { return (show.id, error.localizedDescription) }
                     }
                 }
-                for await success in group where !success { failures += 1 }
+                for await (id, failure) in group { if let failure { failures[id] = failure } }
             }
             if automatic {
                 automaticCursor = batch.last?.id ?? automaticCursor
                 for show in batch { automaticChecked[show.id] = Date() }
             }
         }
-        return failures
+        return (candidates.count, failures)
+    }
+
+    /// Build 144: a cached feed parsed before notes kept their formatting.
+    func notesOutdated(_ showID: String) -> Bool {
+        guard let cached = cache[showID] else { return false }
+        return cached.notesFormat != PodcastFeedCache.notesFormat
     }
 
     func entries(for show: PodcastShow, limit: Int = PodcastFeed.episodeLimit) -> [PodcastEntry] {

@@ -111,6 +111,9 @@ enum SettingsBackupLiveRegistry {
                                                            scope: { KyroHomeShelfHost.currentScope() }))
         // Build 142: discovery region and playlists (portable references only).
         settings.append(contentsOf: KyroPodcastDiscoveryBackup.make(playlists: .shared, region: .shared, library: .shared))
+        // Build 144: autoplay, refresh/download/notification policy, Discover layout and
+        // per-show preferences. Never audio files, feed credentials or stream addresses.
+        settings.append(contentsOf: KyroPodcastAutomationBackup.make(automation: .shared, library: .shared))
 
         // Only the behavior is portable. The containing launch-state record also holds server IDs,
         // remembered profile IDs and PIN state; never serialize that record wholesale.

@@ -5,8 +5,19 @@ import SwiftUI
 
 struct KyroPodcastPresentation: ViewModifier {
     private let player = KyroPodcastPlayer.shared
+    private let notifications = KyroPodcastNotificationRouter.shared
     func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(get: { player.isShowingNowPlaying && player.hasSession },
+        content
+        // Build 144: a tapped new-episode notification opens its details.
+        .sheet(item: Binding(get: { notifications.pending }, set: { notifications.pending = $0 })) { entry in
+            NavigationStack {
+                KyroPodcastEpisodeDetailPage(entry: entry)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Done") { notifications.pending = nil } }
+                    }
+            }
+        }
+        .sheet(isPresented: Binding(get: { player.isShowingNowPlaying && player.hasSession },
                                            set: { player.isShowingNowPlaying = $0 })) {
             if let entry = player.current {
                 Group {

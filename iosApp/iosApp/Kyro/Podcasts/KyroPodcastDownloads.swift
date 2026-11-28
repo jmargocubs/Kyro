@@ -11,6 +11,9 @@ final class KyroPodcastDownloads {
     private(set) var completed: [String: Int64] = [:]
     var storage: Int64 { completed.values.reduce(0, +) }
     @ObservationIgnored private var transfers: [String: Transfer] = [:]
+    /// Build 144: called after any transfer ends, so automatic downloads can continue.
+    @ObservationIgnored var onFinish: ((PodcastEntry) -> Void)?
+    var activeTransfers: Int { transfers.count }
     @ObservationIgnored private let location = PodcastDownloadLocation(
         root: URL.applicationSupportDirectory.appendingPathComponent("KyroPodcasts/Audio", isDirectory: true))
 
@@ -77,6 +80,7 @@ final class KyroPodcastDownloads {
             case .failure(let error):
                 self.status[entry.id] = .failed(error.localizedDescription)
             }
+            self.onFinish?(entry)
         })
         let configuration = PodcastRedirects.configuration(wifiOnly: wifiOnly)
         configuration.timeoutIntervalForResource = 3600

@@ -141,6 +141,11 @@ struct KyroPodcastEpisodeDetailPage: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { if !shelfCoversPushedPages { KyroRadioPageNowPlayingBar() } }
         .task(id: entry.id) {
+            // Build 144: a subscribed show cached before notes kept their
+            // formatting is re-read once (IDs and progress are unchanged).
+            if let show = parentShow, library.isSubscribed(show), library.notesOutdated(show.id) {
+                try? await library.refresh(show)
+            }
             // One bounded request, only when the feed declares chapters.
             guard !chaptersLoaded, let url = entry.episode.chaptersURL else { return }
             chaptersLoaded = true
@@ -233,17 +238,38 @@ struct KyroPodcastEpisodeDetailPage: View {
     private var notes: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("About This Episode").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
-            let paragraphs = PodcastEpisodeText.paragraphs(entry.episode.summary)
+            // Read the refreshed copy when the feed was just re-read.
+            let summary = library.episodes[entry.episode.showID]?.first(where: { $0.id == entry.id })?.summary ?? entry.episode.summary
+            let paragraphs = PodcastEpisodeText.paragraphs(summary)
             if paragraphs.isEmpty {
                 Text("The publisher didn’t include a description.").foregroundStyle(KyroModernStyle.secondary)
             }
-            ForEach(Array(paragraphs.prefix(80).enumerated()), id: \.offset) { _, paragraph in
-                Text(PodcastEpisodeText.linked(paragraph))
-                    .font(.body).foregroundStyle(Color.white.opacity(0.86))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            // Build 144: readable notes. Paragraph and line spacing, Dynamic
+            // Type body text, high-contrast underlined links, and long
+            // addresses wrap inside the column.
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(Array(paragraphs.prefix(80).enumerated()), id: \.offset) { _, paragraph in
+                    Text(Self.styled(paragraph))
+                        .font(.body)
+                        .lineSpacing(5)
+                        .foregroundStyle(Color.white.opacity(0.9))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
+    }
+
+    static let linkColor = Color(red: 1.0, green: 0.66, blue: 0.70)
+
+    static func styled(_ paragraph: String) -> AttributedString {
+        var text = PodcastEpisodeText.linked(paragraph)
+        for run in text.runs where run.link != nil {
+            text[run.range].foregroundColor = linkColor
+            text[run.range].underlineStyle = .single
+        }
+        return text
     }
 
     private var chapterList: some View {
