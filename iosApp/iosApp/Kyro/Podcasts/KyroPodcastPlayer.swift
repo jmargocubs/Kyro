@@ -558,6 +558,7 @@ final class KyroPodcastPlayer {
 
     func resume() {
         guard let current else { return }
+        resumeAfterInterruption = false
         if state == .failed || didReachEnd { play(current); return }
         measurePlayback()
         if !wantsPlayback { historyDay = nil }
@@ -590,6 +591,9 @@ final class KyroPodcastPlayer {
 
     /// Build 145: every pause records its cause for device diagnosis.
     func pause(reason: String) {
+        // Explicit pause, route loss and sleep expiry supersede any pending
+        // system resume, even if the interruption already paused the player.
+        resumeAfterInterruption = false
         guard current != nil, state != .failed else { return }
         if wantsPlayback { journal("pause", "reason=\(reason)") }
         measurePlayback()
@@ -687,7 +691,6 @@ final class KyroPodcastPlayer {
         guard hasSession else { return }
         journal("yield")
         pause()
-        resumeAfterInterruption = false
         hasSession = false
         isShowingNowPlaying = false
         setSleep(0)
@@ -875,18 +878,24 @@ final class KyroPodcastPlayer {
         let center = NotificationCenter.default
         sessionObservers = [
             center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                    .flatMap(AVAudioSession.InterruptionType.init)
                 let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                 MainActor.assumeIsolated {
                     guard let self, self.hasSession else { return }
-                    self.journal("interruption", type == AVAudioSession.InterruptionType.began.rawValue ? "began" : "ended options=\(options)")
-                    if type == AVAudioSession.InterruptionType.began.rawValue {
-                        self.resumeAfterInterruption = self.wantsPlayback
+                    switch type {
+                    case .began:
+                        self.journal("interruption", "began")
+                        guard self.wantsPlayback else { return }
                         self.pause(reason: "interruption")
-                    } else {
+                        self.resumeAfterInterruption = true
+                    case .ended:
+                        self.journal("interruption", "ended options=\(options)")
                         let pending = self.resumeAfterInterruption
                         self.resumeAfterInterruption = false
                         if pending, AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) { self.resume() }
+                    default:
+                        break
                     }
                 }
             },

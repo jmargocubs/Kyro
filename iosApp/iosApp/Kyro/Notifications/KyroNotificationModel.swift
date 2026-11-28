@@ -523,6 +523,18 @@ enum KyroAlertRoute: Equatable, Sendable {
 
     static func token(_ value: String) -> String { KyroAlertHash.hex(value) }
 
+    // Retain Build 151's token format so valid delivered alerts still open.
+    static func requestToken(scope: String, requestID: String) -> String { token(scope + requestID) }
+
+    static func requestContent(token: String, scope: String?, requests: [String: [String: Bool]],
+                               targets: [String: String]) -> String? {
+        guard let scope, let target = targets[token],
+              requests[scope]?.contains(where: {
+                  $0.value && requestToken(scope: scope, requestID: $0.key) == token
+              }) == true else { return nil }
+        return target
+    }
+
     var url: URL {
         let path: String
         switch self {

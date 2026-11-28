@@ -534,6 +534,18 @@ enum KyroBuild128HostChecks {
         _ = m.outputRouteLost()
         check(m.state == .paused, "headphones unplugged pause")
         _ = m.resume(); m.playerStarted(generation: m.generation)
+        _ = m.interruptionBegan()
+        check(m.pause().isEmpty && m.interruptionEnded(shouldResume: true).isEmpty && m.state == .paused,
+              "explicit pause during interruption cancels the pending resume")
+        _ = m.resume(); m.playerStarted(generation: m.generation)
+        _ = m.interruptionBegan()
+        check(m.outputRouteLost().isEmpty && m.interruptionEnded(shouldResume: true).isEmpty && m.state == .paused,
+              "disconnect during interruption does not resume on another output")
+        _ = m.resume(); m.playerStarted(generation: m.generation)
+        _ = m.interruptionBegan()
+        check(m.yieldToOtherPlayback().isEmpty && m.interruptionEnded(shouldResume: true).isEmpty && m.state == .paused,
+              "a new audio owner during interruption cannot be displaced by an automatic resume")
+        _ = m.resume(); m.playerStarted(generation: m.generation)
         _ = m.yieldToOtherPlayback()
         check(m.state == .paused && !m.isActive, "radio pauses when other playback starts")
         check(m.stop() == [.stopPlayer] && m.state == .idle && m.station == nil, "stop clears the session")

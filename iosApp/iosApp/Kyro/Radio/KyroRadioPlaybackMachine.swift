@@ -104,8 +104,9 @@ struct KyroRadioPlaybackMachine: Equatable, Sendable {
     }
 
     mutating func pause() -> [Effect] {
-        guard station != nil, state.isActive else { return [] }
+        // Cancel a pending interruption resume even when already paused.
         resumesAfterInterruption = false
+        guard station != nil, state.isActive else { return [] }
         generation += 1
         state = .paused
         return [.pausePlayer]
