@@ -172,24 +172,27 @@ final class KyroSettingsIntegrationTests: XCTestCase {
             IOSSettingsOverviewCategory.allCases.map(\.title),
             [
                 "Appearance & Navigation",
+                "Notifications",
                 "Playback",
                 "Live TV",
                 "Sports Dashboard",
-                "Radio",
-                "Podcasts",
+                "Radio Settings",
+                "Podcast Settings",
+                "Siri & Shortcuts",
                 "Account & Connections",
                 "Backup & Restore",
                 "Downloads & Storage",
                 "Privacy",
                 "Advanced & Diagnostics",
-                "About Kyro",
+                "About Kyro X",
             ]
         )
         XCTAssertEqual(IOSSettingsOverviewGroup.allCases.map(\.rawValue),
                        ["Appearance", "Media & Playback", "Live TV", "Sports", "Radio & Podcasts", "Account & Server", "Backup & Data", "Advanced"])
         XCTAssertEqual(
             IOSSettingsOverviewCategory.allCases.map(\.group),
-            [.appearance, .media, .liveTV, .sports, .audio, .audio, .account, .data, .data, .advanced, .advanced, .advanced]
+            [.appearance, .appearance, .media, .liveTV, .sports, .audio, .audio, .audio,
+             .account, .data, .data, .advanced, .advanced, .advanced]
         )
         XCTAssertEqual(IOSSettingsOverviewCategory.visible(downloadsEnabled: true), IOSSettingsOverviewCategory.allCases)
     }
@@ -214,15 +217,28 @@ final class KyroSettingsIntegrationTests: XCTestCase {
         XCTAssertEqual(
             IOSSettingsOverviewCategory.visible(downloadsEnabled: false).map(\.title),
             [
+                "Appearance & Navigation",
+                "Notifications",
                 "Playback",
                 "Live TV",
-                "Appearance & Navigation",
+                "Sports Dashboard",
+                "Radio Settings",
+                "Podcast Settings",
+                "Siri & Shortcuts",
                 "Account & Connections",
+                "Backup & Restore",
                 "Privacy",
                 "Advanced & Diagnostics",
-                "About Kyro",
+                "About Kyro X",
             ]
         )
+    }
+
+    func testNotificationsAndShortcutsHaveDedicatedSearchResults() {
+        XCTAssertEqual(IOSSettingsOverviewSearch.categories(matching: "Quiet Hours", downloadsEnabled: false),
+                       [.notifications])
+        XCTAssertEqual(IOSSettingsOverviewSearch.categories(matching: "Station Shortcuts", downloadsEnabled: false),
+                       [.siriShortcuts])
     }
 
     func testLegacyPrivacyAndSupportAliasFindsAllSplitDestinations() {

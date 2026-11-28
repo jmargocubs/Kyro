@@ -185,6 +185,17 @@ enum KyroBuild151HostChecks {
         check(KyroAlertRoute(URL(string: "kyro://alert/v1/program/http:%2F%2Fx")!) == nil, "addresses rejected")
         check(KyroAlertRoute(URL(string: "kyro://alert/v1/settings/bogus")!) == nil, "unknown area rejected")
         check(KyroAlertRoute(URL(string: "kyro://widget/v1/program/a")!) == nil, "other hosts rejected")
+        let requestToken = KyroAlertRoute.requestToken(scope: "profile-a", requestID: "request")
+        let requestTargets = [requestToken: "library-item"]
+        let requestScopes = ["profile-a": ["request": true], "profile-b": ["request": true]]
+        check(KyroAlertRoute.requestContent(token: requestToken, scope: "profile-a", requests: requestScopes,
+                                            targets: requestTargets) == "library-item", "matching profile opens a request")
+        for scope in ["profile-b", nil] {
+            check(KyroAlertRoute.requestContent(token: requestToken, scope: scope, requests: requestScopes,
+                                                targets: requestTargets) == nil, "request tap requires its own profile")
+        }
+        check(KyroAlertRoute.requestContent(token: requestToken, scope: "profile-a", requests: ["profile-a": ["request": false]],
+                                            targets: requestTargets) == nil, "stale unavailability blocks the tap")
         check(KyroAlertHash.hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 vector")
         check(KyroAlertHash.hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "sha256 empty")
 

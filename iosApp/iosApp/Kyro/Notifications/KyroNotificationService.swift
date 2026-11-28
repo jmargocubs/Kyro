@@ -367,10 +367,12 @@ final class KyroNotifications {
     /// permission, deduplication and quiet hours.
     @discardableResult
     func post(_ category: KyroAlertCategory?, key: String, title: String, body: String, genericBody: String,
-              route: KyroAlertRoute?, thread: String, extraInfo: [String: String] = [:]) async -> Bool {
+              route: KyroAlertRoute?, thread: String, extraInfo: [String: String] = [:],
+              expectedScope: String? = nil) async -> Bool {
         guard preferences.enabled, category.map(preferences.isOn) ?? true else { return false }
         await refreshAuthorization()
-        guard isAuthorized else { return false }
+        guard isAuthorized, preferences.enabled, category.map(preferences.isOn) ?? true,
+              expectedScope.map({ $0 == scope }) ?? true else { return false }
         let decision = preferences.quietHours.decision(at: Date(), calendar: .current, userScheduled: false)
         guard decision != .skip else { return false }
         guard state.dedup.claim(key) else { return false }
@@ -606,8 +608,10 @@ final class KyroNotifications {
         for item in follows.prefix(KyroNotificationPreferences.maxSeries) where !Task.isCancelled {
             do {
                 let seasons = try await SiloAPI.shared.seasons(seriesId: item.contentID).seasons
+                guard self.scope == scope else { return nil }
                 guard let latest = seasons.filter({ $0.isSpecials != true }).max(by: { $0.seasonNumber < $1.seasonNumber }) else { continue }
                 let episodes = try await SiloAPI.shared.episodes(seriesId: item.contentID, seasonNumber: latest.seasonNumber).episodes
+                guard self.scope == scope else { return nil }
                 let known = state.seriesKnown[item.id].map(Set.init)
                 let diff = KyroAlertDiff.newItems(known: known, current: episodes.map(\.contentId))
                 state.seriesKnown[item.id] = Array(diff.baseline.sorted().suffix(300))
@@ -617,7 +621,8 @@ final class KyroNotifications {
                 let body = fresh.count == 1 ? label : "\(label) and \(fresh.count - 1) more"
                 if await post(.seriesNewEpisodes, key: "series.\(scope).\(first.contentId)", title: item.title, body: body,
                               genericBody: "A series you follow has a new episode.",
-                              route: .series(KyroAlertRoute.token(item.contentID)), thread: "silo") { alerts += 1 }
+                              route: .series(KyroAlertRoute.token(item.contentID)), thread: "silo", expectedScope: scope) { alerts += 1 }
+                guard self.scope == scope else { return nil }
             } catch {
                 failures += 1
             }
@@ -632,9 +637,11 @@ final class KyroNotifications {
         guard force || state.lastRequests.map({ now.timeIntervalSince($0) > 3600 }) ?? true else { return nil }
         do {
             let status = try await SiloAPI.shared.requestsStatus()
+            guard self.scope == scope else { return nil }
             guard status.requestsEnabled, status.allowed == true else { return "Requests: not available on this server" }
             let profile = ServerRegistry.shared.activeProfileId
             let mine = try await SiloAPI.shared.myRequests().filter { $0.requestedByProfileId == nil || $0.requestedByProfileId == profile }
+            guard self.scope == scope else { return nil }
             var current: [String: Bool] = [:]
             for request in mine.prefix(200) {
                 let available = request.state == .available || (request.state == nil && request.status == .completed && request.libraryContentId != nil)
@@ -643,12 +650,13 @@ final class KyroNotifications {
             var alerts = 0
             for id in KyroAlertDiff.becameAvailable(previous: state.requests[scope], current: current) {
                 guard let request = mine.first(where: { $0.id == id }) else { continue }
-                let token = KyroAlertRoute.token(scope + request.id)
+                let token = KyroAlertRoute.requestToken(scope: scope, requestID: request.id)
                 if let content = request.libraryContentId { state.requestTargets[token] = content }
                 if await post(.requestAvailable, key: "request.\(scope).\(id)", title: "Now Available",
                               body: request.title + (request.year.map { " (\($0))" } ?? ""),
                               genericBody: "A title you requested is ready to watch.",
-                              route: .request(token), thread: "silo") { alerts += 1 }
+                              route: .request(token), thread: "silo", expectedScope: scope) { alerts += 1 }
+                guard self.scope == scope else { return nil }
             }
             state.requests[scope] = current
             if state.requestTargets.count > 200 { state.requestTargets = [:] }
@@ -691,7 +699,10 @@ final class KyroNotifications {
 
     func game(token: String) -> KyroAlertGame? { state.games.first { KyroAlertRoute.token($0.id) == token } }
 
-    func requestContent(token: String) -> String? { state.requestTargets[token] }
+    func requestContent(token: String) -> String? {
+        KyroAlertRoute.requestContent(token: token, scope: scope, requests: state.requests,
+                                      targets: state.requestTargets)
+    }
 
     func seriesContent(token: String) -> String? {
         guard let scope else { return nil }
