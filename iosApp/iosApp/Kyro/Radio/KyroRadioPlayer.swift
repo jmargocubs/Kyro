@@ -243,7 +243,8 @@ final class KyroRadioPlayer {
         activateAudioSession()
         let engine = iptvEngine ?? makeIPTVEngine()
         armStartupTimeout(generation: generation)
-        engine.load(url, generation: generation, leveling: effects.effective(for: station?.id).normalize)
+        engine.load(url, generation: generation, leveling: effects.effective(for: station?.id).normalize,
+                    stationName: station?.name ?? "", source: station?.iptv?.collection.rawValue ?? "iptv")
     }
 
     private func makeIPTVEngine() -> KyroIPTVAudioEngine {
@@ -459,15 +460,20 @@ final class KyroRadioPlayer {
                   let station = self.station, let channel = KyroIPTVMusicLibrary.shared.liveChannel(for: station) else { return }
             self.guideTask = nil
             let program = LiveTVService.shared.programPair(for: channel).current
+            let source = station.iptv?.collection.rawValue ?? "iptv"
             guard let program else {
                 if retryIfMissing { self.scheduleGuideCheck(after: 10, retryIfMissing: false) }
+                else { KyroLifecycleJournal.record("radio", "iptv_guide", "source=\(source) entry=0") }
                 return
             }
             let names = [station.name, KyroRadioStationPresentation.title(station), station.iptv?.collection.title ?? "", station.iptv?.category ?? ""]
             if let song = KyroRadioTrackParser.guide(title: program.title, duration: program.endsAt.timeIntervalSince(program.startsAt),
                                                       channelNames: names) {
+                // Build 156: per-source evidence for device checks; never the title or address.
+                KyroLifecycleJournal.record("radio", "iptv_guide", "source=\(source) entry=1 song=1")
                 self.adopt(song, expiresAt: program.endsAt)
             } else if self.track?.source != .guide {
+                KyroLifecycleJournal.record("radio", "iptv_guide", "source=\(source) entry=1 song=0")
                 // Not a song: check again when this entry ends, if that's soon.
                 let remaining = program.endsAt.timeIntervalSinceNow
                 if remaining > 0, remaining < 2 * 3_600 { self.scheduleGuideCheck(after: remaining + 1, retryIfMissing: false) }

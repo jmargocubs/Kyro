@@ -29,6 +29,12 @@ import Foundation
 /// - `radio.songDetails` (Build 155): album artwork lookup and whether
 ///   Recently Played Songs is kept (never the songs themselves).
 ///
+/// - `radio.collections` (Build 156): station collections: names, order,
+///   sort and Internet Radio stations by public station ID with a short
+///   name. IPTV channels in a collection are provider-scoped and stay on the
+///   device. Restoring merges by name and never deletes a collection.
+/// - `radio.organization` (Build 156): whether channel numbers show.
+///
 /// Listening history (stations and songs) is never included.
 enum KyroRadioBackupSettings {
     private struct InvalidValue: Error {}
@@ -41,11 +47,13 @@ enum KyroRadioBackupSettings {
                      appearance: KyroRadioPlayerAppearance? = nil,
                      effects: KyroRadioAudioEffects? = nil, layout: KyroRadioLibraryLayoutStore? = nil,
                      songDetails: KyroRadioTrackSettings? = nil,
+                     collections: KyroRadioCollectionsStore? = nil,
                      scope: @escaping @MainActor () -> String? = { nil }) -> [BackupSetting] {
         let appearance = appearance ?? .shared
         let effects = effects ?? .shared
         let layout = layout ?? .shared
         let songDetails = songDetails ?? .shared
+        let collections = collections ?? .shared
         return [
             BackupSetting(id: "radio.favorites", group: .radio, title: "Favorite radio stations",
                 validate: { favorites($0) != nil },
@@ -162,6 +170,27 @@ enum KyroRadioBackupSettings {
                 label: { value in
                     guard let prefs = KyroRadioTrackPreferences(backup: value) else { return "Custom" }
                     return prefs.artworkLookup ? "Artwork on" : "Artwork off"
+                }),
+            BackupSetting(id: "radio.collections", group: .radio, title: "Radio station collections",
+                validate: { KyroRadioCollectionsBackup.decode($0) != nil },
+                read: { KyroRadioCollectionsBackup.encode(collections.state) },
+                write: { value in
+                    guard let restored = KyroRadioCollectionsBackup.decode(value) else { throw InvalidValue() }
+                    collections.update { $0.merge(restored) }
+                },
+                label: { value in
+                    let count = KyroRadioCollectionsBackup.decode(value)?.count ?? 0
+                    return count == 1 ? "1 collection" : "\(count) collections"
+                }),
+            BackupSetting(id: "radio.organization", group: .radio, title: "Radio channel numbers",
+                validate: { KyroRadioOrganizationPreferences(backup: $0) != nil },
+                read: { collections.organization.backupValue },
+                write: { value in
+                    guard let restored = KyroRadioOrganizationPreferences(backup: value) else { throw InvalidValue() }
+                    collections.setOrganization { $0 = restored }
+                },
+                label: { value in
+                    KyroRadioOrganizationPreferences(backup: value)?.showChannelNumbers == false ? "Hidden" : "Shown"
                 }),
         ]
     }

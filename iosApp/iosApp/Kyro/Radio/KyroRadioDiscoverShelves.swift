@@ -10,6 +10,10 @@ enum KyroRadioShelfLink: Hashable {
     /// Build 155: Library destinations.
     case favoriteStations
     case recentSongs
+    /// Build 156: station collections and genre pages.
+    case collections
+    case stationCollection(UUID)
+    case genre(KyroRadioGenre)
 }
 
 struct KyroRadioDiscoverShelves: View {
@@ -125,6 +129,7 @@ struct KyroRadioStationTile: View {
                 library.toggleFavorite(station)
             }
             KyroStationReminderButton(station: station)
+            KyroRadioAddToCollectionMenu(station: station)
         }
     }
 }

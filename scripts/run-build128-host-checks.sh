@@ -18,6 +18,7 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -parse-as-library -o "$OUTPUT/build128" \
   iosApp/iosApp/Kyro/Radio/KyroRadioTrackMetadata.swift \
   iosApp/iosApp/Kyro/Radio/KyroRadioEqualizer.swift \
   iosApp/iosApp/Kyro/Radio/KyroRadioLibraryLayout.swift \
+  iosApp/iosApp/Kyro/Radio/KyroRadioCollections.swift \
   iosApp/iosApp/Kyro/Home/KyroHomePreferences.swift \
   iosApp/iosApp/Kyro/Home/KyroHomeArrangement.swift \
   iosApp/iosApp/Kyro/Home/KyroHomeBackupSettings.swift \

@@ -439,7 +439,8 @@ enum KyroBuild128HostChecks {
         let settings = KyroRadioBackupSettings.make(library: lib, defaults: defaults, scope: { scope })
         func setting(_ id: String) -> BackupSetting { settings.first { $0.id == id }! }
         check(settings.map(\.id) == ["radio.favorites", "radio.preferences", "radio.homeShelves", "radio.playerTheme", "radio.musicSources", "radio.homeShelfLimits",
-                                       "radio.audioEffects", "radio.stationEffects", "radio.libraryLayout", "radio.songDetails"]
+                                       "radio.audioEffects", "radio.stationEffects", "radio.libraryLayout", "radio.songDetails",
+                                       "radio.collections", "radio.organization"]
               && settings.allSatisfy { $0.group == .radio && !SettingsBackupSafety.isSensitiveName($0.id) },
               "radio backup entries in their own group; no history entry")
         let favorites = setting("radio.favorites").read()!

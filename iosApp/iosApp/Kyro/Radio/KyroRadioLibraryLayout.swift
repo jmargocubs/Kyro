@@ -6,17 +6,22 @@ import Observation
 // Library (Build 153). Pure layout and ranking, so the rules are host-checked.
 
 enum KyroRadioLibrarySection: String, CaseIterable, Codable, Identifiable, Sendable {
-    case recentStations, favoriteStations, recentSongs, sources
+    case recentStations, favoriteStations, collections, recentSongs, sources
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .recentStations: "Recently Played Stations"
         case .favoriteStations: "Favorite Stations"
+        case .collections: "My Collections"
         case .recentSongs: "Recently Played Songs"
         case .sources: "Music Sources"
         }
     }
+
+    /// Build 156: sections added after Build 155. A Build 155 layout or
+    /// backup has no field for them, so they appear at their default place.
+    static let addedInBuild156: Set<Self> = [.collections]
 
     /// Backup field for "hidden".
     var hideKey: String { "hide" + rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
@@ -45,10 +50,22 @@ struct KyroRadioLibraryLayout: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case order, hidden }
 
+    /// Each section once. A missing section goes back after the section it
+    /// follows by default (so My Collections lands after Favorite Stations in
+    /// a Build 155 layout), or first when that one is missing too.
     static func normalized(_ order: [KyroRadioLibrarySection]) -> [KyroRadioLibrarySection] {
         var seen = Set<KyroRadioLibrarySection>()
-        let kept = order.filter { seen.insert($0).inserted }
-        return kept + KyroRadioLibrarySection.allCases.filter { !seen.contains($0) }
+        var result = order.filter { seen.insert($0).inserted }
+        let defaults = KyroRadioLibrarySection.allCases
+        for (index, section) in defaults.enumerated() where !seen.contains(section) {
+            if index > 0, let anchor = result.firstIndex(of: defaults[index - 1]) {
+                result.insert(section, at: anchor + 1)
+            } else {
+                result.insert(section, at: 0)
+            }
+            seen.insert(section)
+        }
+        return result
     }
 
     var visible: [KyroRadioLibrarySection] { order.filter { !hidden.contains($0) } }
@@ -77,14 +94,18 @@ struct KyroRadioLibraryLayout: Codable, Equatable, Sendable {
     }
 
     init?(backup value: BackupValue) {
+        // Build 155 backups have no field for sections added later.
+        let required = Set(["order"] + KyroRadioLibrarySection.allCases.filter { !KyroRadioLibrarySection.addedInBuild156.contains($0) }.map(\.hideKey))
+        let allowed = Set(["order"] + KyroRadioLibrarySection.allCases.map(\.hideKey))
         guard case .record(let fields) = value, case .string(let text)? = fields["order"],
-              Set(fields.keys) == Set(["order"] + KyroRadioLibrarySection.allCases.map(\.hideKey)) else { return nil }
+              required.isSubset(of: fields.keys), Set(fields.keys).isSubset(of: allowed) else { return nil }
         let sections = text.split(separator: ",").map(String.init)
         guard sections.allSatisfy({ KyroRadioLibrarySection(rawValue: $0) != nil }) else { return nil }
         self.init()
         order = Self.normalized(sections.compactMap(KyroRadioLibrarySection.init(rawValue:)))
         for section in KyroRadioLibrarySection.allCases {
-            guard case .bool(let hide)? = fields[section.hideKey] else { return nil }
+            guard let field = fields[section.hideKey] else { continue }
+            guard case .bool(let hide) = field else { return nil }
             if hide { hidden.insert(section) }
         }
     }

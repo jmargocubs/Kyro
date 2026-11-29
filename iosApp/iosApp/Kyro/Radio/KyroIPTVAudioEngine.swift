@@ -32,6 +32,17 @@ import OSLog
 /// The engine's `metadata` is a container snapshot read once at open; it
 /// never updates while a live channel plays, so Radio doesn't show it as the
 /// current song. Whether it held a title is logged for diagnosis only.
+///
+/// Build 156 investigation (AetherEngine f470d8dc, FFmpegBuild 3.12.1, and
+/// upstream through 1afe480f): the audio-only host frees every packet that
+/// isn't the selected audio stream (so ID3 timed-metadata streams in MPEG-TS
+/// are dropped), never reads FFmpeg's metadata-update event flags, and reads
+/// HTTP through its own URLSession I/O without asking for ICY metadata. No
+/// public API carries a mid-stream title change, and the decoded-audio tap is
+/// read-only. Live song changes and an IPTV equalizer both need engine
+/// changes; see docs/kyro-radio-iptv-metadata-and-eq.md. The journal line below
+/// records, per music source, whether the open-time snapshot held a title
+/// and whether that title would pass Radio's song rules.
 @MainActor
 final class KyroIPTVAudioEngine {
     enum Event: Equatable {
@@ -72,7 +83,7 @@ final class KyroIPTVAudioEngine {
         }
     }
 
-    func load(_ url: URL, generation: Int, leveling: Bool = false) {
+    func load(_ url: URL, generation: Int, leveling: Bool = false, stationName: String = "", source: String = "iptv") {
         stop(releaseAudioSession: false)
         self.generation = generation
         levelingRequested = leveling
@@ -105,6 +116,11 @@ final class KyroIPTVAudioEngine {
             // Build 155: a one-time container snapshot; never shown as the current song.
             let snapshot = engine.metadata
             self.logger.info("iptv metadata snapshot title=\(snapshot?.title != nil) artist=\(snapshot?.artist != nil) album=\(snapshot?.album != nil)")
+            // Build 156: presence and validity only, never the values or the address.
+            let songLike = KyroRadioTrackParser.timed(title: snapshot?.title, artist: snapshot?.artist,
+                                                      album: snapshot?.album, stationName: stationName) != nil
+            KyroLifecycleJournal.record("radio", "iptv_metadata",
+                "source=\(source) title=\(snapshot?.title != nil ? 1 : 0) artist=\(snapshot?.artist != nil ? 1 : 0) songLike=\(songLike ? 1 : 0) updates=none")
         }
     }
 

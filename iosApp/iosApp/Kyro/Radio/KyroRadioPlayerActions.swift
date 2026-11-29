@@ -218,7 +218,11 @@ struct KyroRadioStationInfoSheet: View {
                         LabeledContent("Channel Name", value: station.name)
                     }
                     if let iptv = station.iptv {
-                        LabeledContent("Collection", value: iptv.collection.title)
+                        // Build 156: only a number the provider wrote into the channel name.
+                        if let number = KyroRadioChannelNumber.number(for: station) {
+                            LabeledContent("Channel Number", value: "\(number)")
+                        }
+                        LabeledContent("Music Source", value: iptv.collection.title)
                         if !iptv.category.isEmpty { LabeledContent("Category", value: iptv.category) }
                         if !iptv.providerName.isEmpty { LabeledContent("Provider", value: iptv.providerName) }
                     } else {
@@ -232,6 +236,7 @@ struct KyroRadioStationInfoSheet: View {
                     if let format = station.formatLine { LabeledContent("Stream", value: format) }
                     LabeledContent("Type", value: "Live stream")
                 }
+                KyroRadioNowPlayingCollections(station: station)
                 if let position = KyroRadioStationNavigator.shared.positionText {
                     Section("Now Switching Within") { Text(position) }
                 }
@@ -251,7 +256,7 @@ struct KyroRadioStationInfoSheet: View {
                     }
                     Button("Stop Playback", systemImage: "stop.fill", role: .destructive) { player.stop(); dismiss() }
                 } header: { Text("Playback") } footer: {
-                    Text("Live streams play at the live edge, with no seeking. Previous and Next switch stations; they can’t skip songs. Audio effects are under EQ.")
+                    Text("Live streams play at the live edge, with no seeking. Previous and Next switch stations; they can’t skip songs. Audio effects are under EQ. A channel number is shown only when your provider labels the channel with one.")
                 }
             } else {
                 Text("Nothing is playing.").foregroundStyle(.secondary)

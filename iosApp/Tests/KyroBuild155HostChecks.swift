@@ -416,11 +416,13 @@ enum KyroBuild155HostChecks {
 
     private static func layout() {
         var layout = KyroRadioLibraryLayout()
-        check(layout.visible == [.recentStations, .favoriteStations, .recentSongs, .sources], "default Library order")
-        layout.move(.recentSongs, by: -2)
-        layout.hidden.insert(.favoriteStations)
+        // Build 156 added My Collections after Favorite Stations.
+        check(layout.visible == [.recentStations, .favoriteStations, .collections, .recentSongs, .sources], "default Library order")
+        layout.move(.recentSongs, by: -3)
+        layout.hidden.formUnion([.favoriteStations, .collections])
         check(layout.visible == [.recentSongs, .recentStations, .sources], "reorder and hide")
-        check(KyroRadioLibraryLayout.normalized([.sources]) == [.sources, .recentStations, .favoriteStations, .recentSongs], "missing sections are appended")
+        check(KyroRadioLibraryLayout.normalized([.sources, .recentStations, .favoriteStations, .recentSongs])
+              == [.sources, .recentStations, .favoriteStations, .collections, .recentSongs], "a missing section returns at its default place")
         let d = Date(timeIntervalSince1970: 0)
         let recent = KyroRadioLibraryShelves.recent(
             (0..<6).map { .init(id: "r\($0)", date: d.addingTimeInterval(Double($0 * 10))) },
