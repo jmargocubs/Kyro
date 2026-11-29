@@ -29,7 +29,9 @@ extension KyroAudioDestination {
 final class KyroRadioBrowsing {
     static let shared = KyroRadioBrowsing()
     var widgetCollection: KyroMusicCollection?
-    var section: KyroRadioView.Section = .discover
+    /// Build 155: Library first, as in Podcasts. Widgets, shortcuts and Home
+    /// shelves still open the section they name.
+    var section: KyroRadioView.Section = .library
     let discover = KyroRadioDiscoverModel()
     var discoverText = ""
     var libraryText = ""
@@ -41,7 +43,7 @@ final class KyroRadioBrowsing {
 /// The Radio page.
 struct KyroRadioView: View {
     enum Section: String, CaseIterable, Identifiable {
-        case discover, library, history
+        case library, discover, history
         var id: String { rawValue }
         var title: String { rawValue.capitalized }
     }
@@ -103,7 +105,8 @@ struct KyroRadioView: View {
             case .discover:
                 KyroRadioDiscoverContent(model: discover, searchText: browsing.discoverText, scope: browsing.sourceScope, open: openShelf)
             case .library:
-                KyroRadioLibraryContent(searchText: browsing.libraryText)
+                KyroRadioLibraryContent(searchText: browsing.libraryText, open: openShelf,
+                                        showHistory: { browsing.libraryText = ""; browsing.section = .history })
             case .history:
                 KyroRadioHistoryContent(searchText: browsing.libraryText)
             }
@@ -149,6 +152,8 @@ struct KyroRadioView: View {
             switch link {
             case let .directory(title, query): KyroRadioDirectoryPage(title: title, query: query)
             case let .collection(collection): KyroIPTVMusicCollectionPage(collection: collection)
+            case .favoriteStations: KyroRadioFavoriteStationsPage()
+            case .recentSongs: KyroRadioRecentSongsPage()
             case .favorites, .history: EmptyView()
             }
         }
@@ -190,7 +195,7 @@ struct KyroRadioView: View {
 
     private func openShelf(_ link: KyroRadioShelfLink) {
         switch link {
-        case .directory, .collection: directoryLink = link
+        case .directory, .collection, .favoriteStations, .recentSongs: directoryLink = link
         case .favorites: browsing.libraryText = ""; browsing.section = .library
         case .history: browsing.libraryText = ""; browsing.section = .history
         }
@@ -543,7 +548,24 @@ struct KyroRadioRegionPickers: View {
 
 // MARK: - Library and History
 
+/// Build 155: the personalized Library while not searching; the saved
+/// stations list while searching.
 private struct KyroRadioLibraryContent: View {
+    let searchText: String
+    let open: (KyroRadioShelfLink) -> Void
+    let showHistory: () -> Void
+
+    var body: some View {
+        if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+            KyroRadioLibraryPersonalSections(open: open, showHistory: showHistory)
+        } else {
+            KyroRadioFavoritesList(searchText: searchText)
+        }
+    }
+}
+
+/// Favorite stations and favorite music channels, sortable, as a grid or list.
+struct KyroRadioFavoritesList: View {
     let searchText: String
     @State private var sort: KyroRadioLibrary.Sort = .recentlyAdded
     @AppStorage("kyrox.radio.libraryGrid.v1") private var grid = true
@@ -878,9 +900,10 @@ struct KyroRadioNowPlayingPresentation: ViewModifier {
 
 enum KyroRadioSettingsEntry {
     static let title = "Radio Settings"
-    static let subtitle = "Region, language and listening history"
+    static let subtitle = "Audio effects, library, region and history"
     static let systemImage = "radio"
-    static let searchTerms = ["radio", "radio settings", "radio browser", "internet radio", "stations", "region", "country", "state", "language", "history"]
+    static let searchTerms = ["radio", "radio settings", "radio browser", "internet radio", "stations", "region", "country", "state", "language", "history",
+                              "equalizer", "eq", "audio effects", "bass", "treble", "leveling", "album artwork", "songs"]
 
     static func summary(preferences: KyroRadioPreferences, favoriteCount: Int) -> String {
         if let state = preferences.state, !state.isEmpty { return state }
@@ -925,12 +948,42 @@ struct KyroRadioSettingsView: View {
 
 struct KyroRadioSettingsForm: View {
     @State private var isConfirmingClear = false
+    @State private var isConfirmingClearSongs = false
     private let library = KyroRadioLibrary.shared
+    private let music = KyroIPTVMusicLibrary.shared
+    private let songs = KyroRadioSongHistory.shared
+    private let track = KyroRadioTrackSettings.shared
+    private let effects = KyroRadioAudioEffects.shared
 
     var body: some View {
+        // Build 155: every persistent Radio preference, in one place.
         Form {
             // Build 132: the expanded player's theme.
             KyroRadioPlayerAppearanceSection()
+            Section {
+                NavigationLink {
+                    KyroRadioAudioEffectsSettingsPage()
+                } label: {
+                    LabeledContent("Audio Effects", value: effects.state.global.summary)
+                }
+            } header: {
+                Text("Audio")
+            } footer: {
+                Text("Equalizer, presets and Volume Leveling. Off by default. The EQ button in the player changes these too, or gives one station its own settings.")
+            }
+            .kyroSettingsRowSurface()
+            Section {
+                Toggle("Album Artwork", isOn: Binding(get: { track.preferences.artworkLookup },
+                                                      set: { on in track.update { $0.artworkLookup = on } }))
+                Toggle("Recently Played Songs", isOn: Binding(get: { track.preferences.recordSongs },
+                                                              set: { on in track.update { $0.recordSongs = on } }))
+            } header: {
+                Text("Song Details")
+            } footer: {
+                Text("When a station names the song it’s playing, Kyro shows it. Album Artwork looks up the artist and song title in Apple’s public music catalogue; nothing else is sent, and a station logo stays when there’s no sure match.")
+            }
+            .kyroSettingsRowSurface()
+            KyroRadioLibraryLayoutSettingsSection()
             KyroRadioRegionPickers(
                 countryCode: binding(\.countryCode), countryName: binding(\.countryName),
                 state: binding(\.state), language: binding(\.language))
@@ -943,10 +996,23 @@ struct KyroRadioSettingsForm: View {
                 Text("SiriusXM, Music Choice, Stingray Music and other music channels from your IPTV providers.")
             }
             .kyroSettingsRowSurface()
-            Section("History") {
-                LabeledContent("Saved", value: "\(library.history.count) of \(KyroRadioLibrary.maxHistory) stations")
-                Button("Clear History", role: .destructive) { isConfirmingClear = true }
-                    .disabled(library.history.isEmpty)
+            Section {
+                LabeledContent("Stations", value: "\(library.history.count + music.history.count) played")
+                Button("Clear Station History", role: .destructive) { isConfirmingClear = true }
+                    .disabled(library.history.isEmpty && music.history.isEmpty)
+                LabeledContent("Songs", value: "\(songs.entries.count) of \(KyroRadioSongLog.limit)")
+                Button("Clear Recently Played Songs", role: .destructive) { isConfirmingClearSongs = true }
+                    .disabled(songs.entries.isEmpty)
+            } header: {
+                Text("Listening History")
+            } footer: {
+                Text("Listening history stays on this iPhone and isn’t included in settings backups.")
+            }
+            .kyroSettingsRowSurface()
+            Section {
+                NavigationLink("Radio Reminders") { KyroNotificationAreaPage(area: .radio) }
+            } header: {
+                Text("Notifications")
             }
             .kyroSettingsRowSurface()
             Section {
@@ -957,7 +1023,7 @@ struct KyroRadioSettingsForm: View {
                 Text("Turn on Favorite Radio Stations and Recently Played Radio in Customize Home. They’re off until you turn them on.")
             }
             Section {
-                Text("Stations come from Radio Browser, a free community directory. Kyro tells it when you start a station, as it asks apps to. Listening history stays on this iPhone and isn’t included in settings backups.")
+                Text("Stations come from Radio Browser, a free community directory. Kyro tells it when you start a station, as it asks apps to. Settings backups include audio effects, library layout and favorites, never listening history, stream addresses or IPTV credentials.")
                     .font(.footnote).foregroundStyle(.secondary)
             } header: {
                 Text("About")
@@ -968,7 +1034,10 @@ struct KyroRadioSettingsForm: View {
         .navigationTitle("Radio Settings")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Clear radio listening history?", isPresented: $isConfirmingClear, titleVisibility: .visible) {
-            Button("Clear History", role: .destructive) { library.clearHistory() }
+            Button("Clear History", role: .destructive) { library.clearHistory(); music.clearHistory() }
+        }
+        .confirmationDialog("Clear Recently Played Songs?", isPresented: $isConfirmingClearSongs, titleVisibility: .visible) {
+            Button("Clear Songs", role: .destructive) { songs.clear() }
         }
         .tint(KyroTheme.accentInk)
     }

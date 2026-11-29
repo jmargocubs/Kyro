@@ -30,7 +30,9 @@ struct KyroRadioPlayerActionBar: View {
     var showsFavorite = true
     @State private var switching = false
     @State private var showingInfo = false
+    @State private var showingEffects = false
     private let player = KyroRadioPlayer.shared
+    private let effects = KyroRadioAudioEffects.shared
     private let library = KyroRadioLibrary.shared
     private let timer = KyroRadioSleepTimer.shared
 
@@ -54,11 +56,17 @@ struct KyroRadioPlayerActionBar: View {
             }
             .accessibilityLabel("Sleep Timer")
             .accessibilityValue(timer.deadline.map { "Pauses in \(KyroRadioSleepTimer.remaining(until: $0))" } ?? "Off")
+            // Build 155: one compact Audio Effects control in every theme.
+            let effectsOn = effects.effective(for: player.station?.id).isActive
+            action("slider.vertical.3", "EQ", highlighted: effectsOn) { showingEffects = true }
+                .accessibilityLabel("Audio Effects")
+                .accessibilityValue(effects.effective(for: player.station?.id).summary)
             action("info.circle", "Info") { showingInfo = true }
                 .accessibilityLabel("Station Information and Playback Options")
         }
         .sheet(isPresented: $switching) { NavigationStack { KyroRadioSwitcherSheet() } }
         .sheet(isPresented: $showingInfo) { NavigationStack { KyroRadioStationInfoSheet() } }
+        .sheet(isPresented: $showingEffects) { KyroRadioEffectsSheet() }
     }
 
     private func action(_ symbol: String, _ title: String, highlighted: Bool = false, perform: @escaping () -> Void) -> some View {
@@ -196,6 +204,15 @@ struct KyroRadioStationInfoSheet: View {
                         }
                     }
                 }
+                if let track = KyroRadioStationPresentation.track(player.track, station: station), player.state == .playing {
+                    Section("Now Playing") {
+                        LabeledContent("Song", value: track.title)
+                        if let artist = track.artist { LabeledContent("Artist", value: artist) }
+                        if let album = track.album { LabeledContent("Album", value: album) }
+                        LabeledContent("Song details from", value: track.source.title)
+                        if player.trackArtwork != nil { LabeledContent("Artwork", value: "Apple Music catalogue") }
+                    }
+                }
                 Section("Station") {
                     if KyroRadioStationPresentation.title(station) != station.name {
                         LabeledContent("Channel Name", value: station.name)
@@ -234,7 +251,7 @@ struct KyroRadioStationInfoSheet: View {
                     }
                     Button("Stop Playback", systemImage: "stop.fill", role: .destructive) { player.stop(); dismiss() }
                 } header: { Text("Playback") } footer: {
-                    Text("Live streams play at the live edge. They have no tracks to skip, no seeking and no equalizer.")
+                    Text("Live streams play at the live edge, with no seeking. Previous and Next switch stations; they can’t skip songs. Audio effects are under EQ.")
                 }
             } else {
                 Text("Nothing is playing.").foregroundStyle(.secondary)

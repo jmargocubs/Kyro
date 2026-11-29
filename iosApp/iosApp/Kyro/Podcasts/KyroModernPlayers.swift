@@ -571,7 +571,9 @@ struct KyroRadioModernPlayer: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
                     header
-                    KyroModernArtwork(url: player.station?.favicon, fallbackSymbol: "dot.radiowaves.left.and.right", fits: true)
+                    // Build 155: matched album artwork in front of the station logo.
+                    KyroModernArtwork(url: player.trackArtwork ?? player.station?.favicon, fallbackSymbol: "dot.radiowaves.left.and.right",
+                                      fits: player.trackArtwork == nil)
                         .frame(maxWidth: min(proxy.size.width - 48, proxy.size.height * 0.44))
                         .frame(maxWidth: .infinity)
                     KyroRadioModernInfo(player: player)
@@ -722,9 +724,13 @@ private struct KyroRadioModernInfo: View {
             }
             if let track = KyroRadioStationPresentation.track(player.track, station: player.station), player.state == .playing {
                 VStack(alignment: .leading, spacing: 2) {
+                    Text("NOW PLAYING").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(KyroModernStyle.tertiary)
                     Text(track.title).font(.headline).lineLimit(2)
                     if let artist = track.artist {
                         Text(artist).font(.body).foregroundStyle(KyroModernStyle.secondary).lineLimit(2)
+                    }
+                    if let album = track.album {
+                        Text(album).font(.footnote).foregroundStyle(KyroModernStyle.tertiary).lineLimit(1)
                     }
                 }
                 .accessibilityElement(children: .combine)

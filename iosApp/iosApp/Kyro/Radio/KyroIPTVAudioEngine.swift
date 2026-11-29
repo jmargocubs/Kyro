@@ -22,6 +22,16 @@ import OSLog
 /// is still one Radio session. `.software` keeps the engine on its FFmpeg
 /// audio host, which has no Now Playing session of its own and so never
 /// competes with Radio's.
+///
+/// Build 155: Radio's Volume Leveling reaches this path as the engine's own
+/// `AudioShaping` compressor (libavfilter `acompressor`, then `alimiter` at
+/// -1 dBFS), passed in the load options. The engine has no equalizer, so
+/// IPTV music gets leveling only. A live channel without a DVR window can't
+/// be rebuilt in place, so a change applies when the channel next connects.
+///
+/// The engine's `metadata` is a container snapshot read once at open; it
+/// never updates while a live channel plays, so Radio doesn't show it as the
+/// current song. Whether it held a title is logged for diagnosis only.
 @MainActor
 final class KyroIPTVAudioEngine {
     enum Event: Equatable {
@@ -42,6 +52,16 @@ final class KyroIPTVAudioEngine {
     private var cancellables: Set<AnyCancellable> = []
     private var loadTask: Task<Void, Never>?
     private var generation = 0
+    /// The leveling the connected session was loaded with.
+    private(set) var levelingLoaded = false
+    private var levelingRequested = false
+
+    /// A gentle music leveler: 3:1 above -24 dBFS, +6 dB makeup, slow release.
+    static let leveling = AudioShaping(compressor: .init(thresholdDB: -24, ratio: 3, makeupGainDB: 6,
+                                                         attackMilliseconds: 20, releaseMilliseconds: 600, kneeDB: 6))
+
+    /// The engine reports the session's audio is being shaped.
+    var levelingApplied: Bool { engine?.audioShapingState == .applied }
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.cubbiestream.kyro", category: "KyroRadio")
 
     var holdsAudio: Bool {
@@ -52,9 +72,11 @@ final class KyroIPTVAudioEngine {
         }
     }
 
-    func load(_ url: URL, generation: Int) {
+    func load(_ url: URL, generation: Int, leveling: Bool = false) {
         stop(releaseAudioSession: false)
         self.generation = generation
+        levelingRequested = leveling
+        levelingLoaded = leveling
         let engine: AetherEngine
         do { engine = try requireEngine() } catch {
             logger.error("iptv audio engine unavailable")
@@ -63,6 +85,7 @@ final class KyroIPTVAudioEngine {
         }
         let plan = KyroIPTVAudioLoadPlan(url: url)
         let options = LoadOptions(isLive: plan.isLive, audioOnly: plan.audioOnly, autoplay: true,
+                                  audioShaping: leveling ? Self.leveling : AudioShaping(),
                                   preferredDecodePath: plan.softwareDecode ? .software : .automatic)
         logger.info("iptv audio load route=\(plan.route.rawValue, privacy: .public) generation=\(generation)")
         loadTask = Task { [weak self] in
@@ -78,8 +101,19 @@ final class KyroIPTVAudioEngine {
             }
             guard let self, self.generation == generation else { return }
             // Codec label and track count only: never the address.
-            self.logger.info("iptv audio decoder=\(engine.activeAudioDecoder ?? "none", privacy: .public) tracks=\(engine.audioTracks.count) selected=\(engine.activeAudioTrackIndex ?? -1)")
+            self.logger.info("iptv audio decoder=\(engine.activeAudioDecoder ?? "none", privacy: .public) tracks=\(engine.audioTracks.count) selected=\(engine.activeAudioTrackIndex ?? -1) leveling=\(leveling)")
+            // Build 155: a one-time container snapshot; never shown as the current song.
+            let snapshot = engine.metadata
+            self.logger.info("iptv metadata snapshot title=\(snapshot?.title != nil) artist=\(snapshot?.artist != nil) album=\(snapshot?.album != nil)")
         }
+    }
+
+    /// Stores leveling for the next connection. A live channel has no
+    /// position to rebuild at, so the running session keeps what it has.
+    func requestLeveling(_ on: Bool) {
+        guard on != levelingRequested else { return }
+        levelingRequested = on
+        engine?.setAudioShaping(on ? Self.leveling : AudioShaping())
     }
 
     /// Ends the session. Radio decides whether the shared audio session may be
