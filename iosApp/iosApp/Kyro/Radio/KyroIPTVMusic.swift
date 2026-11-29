@@ -616,8 +616,11 @@ struct KyroIPTVChannelActions: View {
     var body: some View {
         if let source = station.iptv {
             KyroStationReminderButton(station: station)
+            // Build 156: the listener's own station collections.
+            KyroRadioAddToCollectionMenu(station: station)
             Button("Watch in Live TV", systemImage: "tv") { Task { await library.watchInLiveTV(station) } }
-            Menu("Move to Collection", systemImage: "folder") {
+            // Build 156: renamed from "Move to Collection" so it isn't confused with station collections.
+            Menu("Move to Music Source", systemImage: "folder") {
                 ForEach(KyroMusicCollection.allCases.filter { $0 != source.collection }) { collection in
                     Button(collection.title) { library.overrideChannel(source.channelID, .collection(collection)) }
                 }

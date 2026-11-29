@@ -154,6 +154,9 @@ struct KyroRadioView: View {
             case let .collection(collection): KyroIPTVMusicCollectionPage(collection: collection)
             case .favoriteStations: KyroRadioFavoriteStationsPage()
             case .recentSongs: KyroRadioRecentSongsPage()
+            case .collections: KyroRadioCollectionsPage()
+            case let .stationCollection(id): KyroRadioCollectionPage(collectionID: id)
+            case let .genre(genre): KyroRadioGenrePage(genre: genre)
             case .favorites, .history: EmptyView()
             }
         }
@@ -195,7 +198,8 @@ struct KyroRadioView: View {
 
     private func openShelf(_ link: KyroRadioShelfLink) {
         switch link {
-        case .directory, .collection, .favoriteStations, .recentSongs: directoryLink = link
+        case .directory, .collection, .favoriteStations, .recentSongs, .collections, .stationCollection, .genre:
+            directoryLink = link
         case .favorites: browsing.libraryText = ""; browsing.section = .library
         case .history: browsing.libraryText = ""; browsing.section = .history
         }
@@ -320,7 +324,8 @@ private struct KyroRadioDiscoverContent: View {
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
             if !isSearching {
-                genreChips
+                // Build 156: unified genres across every source.
+                KyroRadioGenreChips(open: open)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets())
@@ -337,7 +342,6 @@ private struct KyroRadioDiscoverContent: View {
         .sheet(isPresented: $isShowingFilters) {
             KyroRadioFiltersView(query: model.query) { model.update($0) }
         }
-        .onAppear { model.loadGenresIfNeeded() }
     }
 
     private var regionChips: some View {
@@ -364,30 +368,6 @@ private struct KyroRadioDiscoverContent: View {
                 }
             }
             .padding(.horizontal, SiloTheme.padding)
-            .padding(.vertical, 4)
-        }
-    }
-
-    @ViewBuilder
-    private var genreChips: some View {
-        if !model.genres.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Browse by Genre").font(.headline).padding(.horizontal, SiloTheme.padding)
-                    .accessibilityAddTraits(.isHeader)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        if model.query.tag != nil {
-                            chip("All Genres", isOn: false) { set { $0.tag = nil } }
-                        }
-                        ForEach(model.genres.prefix(30)) { genre in
-                            chip(genre.title, isOn: model.query.tag == genre.value) {
-                                set { $0.tag = $0.tag == genre.value ? nil : genre.value }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, SiloTheme.padding)
-                }
-            }
             .padding(.vertical, 4)
         }
     }
@@ -734,14 +714,37 @@ struct KyroRadioStationRow: View {
         }
         .listRowBackground(Color.clear)
         .accessibilityIdentifier("kyroRadioStation-\(station.id)")
+        .modifier(KyroRadioRowCollectionMenu(station: station))
     }
 
     private var detailLine: String {
         var parts: [String] = []
+        // Build 156: a channel number only when the provider labels one.
+        if KyroRadioCollectionsStore.shared.organization.showChannelNumbers,
+           let number = KyroRadioChannelNumber.number(for: station) {
+            parts.append(KyroRadioChannelNumber.label(number))
+        }
         if let playedAt { parts.append(playedAt.formatted(.relative(presentation: .named))) }
         if let format = station.formatLine { parts.append(format) }
         parts += station.tags.prefix(2).map(\.capitalized)
         return parts.isEmpty ? "Live radio" : parts.joined(separator: " · ")
+    }
+}
+
+/// Build 156: Add to Collection on Internet Radio rows. IPTV rows carry
+/// their own channel menu (`KyroIPTVChannelActions`), which includes it.
+private struct KyroRadioRowCollectionMenu: ViewModifier {
+    let station: KyroRadioStation
+
+    func body(content: Content) -> some View {
+        if station.iptv == nil {
+            content.contextMenu {
+                KyroRadioAddToCollectionMenu(station: station)
+                KyroStationReminderButton(station: station)
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -984,6 +987,7 @@ struct KyroRadioSettingsForm: View {
             }
             .kyroSettingsRowSurface()
             KyroRadioLibraryLayoutSettingsSection()
+            KyroRadioOrganizationSettingsSection()
             KyroRadioRegionPickers(
                 countryCode: binding(\.countryCode), countryName: binding(\.countryName),
                 state: binding(\.state), language: binding(\.language))
@@ -1142,6 +1146,7 @@ struct KyroHomeRadioRail: View {
                 library.toggleFavorite(station)
             }
             KyroStationReminderButton(station: station)
+            KyroRadioAddToCollectionMenu(station: station)
         }
     }
 }

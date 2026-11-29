@@ -20,6 +20,7 @@ struct KyroRadioLibraryPersonalSections: View {
                 switch section {
                 case .recentStations: KyroRadioRecentStationsGrid()
                 case .favoriteStations: KyroRadioFavoriteStationsShelf(iptv: iptvFavorites) { open(.favoriteStations) }
+                case .collections: KyroRadioCollectionsShelf(open: open)
                 case .recentSongs: KyroRadioRecentSongsPreview { open(.recentSongs) }
                 case .sources: KyroRadioLibraryDestinations(open: open, showHistory: showHistory)
                 }
@@ -71,11 +72,13 @@ struct KyroRadioRecentStationsGrid: View {
                                 KyroRadioStationNavigator.shared.play(
                                     station, in: KyroRadioStationContext(title: "Recently Played", stations: stations))
                             }
+                            .contextMenu { KyroRadioAddToCollectionMenu(station: station) }
                         case .iptv(let entry):
                             KyroRadioRecentCell(name: KyroRadioStationPresentation.cleanName(entry.name, collection: entry.collection),
                                                 logo: entry.logo, collection: entry.collection, stationID: entry.channelID) {
                                 Task { await music.play(channelID: entry.channelID) }
                             }
+                            .contextMenu { KyroRadioAddToCollectionMenu(station: KyroRadioCollectionActions.station(for: entry)) }
                         }
                     }
                 }
@@ -342,6 +345,8 @@ struct KyroRadioLibraryDestinations: View {
                               openCollection: { open(.collection($0)) })
         VStack(spacing: 0) {
             link("All Favorite Stations", "heart") { open(.favoriteStations) }
+            divider
+            link("My Collections", "rectangle.stack") { open(.collections) }
             divider
             link("Recently Played Songs", "music.note.list") { open(.recentSongs) }
             divider

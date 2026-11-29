@@ -471,7 +471,20 @@ enum KyroRadioTrackParser {
            acceptable(splitArtist, names: names) {
             return KyroRadioTrack(title: splitTitle, artist: splitArtist, album: albumValue, source: .timedMetadata)
         }
+        // Build 156: a bare title that is part of the station's own name
+        // ("Hits 1" on "SiriusXM Hits 1", "KEXP" on "KEXP 90.3") is branding.
+        guard !isPart(of: names, title) else { return nil }
         return KyroRadioTrack(title: title, artist: nil, album: albumValue, source: .timedMetadata)
+    }
+
+    /// `value` appears as whole words inside one of `names`.
+    static func isPart(of names: [String], _ value: String) -> Bool {
+        func words(_ text: String) -> String {
+            " " + fold(text).lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
+        }
+        let needle = words(value)
+        guard needle.count > 2 else { return false }
+        return names.contains { !$0.isEmpty && words($0).contains(needle) }
     }
 
     // MARK: Programme guide
