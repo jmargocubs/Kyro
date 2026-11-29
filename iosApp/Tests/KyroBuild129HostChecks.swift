@@ -257,9 +257,12 @@ enum KyroBuild129HostChecks {
               "iPad sidebar exposes Radio")
         check(content.contains("KyroRadioView(isSecondaryDestination: true, browsing: radioBrowsing())"),
               "secondary Radio route pushes its own page with isSecondaryDestination")
+        // Build 153 reconciliation: since Build 149 the dedicated pages share
+        // the app-wide browsing state, so widget and Shortcut routes reach it.
         check(content.contains("KyroPodcastBrowser(isSecondaryDestination: true, browsing: podcastBrowsing())") &&
-              content.contains("LazyModel<KyroRadioBrowsing>()") && content.contains("LazyModel<KyroPodcastBrowsing>()"),
-              "the shell supplies separate, lazy browsing state to the dedicated pages")
+              content.contains("func radioBrowsing() -> KyroRadioBrowsing { .shared }") &&
+              content.contains("func podcastBrowsing() -> KyroPodcastBrowsing { .shared }"),
+              "the shell supplies the shared browsing state to the dedicated pages")
         let podcast = try source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastBrowser.swift")
         let rail = try source("iosApp/iosApp/Kyro/Podcasts/KyroHomePodcastRail.swift")
         check(rail.contains("KyroAudioDestination.podcasts.open(router: router)") && rail.contains("openHeader: openPodcasts"),

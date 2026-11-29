@@ -240,8 +240,9 @@ struct PodcastFeedCache: Codable, Sendable {
     var documentAddress: URL? = nil
     /// Build 144: 2 when notes kept paragraphs and links (Build 143 parser).
     /// Older caches are refetched once in full; episode IDs do not change.
+    /// Build 153: 3 when episode artwork includes podcast:images and Media RSS.
     var notesFormat: Int? = nil
-    static let notesFormat = 2
+    static let notesFormat = 3
 
     func isFresh(for url: URL, maxAge: TimeInterval, now: Date = Date()) -> Bool {
         address == url && (0..<maxAge).contains(now.timeIntervalSince(fetched))

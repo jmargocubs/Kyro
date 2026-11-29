@@ -102,7 +102,8 @@ struct KyroAudioGuestAccess: ViewModifier {
 final class KyroPodcastBrowsing {
     static let shared = KyroPodcastBrowsing()
     var widgetEpisode: PodcastEntry?
-    var section: KyroPodcastBrowser.Section = .discover
+    /// Build 153: Library-first. Explicit links still pick any section.
+    var section: KyroPodcastBrowser.Section = .library
     var libraryShelf: KyroPodcastLibraryHome.Shelf = .shows
     /// Set by the header's search button; Discover focuses its search field.
     var focusSearch = false
@@ -116,7 +117,8 @@ struct KyroPodcastBrowser: View {
     /// Continue Listening, Downloads, Saved, Playlists & Filters, History and
     /// Your Shows (Build 142's Playlists section moved into Library).
     enum Section: String, CaseIterable {
-        case discover = "Discover", library = "Library", upNext = "Up Next"
+        // Build 153: Library first. Raw values are unchanged for stored state and links.
+        case library = "Library", discover = "Discover", upNext = "Up Next"
     }
     let isSecondaryDestination: Bool
     @Bindable var browsing: KyroPodcastBrowsing
@@ -435,6 +437,8 @@ struct KyroPodcastShowView: View {
     @State private var episodeFilter = PodcastEpisodeShowFilter.all
     @State private var showSettings = false
     @State private var appliedSavedSort = false
+    @State private var tab = KyroPodcastShowTab.episodes
+    @State private var related: [PodcastRecommendationCandidate] = []
     private let library = KyroPodcastLibrary.shared
     private var show: PodcastShow { library.show(for: initialShow.id) ?? initialShow }
 
@@ -485,15 +489,12 @@ struct KyroPodcastShowView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                if !show.summary.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(show.summary).font(.subheadline).foregroundStyle(KyroModernStyle.secondary)
-                            .lineLimit(expanded ? nil : 4)
-                        if show.summary.count > 220 {
-                            Button(expanded ? "Show Less" : "Show More") { expanded.toggle() }
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(KyroModernStyle.crimson)
-                        }
-                    }
+                let entries = library.entries(for: show)
+                // Build 153: "Comedy · 695 Episodes".
+                let headline = PodcastLibraryShelves.headline(categories: show.categories, episodes: entries.count)
+                if !headline.isEmpty {
+                    Text(headline).font(.subheadline).foregroundStyle(KyroModernStyle.secondary)
+                        .frame(maxWidth: .infinity)
                 }
                 if refreshing { ProgressView("Refreshing feed…").tint(.white) }
                 if let error {
@@ -501,52 +502,13 @@ struct KyroPodcastShowView: View {
                         Task { await refresh() }
                     }
                 }
-                let entries = library.entries(for: show)
-                let shown = PodcastEpisodeArrangement.arrange(entries, query: episodeQuery, sort: episodeSort, filter: episodeFilter,
-                                                               facts: KyroPodcastEpisodePool.facts)
-                HStack(alignment: .firstTextBaseline) {
-                    Text(entries.isEmpty ? "Episodes" : "Episodes (\(entries.count))").font(.title3.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if !entries.isEmpty {
-                        Menu {
-                            Picker("Sort", selection: $episodeSort) {
-                                ForEach(PodcastEpisodeSort.allCases) { Text($0.rawValue).tag($0) }
-                            }
-                        } label: {
-                            Label("Sort: \(episodeSort.rawValue)", systemImage: "arrow.up.arrow.down")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(KyroModernStyle.secondary)
-                                .frame(minHeight: 44)
-                        }
-                        .accessibilityLabel("Sort Episodes")
-                        .accessibilityValue(episodeSort.rawValue)
-                    }
+                // Build 153: Episodes, About, and More Like This when genuine candidates exist.
+                KyroPodcastShowTabBar(selection: $tab, showsRelated: !related.isEmpty)
+                switch tab {
+                case .episodes: episodes(entries)
+                case .about: about(entries)
+                case .related: relatedShows
                 }
-                if entries.isEmpty && !refreshing && error == nil {
-                    Text("This feed has no playable episodes.").foregroundStyle(KyroModernStyle.secondary)
-                }
-                if entries.count > 1 {
-                    KyroAudioSearchField(hasText: !episodeQuery.isEmpty, clear: { episodeQuery = "" }) {
-                        TextField("Search episodes", text: $episodeQuery).autocorrectionDisabled().submitLabel(.search)
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(PodcastEpisodeShowFilter.allCases) { filter in
-                                Button { episodeFilter = filter } label: {
-                                    Text(filter.rawValue).font(.subheadline.weight(.semibold))
-                                        .padding(.horizontal, 14).frame(height: 36)
-                                        .background { KyroControlSurface(selected: episodeFilter == filter, cornerRadius: 18) }
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(episodeFilter == filter ? .isSelected : [])
-                            }
-                        }
-                    }
-                    if shown.isEmpty {
-                        Text("No episodes match.").font(.subheadline).foregroundStyle(KyroModernStyle.secondary)
-                    }
-                }
-                ForEach(shown) { KyroPodcastShowEpisodeRow(entry: $0) }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -569,8 +531,90 @@ struct KyroPodcastShowView: View {
             }
             await library.restore(show)
             if library.entries(for: show).isEmpty, !Task.isCancelled { await refresh() }
+            related = await KyroPodcastRelatedShows.candidates(for: show, library: library)
         }
         .refreshable { await refresh() }
+    }
+
+    // MARK: Build 153 tabs
+
+    @ViewBuilder private func episodes(_ entries: [PodcastEntry]) -> some View {
+        let shown = PodcastEpisodeArrangement.arrange(entries, query: episodeQuery, sort: episodeSort, filter: episodeFilter,
+                                                       facts: KyroPodcastEpisodePool.facts)
+        if entries.isEmpty && !refreshing && error == nil {
+            Text("This feed has no playable episodes.").foregroundStyle(KyroModernStyle.secondary)
+        }
+        if !entries.isEmpty {
+            // One control for sort and filter: "Newest · All Episodes".
+            Menu {
+                Picker("Sort", selection: $episodeSort) {
+                    ForEach(PodcastEpisodeSort.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Show", selection: $episodeFilter) {
+                    ForEach(PodcastEpisodeShowFilter.allCases) { Text($0.rawValue).tag($0) }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "line.3.horizontal.decrease")
+                    Text("\(episodeSort.rawValue) · \(episodeFilter == .all ? "All Episodes" : episodeFilter.rawValue)")
+                    Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 14).frame(minHeight: 40)
+                .background(Capsule().fill(KyroPodcastPalette.chip))
+            }
+            .accessibilityLabel("Sort and Filter Episodes")
+            .accessibilityValue("\(episodeSort.rawValue), \(episodeFilter.rawValue)")
+        }
+        if entries.count > 1 {
+            KyroAudioSearchField(hasText: !episodeQuery.isEmpty, clear: { episodeQuery = "" }) {
+                TextField("Search episodes", text: $episodeQuery).autocorrectionDisabled().submitLabel(.search)
+            }
+            if shown.isEmpty {
+                Text("No episodes match.").font(.subheadline).foregroundStyle(KyroModernStyle.secondary)
+            }
+        }
+        ForEach(shown) { KyroPodcastShowEpisodeRow(entry: $0) }
+    }
+
+    @ViewBuilder private func about(_ entries: [PodcastEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !show.summary.isEmpty {
+                Text(show.summary).font(.subheadline).foregroundStyle(KyroModernStyle.secondary)
+                    .lineLimit(expanded ? nil : 10)
+                if show.summary.count > 500 {
+                    Button(expanded ? "Show Less" : "Show More") { expanded.toggle() }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(KyroModernStyle.crimson)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if !show.publisher.isEmpty { LabeledContent("Publisher", value: show.publisher) }
+                let genres = PodcastCategory.from(show.categories ?? []).map(\.title).sorted()
+                if !genres.isEmpty { LabeledContent("Categories", value: genres.joined(separator: ", ")) }
+                if !entries.isEmpty { LabeledContent("Episodes", value: "\(entries.count)") }
+                if let latest = entries.compactMap(\.episode.published).max() {
+                    LabeledContent("Latest Episode", value: latest.formatted(date: .abbreviated, time: .omitted))
+                }
+            }
+            .font(.subheadline)
+            .padding(14)
+            .background(KyroModernStyle.card(cornerRadius: 14))
+        }
+    }
+
+    @ViewBuilder private var relatedShows: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14)], spacing: 18) {
+            ForEach(related) { candidate in
+                NavigationLink { KyroPodcastOpeningPage(request: candidate.opening) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        KyroPodcastGridArtwork(url: candidate.artwork)
+                        Text(candidate.title).font(.caption.weight(.semibold)).lineLimit(2)
+                        Text(candidate.publisher).font(.caption2).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private func toggleSubscription() {
@@ -596,32 +640,57 @@ struct KyroPodcastShowEpisodeRow: View {
     private let library = KyroPodcastLibrary.shared
     private let downloads = KyroPodcastDownloads.shared
 
+    // Build 153: episode artwork beside a full title, a short notes preview,
+    // status, date and length, progress, then one action row. The body opens
+    // details; only the Play button plays. No invented play counts.
     var body: some View {
         let progress = library.progress[entry.id]
-        HStack(alignment: .top, spacing: 8) {
+        let saved = library.saved.contains(entry.id)
+        VStack(alignment: .leading, spacing: 8) {
             KyroPodcastEpisodeLink(entry: entry) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        KyroPodcastStatusBadge(entry: entry)
-                        Text(PodcastEpisodeText.meta(published: entry.episode.published, duration: entry.episode.duration))
-                        if library.saved.contains(entry.id) { Image(systemName: "bookmark.fill").accessibilityLabel("Saved") }
-                        if downloads.hasDownload(entry) { Image(systemName: "arrow.down.circle.fill").accessibilityLabel("Downloaded") }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 12) {
+                        KyroPodcastEpisodeThumbnail(entry: entry)
+                        Text(entry.episode.title).font(.headline).lineLimit(3)
+                            .foregroundStyle(progress?.played == true ? KyroModernStyle.secondary : .white)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .font(.caption).foregroundStyle(KyroModernStyle.tertiary)
-                    Text(entry.episode.title).font(.body.weight(.semibold)).lineLimit(3)
-                        .foregroundStyle(progress?.played == true ? KyroModernStyle.secondary : .white)
                     let preview = PodcastEpisodeText.preview(entry.episode.summary)
                     if !preview.isEmpty {
                         Text(preview).font(.footnote).foregroundStyle(KyroModernStyle.secondary).lineLimit(2)
                     }
+                    HStack(spacing: 6) {
+                        if entry.episode.explicit { Image(systemName: "e.square.fill").accessibilityLabel("Explicit") }
+                        KyroPodcastStatusBadge(entry: entry)
+                        Text(PodcastEpisodeText.meta(published: entry.episode.published, duration: entry.episode.duration))
+                        if saved { Image(systemName: "bookmark.fill").accessibilityLabel("Saved") }
+                        if downloads.hasDownload(entry) { Image(systemName: "arrow.down.circle.fill").accessibilityLabel("Downloaded") }
+                    }
+                    .font(.caption).foregroundStyle(KyroModernStyle.tertiary)
                     KyroPodcastStatusProgress(entry: entry)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            VStack(spacing: 0) {
-                KyroPodcastPlayButton(entry: entry, size: 32)
-                if case .downloading = downloads.status[entry.id] { KyroPodcastDownloadButton(entry: entry) }
+            HStack(spacing: 2) {
+                Spacer(minLength: 0)
+                Menu { KyroPodcastEpisodeMoreItems(entry: entry) } label: {
+                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("More Actions")
+                KyroPodcastDownloadButton(entry: entry)
+                Menu {
+                    Button(saved ? "Remove from Saved" : "Save Episode", systemImage: saved ? "bookmark.slash" : "bookmark") {
+                        library.toggleSaved(entry)
+                    }
+                    KyroPodcastQueueMenuItems(entry: entry)
+                } label: {
+                    Image(systemName: saved ? "checkmark.circle.fill" : "plus.circle").font(.title3)
+                        .foregroundStyle(saved ? KyroModernStyle.crimson : .white).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(saved ? "Saved. Save or Add to Up Next" : "Save or Add to Up Next")
+                KyroPodcastPlayButton(entry: entry, size: 34)
             }
+            .foregroundStyle(.white)
         }
         .padding(.vertical, 12)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
