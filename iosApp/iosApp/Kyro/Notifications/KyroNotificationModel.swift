@@ -48,10 +48,10 @@ enum KyroAlertDelivery: String, Sendable {
 
     var label: String {
         switch self {
-        case .scheduled: "Scheduled on this iPhone"
-        case .refresh: "When Kyro refreshes"
-        case .inApp: "When Kyro finishes it"
-        case .remote: "Apple Push from your Silo server"
+        case .scheduled: "Scheduled Reminder"
+        case .refresh: "Refresh-dependent"
+        case .inApp: "On Completion"
+        case .remote: "Remote Push"
         }
     }
 }
@@ -108,18 +108,18 @@ enum KyroAlertCategory: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var detail: String {
         switch self {
-        case .podcastAutoDownloads: "When an episode Kyro downloaded automatically is ready offline."
-        case .podcastDownloads: "Also when an episode you downloaded yourself is ready."
-        case .sportsUpcoming: "Before each scheduled game of a followed team, using your lead time."
-        case .sportsStart: "At each followed team's scheduled start time. Scheduled, not confirmed live."
-        case .sportsLive: "When a refresh sees a followed team's game has actually started."
-        case .sportsFinal: "When a refresh sees a followed team's game has finished."
-        case .requestAvailable: "When a title you requested on your Silo server is ready to watch."
-        case .seriesNewEpisodes: "When a series you follow gains an episode on your Silo server."
-        case .liveTVReminders: "Reminders you set for upcoming programs in the TV Guide."
-        case .radioReminders: "Daily or weekly reminders for stations you choose."
-        case .mediaDownloads: "When Silo movie and episode downloads finish or fail."
-        case .appUpdates: "When a newer Kyro X build is listed in the Nullsign source. Kyro never installs it."
+        case .podcastAutoDownloads: "Episodes Kyro downloads for you."
+        case .podcastDownloads: "Episodes you download yourself."
+        case .sportsUpcoming: "Before each game, using your lead time."
+        case .sportsStart: "At the scheduled start time."
+        case .sportsLive: "When Kyro sees the game has begun."
+        case .sportsFinal: "When Kyro sees the final score."
+        case .requestAvailable: "Your requests, once they're on your server."
+        case .seriesNewEpisodes: "New episodes of series you follow."
+        case .liveTVReminders: "Programs you choose in the TV Guide."
+        case .radioReminders: "Stations at times you choose."
+        case .mediaDownloads: "Silo downloads that finish or fail."
+        case .appUpdates: "New Kyro X builds in Nullsign. Never installed automatically."
         }
     }
 
@@ -218,6 +218,16 @@ struct KyroNotificationPreferences: Codable, Equatable, Sendable {
     /// Set the first time Build 151 saves preferences. Before it, download
     /// notifications were on whenever iOS permission was granted.
     var migrated = false
+    /// Build 153: new-episode alerts only for shows set to On, instead of every
+    /// subscription not set to Off. Per-show choices are kept either way.
+    var podcastSelectedOnly = false
+
+    /// Whether a show announces new episodes, given Build 144's master switch
+    /// and per-show choice (nil inherits).
+    func podcastNotifies(master: Bool, show choice: Bool?) -> Bool {
+        guard master else { return false }
+        return podcastSelectedOnly ? choice == true : (choice ?? true)
+    }
 
     init() {}
 
@@ -236,6 +246,7 @@ struct KyroNotificationPreferences: Codable, Equatable, Sendable {
         mutedLeagues = Set((try? c.decode([String].self, forKey: .mutedLeagues)) ?? [])
         series = Array(((try? c.decode([KyroFollowedSeries].self, forKey: .series)) ?? []).prefix(Self.maxSeries))
         migrated = (try? c.decode(Bool.self, forKey: .migrated)) ?? false
+        podcastSelectedOnly = (try? c.decode(Bool.self, forKey: .podcastSelectedOnly)) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -252,11 +263,12 @@ struct KyroNotificationPreferences: Codable, Equatable, Sendable {
         try c.encode(mutedLeagues.sorted(), forKey: .mutedLeagues)
         try c.encode(series, forKey: .series)
         try c.encode(migrated, forKey: .migrated)
+        try c.encode(podcastSelectedOnly, forKey: .podcastSelectedOnly)
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, enabled, categories, quietHours, sound, preview, sportsLeadMinutes, liveTVLeadMinutes
-        case teams, mutedLeagues, series, migrated
+        case teams, mutedLeagues, series, migrated, podcastSelectedOnly
     }
 
     static let maxTeams = 24
@@ -405,6 +417,12 @@ enum KyroReminderPlanner {
     static let budget = 48
     static let prefix = "kyro.alert."
 
+    /// "Music Choice · Time to listen." The title carries the cleaned station name.
+    static func stationBody(_ reminder: KyroReminder) -> String {
+        let source = reminder.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (source.isEmpty ? "" : source + " · ") + "Time to listen. Open Radio to start the station."
+    }
+
     static func plan(reminders: [KyroReminder], games: [KyroAlertGame], preferences: KyroNotificationPreferences,
                      now: Date, calendar: Calendar, format: (Date) -> String) -> [KyroPlannedAlert] {
         guard preferences.enabled else { return [] }
@@ -460,13 +478,13 @@ enum KyroReminderPlanner {
                 let rule = reminder.repeatRule ?? .once
                 if rule == .once {
                     guard let date = reminder.start, date > now else { continue }
-                    add("station." + reminder.id, date, title: reminder.title, body: "Time to listen. Open Radio to start the station.",
+                    add("station." + reminder.id, date, title: reminder.title, body: KyroReminderPlanner.stationBody(reminder),
                         genericBody: "Time for your radio reminder.", route: .station(reminder.id),
                         category: .radioReminders, thread: "radio", userScheduled: true)
                     continue
                 }
                 let title = generic ? "Kyro" : reminder.title
-                let body = generic ? "Time for your radio reminder." : "Time to listen. Open Radio to start the station."
+                let body = generic ? "Time for your radio reminder." : KyroReminderPlanner.stationBody(reminder)
                 let silent = quiet.contains(minute: minute) || !preferences.sound
                 let days: [Int?] = reminder.weekdays.map { $0.map(Optional.some) } ?? [nil]
                 for day in days {
@@ -520,6 +538,8 @@ enum KyroAlertRoute: Equatable, Sendable {
     case request(String)
     case update
     case settings(String)
+    /// Build 153: open the TV Guide to choose a program (Live TV › Add Reminder).
+    case guide
 
     static func token(_ value: String) -> String { KyroAlertHash.hex(value) }
 
@@ -546,6 +566,7 @@ enum KyroAlertRoute: Equatable, Sendable {
         case .request(let id): path = "request/" + id
         case .update: path = "update/kyro"
         case .settings(let area): path = "settings/" + area
+        case .guide: path = "guide/open"
         }
         return URL(string: "kyro://alert/v1/" + path)!
     }
@@ -568,6 +589,9 @@ enum KyroAlertRoute: Equatable, Sendable {
         case "series": self = .series(value)
         case "request": self = .request(value)
         case "update": self = .update
+        case "guide":
+            guard value == "open" else { return nil }
+            self = .guide
         case "settings":
             guard KyroAlertArea(rawValue: value) != nil else { return nil }
             self = .settings(value)

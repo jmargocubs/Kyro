@@ -52,7 +52,13 @@ struct KyroPodcastSettings: View {
         Form {
             Section {
                 ForEach(Destination.allCases) { destination in
-                    NavigationLink(value: destination) {
+                    // Build 153: a view destination, not a path value. Settings
+                    // runs inside the router's shared NavigationPath; values
+                    // pushed there outlived the page that pushed them, so Back
+                    // skipped pages or revealed a stale one.
+                    NavigationLink {
+                        KyroPodcastSettingsPage(destination: destination)
+                    } label: {
                         LabeledContent {
                             Text(summary(destination)).foregroundStyle(.secondary).lineLimit(1)
                         } label: {
@@ -67,7 +73,6 @@ struct KyroPodcastSettings: View {
         .background(SettingsBackdrop())
         .tint(KyroTheme.accentInk)
         .navigationTitle("Podcast Settings").navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(for: Destination.self) { KyroPodcastSettingsPage(destination: $0) }
         .navigationDestination(item: $opened) { KyroPodcastSettingsPage(destination: $0) }
         .onAppear { if let initial, opened == nil { opened = initial } }
     }
@@ -407,13 +412,13 @@ struct KyroPodcastAppearanceSettingsSections: View {
         } message: {
             Text("Shows marked Not Interested can appear again. This does not change your library or listening activity.")
         }
+        // Build 153: widget data sharing lives in Settings › Widgets.
         Section {
-            Toggle("Show Listening Data in Widgets", isOn: Binding(get: { KyroWidgetPublisher.shared.enabled },
-                                                                  set: KyroWidgetPublisher.shared.setEnabled))
+            NavigationLink { KyroWidgetSettings() } label: {
+                LabeledContent("Widgets", value: KyroWidgetPublisher.shared.enabled ? "Sharing On" : "Sharing Off")
+            }
         } header: {
             Text("Home Screen Widgets")
-        } footer: {
-            Text("Off by default. Personal widgets require shared-container signing and Automatic profile selection. Lock Screen widgets only show launch shortcuts.")
         }
         .kyroSettingsRowSurface()
     }

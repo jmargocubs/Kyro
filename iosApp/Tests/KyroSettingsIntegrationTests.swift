@@ -173,6 +173,7 @@ final class KyroSettingsIntegrationTests: XCTestCase {
             [
                 "Appearance & Navigation",
                 "Notifications",
+                "Widgets",
                 "Playback",
                 "Live TV",
                 "Sports Dashboard",
@@ -191,7 +192,7 @@ final class KyroSettingsIntegrationTests: XCTestCase {
                        ["Appearance", "Media & Playback", "Live TV", "Sports", "Radio & Podcasts", "Account & Server", "Backup & Data", "Advanced"])
         XCTAssertEqual(
             IOSSettingsOverviewCategory.allCases.map(\.group),
-            [.appearance, .appearance, .media, .liveTV, .sports, .audio, .audio, .audio,
+            [.appearance, .appearance, .appearance, .media, .liveTV, .sports, .audio, .audio, .audio,
              .account, .data, .data, .advanced, .advanced, .advanced]
         )
         XCTAssertEqual(IOSSettingsOverviewCategory.visible(downloadsEnabled: true), IOSSettingsOverviewCategory.allCases)
@@ -219,6 +220,7 @@ final class KyroSettingsIntegrationTests: XCTestCase {
             [
                 "Appearance & Navigation",
                 "Notifications",
+                "Widgets",
                 "Playback",
                 "Live TV",
                 "Sports Dashboard",

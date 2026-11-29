@@ -26,6 +26,7 @@ enum KyroNotificationBackup {
             "sportsLead": .int(prefs.sportsLeadMinutes),
             "guideLead": .int(prefs.liveTVLeadMinutes),
             "mutedLeagues": .array(prefs.mutedLeagues.sorted().prefix(16).map(BackupValue.string)),
+            "podcastSelected": .bool(prefs.podcastSelectedOnly),
         ])
     }
 
@@ -41,6 +42,7 @@ enum KyroNotificationBackup {
         prefs.categories = categories
         if case .bool(let sound)? = fields["sound"] { prefs.sound = sound }
         if case .bool(let hide)? = fields["hideTitles"] { prefs.preview = hide ? .generic : .full }
+        if case .bool(let selected)? = fields["podcastSelected"] { prefs.podcastSelectedOnly = selected }
         if case .int(let lead)? = fields["sportsLead"] { prefs.sportsLeadMinutes = KyroNotificationPreferences.clampLead(lead) }
         if case .int(let lead)? = fields["guideLead"] { prefs.liveTVLeadMinutes = KyroNotificationPreferences.clampLead(lead) }
         if case .array(let leagues)? = fields["mutedLeagues"] {

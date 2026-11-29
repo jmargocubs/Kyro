@@ -4,6 +4,11 @@ import CryptoKit
 
 enum KyroWidgetKind: String, CaseIterable {
     case continueListening, newReleases, upNext, statistics, favorites, recentRadio, radio
+    /// Build 153: navigation only, like the Radio Launcher. No personal data.
+    case podcastLauncher
+
+    /// Launchers never read the shared snapshot.
+    var isLauncher: Bool { self == .radio || self == .podcastLauncher }
 
     var title: String {
         switch self {
@@ -14,6 +19,7 @@ enum KyroWidgetKind: String, CaseIterable {
         case .favorites: "Favorite Stations"
         case .recentRadio: "Recently Played"
         case .radio: "Radio Launcher"
+        case .podcastLauncher: "Podcast Launcher"
         }
     }
 
@@ -26,12 +32,15 @@ enum KyroWidgetKind: String, CaseIterable {
         case .favorites: "heart"
         case .recentRadio: "clock"
         case .radio: "radio"
+        case .podcastLauncher: "headphones"
         }
     }
 }
 /// Widget URLs carry only fixed commands and hashed identifiers, never media URLs.
 enum KyroWidgetRoute: Equatable {
     case open(KyroWidgetKind), episode(String), resume(String), station(String), collection(String)
+    /// Build 153: Podcast Launcher sections.
+    case podcasts(KyroWidgetPodcastSection)
 
     static func token(_ id: String) -> String {
         SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -45,6 +54,7 @@ enum KyroWidgetRoute: Equatable {
         case .resume(let id): path = "resume/" + id
         case .station(let id): path = "station/" + id
         case .collection(let value): path = "collection/" + value
+        case .podcasts(let section): path = "podcasts/" + section.rawValue
         }
         return URL(string: "kyro://widget/v1/" + path)!
     }
@@ -57,6 +67,7 @@ enum KyroWidgetRoute: Equatable {
         guard path.count == 4, path[0].isEmpty, path[1] == "v1" else { return nil }
         let value = String(path[3])
         if path[2] == "open", let kind = KyroWidgetKind(rawValue: value) { self = .open(kind); return }
+        if path[2] == "podcasts", let section = KyroWidgetPodcastSection(rawValue: value) { self = .podcasts(section); return }
         if path[2] == "collection", (1...40).contains(value.count),
            value.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) {
             self = .collection(value); return
@@ -67,6 +78,84 @@ enum KyroWidgetRoute: Equatable {
         case "resume": self = .resume(value)
         case "station": self = .station(value)
         default: return nil
+        }
+    }
+}
+
+enum KyroWidgetPodcastSection: String, CaseIterable {
+    case discover, library, upNext
+    var title: String {
+        switch self {
+        case .discover: "Discover"
+        case .library: "Library"
+        case .upNext: "Up Next"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .discover: "sparkle.magnifyingglass"
+        case .library: "books.vertical"
+        case .upNext: "list.bullet"
+        }
+    }
+}
+
+/// Build 153: why personal widgets have no data, without any personal data.
+/// The app writes it beside the snapshot; the widget reads it to explain an
+/// empty state honestly.
+struct KyroWidgetStatus: Codable, Equatable {
+    enum Sharing: String, Codable { case off, needsProfile, on }
+    var sharing: Sharing
+    var date: Date
+
+    static func url(in directory: URL) -> URL { directory.appendingPathComponent("KyroWidgetStatus-v1.json") }
+
+    static func read(from directory: URL) -> Self? {
+        guard let data = try? Data(contentsOf: url(in: directory)), data.count < 4_096 else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+
+    func write(to directory: URL) throws {
+        try JSONEncoder().encode(self).write(to: Self.url(in: directory), options: .atomic)
+    }
+}
+
+/// What a personal widget shows when it has no snapshot to draw.
+enum KyroWidgetDiagnosis: Equatable {
+    case containerUnavailable, sharingOff, needsProfile, waiting, stale, ready
+
+    static func resolve(containerAvailable: Bool, status: KyroWidgetStatus?, snapshotDate: Date?, readable: Bool,
+                        now: Date) -> Self {
+        guard containerAvailable else { return .containerUnavailable }
+        if readable { return .ready }
+        switch status?.sharing {
+        case .off?: return .sharingOff
+        case .needsProfile?: return .needsProfile
+        default:
+            if let snapshotDate, now.timeIntervalSince(snapshotDate) >= KyroWidgetSnapshot.life { return .stale }
+            return .waiting
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .containerUnavailable: "Shared widget storage isn't available with this installation's signing."
+        case .sharingOff: "Turn on Widget Data in Kyro Settings › Widgets."
+        case .needsProfile: "Open Kyro and choose a profile to show listening data."
+        case .waiting: "Open Kyro to update listening data."
+        case .stale: "Listening data is out of date. Open Kyro to refresh it."
+        case .ready: ""
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .containerUnavailable: "App Group Unavailable"
+        case .sharingOff: "Personal Data Sharing Off"
+        case .needsProfile: "Profile Selection Needed"
+        case .waiting: "Waiting for Update"
+        case .stale: "Stale Snapshot"
+        case .ready: "Personal Data Available"
         }
     }
 }
@@ -113,6 +202,15 @@ struct KyroWidgetSnapshot: Codable, Equatable {
               (0..<life).contains(now.timeIntervalSince(value.date)) else { return nil }
         if let week = value.week, now >= week.ends { value.week = nil }
         return value
+    }
+
+    /// Build 153: when the stored snapshot was written, even if it has expired.
+    static func storedDate(in directory: URL) -> Date? {
+        struct Stamp: Decodable { let date: Date }
+        let file = url(in: directory)
+        guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maximumBytes,
+              let data = try? Data(contentsOf: file) else { return nil }
+        return (try? JSONDecoder().decode(Stamp.self, from: data))?.date
     }
 
     func write(to directory: URL) throws {

@@ -30,7 +30,6 @@ actor PodcastRecommendationCatalog {
     private let charts: PodcastCharts
     private let directory: URL?
     private let now: @Sendable () -> Date
-    private let jobs = PodcastRequests<String, Snapshot>()
     private var stores: [String: Store] = [:]
 
     init(charts: PodcastCharts = .shared, directory: URL? = PodcastRecommendationCatalog.directory,
@@ -94,10 +93,43 @@ actor PodcastRecommendationCatalog {
         }
     }
 
-    func snapshot(country: String, allowRefresh: Bool) async throws -> Snapshot {
+    /// Build 153: a refresh is owned by the catalogue, not the screen that
+    /// asked. Before, a Discover task restarting while subscriptions restored
+    /// cancelled the shared request, and the cancellation blocked retries for
+    /// ten minutes, so Discover showed an empty (not offline) pool.
+    private var inflight: [String: Task<Snapshot, Error>] = [:]
+
+    /// `preferred` are genre charts worth sampling: the listener's strongest
+    /// local categories. Only category names reach Apple, never shows,
+    /// subscriptions or listening activity.
+    func snapshot(country: String, allowRefresh: Bool, preferred: [PodcastCategory] = []) async throws -> Snapshot {
         let region = PodcastChartFeed.storefront(country)
         guard allowRefresh else { return snapshot(load(region), now: now()) }
-        return try await jobs.run(region) { [self] in try await refresh(region) }
+        let wanted = Array(preferred.prefix(Self.maxPreferred))
+        let task = inflight[region] ?? Task { [self] in
+            defer { clear(region) }
+            return try await refresh(region, preferred: wanted)
+        }
+        inflight[region] = task
+        // A cancelled caller stops waiting; the shared refresh still finishes and caches.
+        return try await withTaskCancellationHandler { try await task.value } onCancel: {}
+    }
+
+    private func clear(_ region: String) { inflight[region] = nil }
+
+    static let maxPreferred = 3
+
+    /// Charts for one refresh: preferred genres first, then the daily rotation, bounded.
+    static func charts(preferred: [PodcastCategory], now: Date) -> [PodcastCategory] {
+        var seen = Set<PodcastCategory>()
+        return (preferred.prefix(maxPreferred) + cohort(now: now)).filter { seen.insert($0).inserted }.prefix(maxCharts).map { $0 }
+    }
+
+    /// True when a preferred genre has no fresh sample yet, so a refresh is worth it.
+    private func missing(_ preferred: [PodcastCategory], in store: Store, now: Date) -> Bool {
+        preferred.prefix(Self.maxPreferred).contains { category in
+            store.slices[category.rawValue].map { !Self.fresh($0.fetched, for: Self.age, now: now) } ?? true
+        }
     }
 
     static func fresh(_ timestamp: Date?, for age: TimeInterval, now: Date) -> Bool {
@@ -105,11 +137,16 @@ actor PodcastRecommendationCatalog {
         return (0..<age).contains(now.timeIntervalSince(timestamp))
     }
 
-    private func refresh(_ region: String) async throws -> Snapshot {
+    private func refresh(_ region: String, preferred: [PodcastCategory]) async throws -> Snapshot {
         var store = load(region)
         let date = now()
-        guard !Self.fresh(store.refreshed, for: Self.age, now: date),
-              !Self.fresh(store.attempted, for: Self.retry, now: date) else { return snapshot(store, now: date) }
+        let needed = missing(preferred, in: store, now: date)
+        // A new interest may refresh sooner than the daily cycle, but never more than every 30 minutes.
+        let stale = !Self.fresh(store.refreshed, for: Self.age, now: date)
+            || (needed && !Self.fresh(store.attempted, for: 30 * 60, now: date))
+        guard stale, !Self.fresh(store.attempted, for: needed ? 30 * 60 : Self.retry, now: date) else {
+            return snapshot(store, now: date)
+        }
         // Record attempts before networking, including interrupted or offline
         // launches. Existing public candidates remain usable across restarts.
         store.attempted = date
@@ -119,13 +156,13 @@ actor PodcastRecommendationCatalog {
             let top = try await charts.chart(category: nil, limit: 25, country: region)
             guard top.isFresh(maxAge: PodcastCharts.maxAge, now: now()) else { throw PodcastError.unavailable }
             var partial = false
-            slices.append(("overall", top.entries.prefix(17).map(\.id)))
-            for category in Self.cohort(now: date) where !partial {
+            slices.append(("overall", top.entries.prefix(15).map(\.id)))
+            for category in Self.charts(preferred: preferred, now: date) where !partial {
                 try Task.checkCancellation()
                 do {
                     let chart = try await charts.chart(category: category, limit: 25, country: region)
                     if chart.isFresh(maxAge: PodcastCharts.maxAge, now: now()) {
-                        slices.append((category.rawValue, chart.entries.prefix(7).map(\.id)))
+                        slices.append((category.rawValue, chart.entries.prefix(6).map(\.id)))
                     } else { partial = true }
                 } catch is CancellationError { throw CancellationError() }
                 catch { partial = true }

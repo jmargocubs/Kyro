@@ -342,12 +342,26 @@ final class KyroPodcastLibrary {
               isSubscribed(show), cache[show.id] == nil else { return }
         cache[show.id] = result
         setEpisodes(result)
+        // Build 153: the cached feed already holds the show's categories. Copy
+        // them onto a subscription saved without them, so Discover sees every
+        // genre at once instead of as network refreshes finish.
+        if let categories = result.show.categories, !categories.isEmpty,
+           let index = shows.firstIndex(where: { $0.id == show.id }), (shows[index].categories ?? []).isEmpty {
+            shows[index].categories = categories
+            categoriesRestored = true
+        }
     }
+
+    @ObservationIgnored private var categoriesRestored = false
 
     func restoreAll() async {
         for show in shows {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { break }
             await restore(show)
+        }
+        if categoriesRestored {
+            categoriesRestored = false
+            persist()
         }
     }
 

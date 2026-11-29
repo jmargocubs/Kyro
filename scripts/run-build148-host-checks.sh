@@ -17,8 +17,14 @@ done
 # Build 146 froze all of Automation.swift. Build 148 intentionally changes
 # its Discover layout and backup projection; test those behaviors above.
 base=94f46189e423dd7ddcf660b68a7de5b063e1658c
-git diff --exit-code "$base" -- "$root"/{Radio,Home,Sports,Shell,LiveTVNavigation,Settings} \
-  "$root"/Podcasts/KyroPodcast{Player,Skipping,AudioDSP,AudioTap,Cassette,Downloads,Backup,History}.swift \
+# Build 153 reconciliation: Builds 149-152 intentionally changed Radio,
+# Sports, Settings, Screens, Live TV, signing (widgets), the podcast player and
+# radio playback (automotive interruptions) and podcast downloads
+# (notifications); each has its own checks. What stays frozen is the audio
+# processing core, podcast backup, history, the players' UI shells, Shell,
+# Home rails, tvOS and release automation.
+git diff --exit-code "$base" -- "$root"/{Home,Shell,LiveTVNavigation} \
+  "$root"/Podcasts/KyroPodcast{Skipping,AudioDSP,AudioTap,Cassette,Backup,History}.swift \
   "$root"/Podcasts/KyroHomePodcastRail.swift "$root"/Podcasts/KyroModernPlayers.swift \
-  iosApp/iosApp/{Screens,LiveTV,tvOS} iosApp/iosApp/Control/iOS/NowPlayingShelf.swift iosApp/Signing fastlane
-echo "Build 148: protected playback, backup core, Radio, Home, Sports, Live TV and tvOS sources unchanged."
+  iosApp/iosApp/tvOS iosApp/iosApp/Control/iOS/NowPlayingShelf.swift fastlane
+echo "Build 148: audio processing core, podcast backup and history, player shells, Shell, tvOS and release automation unchanged."

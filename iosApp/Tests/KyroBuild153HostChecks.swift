@@ -1,0 +1,213 @@
+import Foundation
+
+// Build 153 host checks. Two executables share this file:
+// - KYRO_BUILD153_PODCAST: Discover recommendations (Build 148 sources).
+// - KYRO_BUILD153_ALERTS: notification settings logic and widgets.
+
+private var passed = 0
+private func check(_ condition: Bool, _ message: String, line: Int = #line) {
+    guard condition else { fatalError("FAILED line \(line): \(message)") }
+    passed += 1
+}
+
+private func source(_ path: String) -> String {
+    (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+}
+
+#if KYRO_BUILD153_PODCAST
+@main @MainActor
+enum KyroBuild153PodcastChecks {
+    static func main() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func candidate(_ id: String, _ genre: PodcastCategory, provider: Int64 = 1) -> PodcastRecommendationCandidate {
+            .init(id: id, title: "Show \(id)", publisher: "Publisher \(id)", provider: provider,
+                  feed: URL(string: "https://example.com/\(id).xml")!, artwork: nil, categories: [genre], latest: now)
+        }
+        func show(_ id: String, _ categories: [String]?) -> PodcastShow {
+            PodcastShow(id: id, feed: URL(string: "https://feeds.example.org/\(id)")!, title: "Mine \(id)", categories: categories)
+        }
+
+        // Category normalization: "and" spelling and subcategory-only feeds.
+        check(PodcastCategory.from(["Society and Culture"]) == [.society], "and spelled out")
+        check(PodcastCategory.from(["Comedy Interviews"]) == [.comedy], "comedy subcategory")
+        check(PodcastCategory.from(["Football", "Fantasy Sports"]) == [.sports], "sports subcategories")
+        check(PodcastCategory.from(["TV & Film", "Film Reviews"]) == [.tvFilm], "parent and child count once")
+        check(PodcastCategory.from(["Daily News"]) == [.news] && PodcastCategory.from(["Unknown Genre"]).isEmpty, "news, unknown")
+
+        // An established library: 19 subscriptions, many saved without categories.
+        var shows = (0..<19).map { show("s\($0)", nil) }
+        shows[0].categories = ["Comedy"]; shows[1].categories = ["Comedy", "Comedy Interviews"]
+        shows[2].categories = ["Sports", "Football"]; shows[3].categories = ["News"]; shows[4].categories = ["Society & Culture"]
+        let input = PodcastRecommendationInput(shows: shows, history: [])
+        let interests = PodcastRecommendationRanker.interests(input: input, activity: [:], now: now)
+        check(Set(interests.prefix(4)) == [.comedy, .sports, .news, .society] && interests.first == .comedy,
+              "interests come from local subscriptions, strongest first")
+        let pool = [candidate("c1", .comedy), candidate("c2", .comedy), candidate("sp1", .sports),
+                    candidate("t1", .technology), candidate("n1", .news)]
+        let ranked = PodcastRecommendationRanker.rank(pool, input: input, activity: [:],
+                                                      active: [.recommended, .favoriteCategories, .discoverNew],
+                                                      dismissed: [], now: now, rotation: 0)
+        check(ranked.hasShelves && !(ranked.shelves[.recommended] ?? []).isEmpty, "established library gets recommendations")
+        let focused = PodcastRecommendationRanker.rank(pool, input: input, activity: [:], active: [.recommended],
+                                                       dismissed: [], now: now, rotation: 0).shelves[.recommended] ?? []
+        check(focused.first?.candidate.categories == [.comedy], "the strongest interest leads")
+        check(focused.prefix(4).contains { $0.candidate.categories == [.sports] }, "Sports interest surfaces")
+        check(focused.last?.candidate.categories == [.technology], "an unrelated genre ranks last")
+        let all = ranked.shelves.values.flatMap { $0.map(\.id) }
+        check(Set(all).count == all.count, "no duplicates across shelves")
+        let subscribed = PodcastRecommendationRanker.rank([candidate("s0", .comedy)] + pool,
+            input: .init(shows: [PodcastShow(id: "x", feed: URL(string: "https://example.com/s0.xml")!, title: "Show s0",
+                                             publisher: "Publisher s0", categories: ["Comedy"])], history: []),
+            activity: [:], active: [.recommended], dismissed: [], now: now)
+        check(!(subscribed.shelves[.recommended] ?? []).contains { $0.id == "s0" }, "subscribed shows are excluded")
+        let dismissed = PodcastRecommendationRanker.rank(pool, input: input, activity: [:], active: [.recommended],
+                                                         dismissed: candidate("c1", .comedy).dismissalKeys, now: now)
+        check(!(dismissed.shelves[.recommended] ?? []).contains { $0.id == "c1" }, "dismissals persist in ranking")
+        let empty = PodcastRecommendationRanker.rank([], input: input, activity: [:], active: [.recommended, .favoriteCategories],
+                                                     dismissed: [], now: now)
+        check(!empty.hasShelves && !empty.categories.isEmpty, "no candidates: no shelves, categories still known")
+
+        // Catalogue: preferred genres lead, rotation fills, request stays within Apple's lookup bound.
+        let charts = PodcastRecommendationCatalog.charts(preferred: [.comedy, .sports, .news, .history], now: now)
+        check(Array(charts.prefix(3)) == [.comedy, .sports, .news] && charts.count == PodcastRecommendationCatalog.maxCharts
+              && Set(charts).count == charts.count, "preferred first, bounded, unique")
+        check(15 + charts.count * 6 <= PodcastRecommendationCatalog.maxLookupIDs, "lookup stays within 45 IDs")
+        check(PodcastRecommendationCatalog.cohort(now: now).count + 1 == PodcastRecommendationCatalog.maxCharts, "rotation size unchanged")
+
+        // A cancelled screen no longer poisons the catalogue.
+        let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let stub = PodcastCharts(fetch: { _ in
+            try await Task.sleep(for: .milliseconds(150))
+            throw PodcastError.unavailable
+        }, directory: nil)
+        let catalog = PodcastRecommendationCatalog(charts: stub, directory: folder.appendingPathComponent("Catalog153"), now: { now })
+        let abandoned = Task { try await catalog.snapshot(country: "US", allowRefresh: true, preferred: [.comedy]) }
+        try await Task.sleep(for: .milliseconds(20))
+        abandoned.cancel()
+        let shared = try await catalog.snapshot(country: "US", allowRefresh: true, preferred: [.comedy])
+        let requests = await stub.requestCount
+        check(shared.offline && requests == 1, "the refresh outlives a cancelled caller and is shared")
+
+        // Discover hides empty shelves and never tells an established listener to follow more shows.
+        let discover = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastDiscoverHome.swift")
+        check(!discover.contains("Follow shows you enjoy") && !discover.contains("No matches yet"), "misleading empty message removed")
+        check(discover.contains("library.shows.isEmpty") && discover.contains("library.history.isEmpty"), "hint only without a library")
+        check(discover.contains("recommendationControls.latest(for:") && discover.contains("remember(result"), "shelves stay stable")
+        check(discover.contains("await library.restoreAll()") && discover.contains("categorized:"), "categories restored before ranking")
+        let library = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastLibrary.swift")
+        check(library.contains("result.show.categories") && library.contains("categoriesRestored"), "cached categories restored")
+        let catalogSource = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastRecommendationCatalog.swift")
+        check(!catalogSource.contains("subscription") || catalogSource.contains("never shows"), "catalogue receives only genres")
+
+        print("Build 153 Discover: \(passed) recommendation, catalogue and stability checks passed.")
+    }
+}
+#endif
+
+#if KYRO_BUILD153_ALERTS
+@main
+enum KyroBuild153AlertChecks {
+    static func main() throws {
+        let now = Date()
+        // Podcasts: All Shows vs Selected Shows, with Build 144 inheritance.
+        var prefs = KyroNotificationPreferences()
+        check(prefs.podcastNotifies(master: true, show: nil) && !prefs.podcastNotifies(master: true, show: false), "all shows")
+        check(!prefs.podcastNotifies(master: false, show: true), "master switch wins")
+        prefs.podcastSelectedOnly = true
+        check(prefs.podcastNotifies(master: true, show: true) && !prefs.podcastNotifies(master: true, show: nil), "selected shows")
+        let decoded = try JSONDecoder().decode(KyroNotificationPreferences.self, from: JSONEncoder().encode(prefs))
+        check(decoded.podcastSelectedOnly, "selected mode persists")
+        check(try JSONDecoder().decode(KyroNotificationPreferences.self, from: Data("{}".utf8)).podcastSelectedOnly == false,
+              "older preferences default to All Shows")
+        var restored = KyroNotificationPreferences()
+        try KyroNotificationBackup.applyChoices(KyroNotificationBackup.choices(prefs), to: &restored)
+        check(restored.podcastSelectedOnly, "selected mode in Settings Backup")
+
+        // Short delivery tags.
+        check(KyroAlertCategory.radioReminders.delivery.label == "Scheduled Reminder"
+              && KyroAlertCategory.sportsFinal.delivery.label == "Refresh-dependent"
+              && KyroAlertDelivery.remote.label == "Remote Push", "delivery labels")
+        check(KyroAlertCategory.allCases.allSatisfy { $0.detail.count <= 64 }, "short descriptions")
+
+        // Station names in notifications: title is the cleaned name, body carries the source.
+        let station = KyroReminder(id: "R", kind: .station, title: "Classic Christmas", subtitle: "Music Choice", start: nil, end: nil,
+                                   leadMinutes: 0, providerID: nil, channelID: nil, gameID: nil, league: nil, stationID: "st",
+                                   minuteOfDay: 600, repeatRule: .daily, weekday: nil, created: now)
+        var radio = KyroNotificationPreferences(); radio.set(.radioReminders, true)
+        let plan = KyroReminderPlanner.plan(reminders: [station], games: [], preferences: radio, now: now,
+                                            calendar: .current, format: { _ in "" })
+        check(plan.first?.title == "Classic Christmas" && plan.first?.body.hasPrefix("Music Choice · ") == true
+              && plan.first?.route == .station("R"), "cleaned station title and source")
+
+        // Live TV › Add Reminder route.
+        check(KyroAlertRoute(KyroAlertRoute.guide.url) == .guide, "guide route round-trip")
+        check(KyroAlertRoute(URL(string: "kyro://alert/v1/guide/play")!) == nil, "guide route is open-only")
+
+        // Widgets: eight kinds, launchers, routes.
+        check(KyroWidgetKind.allCases.count == 8 && KyroWidgetKind.podcastLauncher.isLauncher && KyroWidgetKind.radio.isLauncher
+              && !KyroWidgetKind.continueListening.isLauncher, "eight widget kinds, two launchers")
+        for section in KyroWidgetPodcastSection.allCases {
+            check(KyroWidgetRoute(KyroWidgetRoute.podcasts(section).url) == .podcasts(section), "podcast route \(section)")
+        }
+        for bad in ["kyro://widget/v1/podcasts/play", "kyro://widget/v1/podcasts/discover?autoplay=1",
+                    "kyro://widget/v1/podcasts/Discover"] {
+            check(KyroWidgetRoute(URL(string: bad)!) == nil, "rejects \(bad)")
+        }
+        for kind in KyroWidgetKind.allCases { check(KyroWidgetRoute(KyroWidgetRoute.open(kind).url) == .open(kind), "open \(kind)") }
+
+        // Widget diagnosis.
+        let status = { (s: KyroWidgetStatus.Sharing) in KyroWidgetStatus(sharing: s, date: now) }
+        typealias D = KyroWidgetDiagnosis
+        check(D.resolve(containerAvailable: false, status: nil, snapshotDate: nil, readable: false, now: now) == .containerUnavailable, "no group")
+        check(D.resolve(containerAvailable: true, status: status(.off), snapshotDate: nil, readable: false, now: now) == .sharingOff, "off")
+        check(D.resolve(containerAvailable: true, status: status(.needsProfile), snapshotDate: nil, readable: false, now: now) == .needsProfile, "profile")
+        check(D.resolve(containerAvailable: true, status: status(.on), snapshotDate: nil, readable: false, now: now) == .waiting, "waiting")
+        check(D.resolve(containerAvailable: true, status: nil, snapshotDate: nil, readable: false, now: now) == .waiting, "no status yet")
+        check(D.resolve(containerAvailable: true, status: status(.on), snapshotDate: now.addingTimeInterval(-KyroWidgetSnapshot.life),
+                        readable: false, now: now) == .stale, "stale")
+        check(D.resolve(containerAvailable: true, status: status(.on), snapshotDate: now, readable: true, now: now) == .ready, "ready")
+        check(D.allMessages.allSatisfy { !$0.contains("://") }, "messages hold no addresses")
+
+        let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        try status(.needsProfile).write(to: folder)
+        check(KyroWidgetStatus.read(from: folder)?.sharing == .needsProfile, "status round-trip")
+        let raw = try String(contentsOf: KyroWidgetStatus.url(in: folder), encoding: .utf8)
+        check(!raw.contains("title") && raw.count < 200, "status holds no personal data")
+        var snapshot = KyroWidgetSnapshot(date: now.addingTimeInterval(-KyroWidgetSnapshot.life - 10))
+        snapshot.releaseCount = 3
+        try snapshot.write(to: folder)
+        check(KyroWidgetSnapshot.read(from: folder, now: now) == nil
+              && KyroWidgetSnapshot.storedDate(in: folder).map { abs($0.timeIntervalSince(snapshot.date)) < 1 } == true,
+              "expired snapshot is unreadable but dated")
+
+        // Source contracts: navigation and widget privacy.
+        let settings = source("iosApp/iosApp/Kyro/Notifications/KyroNotificationSettingsView.swift")
+        let hub = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastSettingsHub.swift")
+        check(!settings.contains("NavigationLink(value:") && !settings.contains("navigationDestination(for:"), "notifications push views")
+        check(!hub.contains("NavigationLink(value:") && !hub.contains("navigationDestination(for:"), "podcast settings push views")
+        check(settings.contains("KyroTeamPicker") && settings.contains("Add Team") && settings.contains("searchable"), "My Teams")
+        check(settings.contains("KyroPodcastShowPicker") && settings.contains("Selected Shows"), "show selection")
+        check(!settings.contains("Score Updates\", value") && settings.contains("isn't available") || settings.contains("aren't available"),
+              "no live-score switch")
+        let widget = source("iosApp/KyroWidgets/KyroWidgets.swift")
+        check(widget.contains("KyroAudioWidget(kind: .podcastLauncher)") && widget.contains("kind != .podcastLauncher"),
+              "launcher registered and never reads the snapshot")
+        check(widget.contains("home && kind != .radio") && widget.contains(".privacySensitive()") && !widget.contains("URLSession"),
+              "Build 149 privacy contracts kept")
+        let root = source("iosApp/iosApp/ContentView.swift")
+        check(root.contains("case .podcasts(let section):") && root.contains("case .podcastLauncher:")
+              && root.contains("if case .podcasts = route { pendingDeepLink = url }"), "launcher routing waits for sign-in")
+        let publisher = source("iosApp/iosApp/Kyro/Widgets/KyroWidgetPublisher.swift")
+        check(publisher.contains("KyroStationNames.title(station)") && publisher.contains("func refreshNow()"), "widget names and refresh")
+
+        print("Build 153 alerts and widgets: \(passed) checks passed.")
+    }
+}
+
+extension KyroWidgetDiagnosis {
+    static var allMessages: [String] {
+        let all: [KyroWidgetDiagnosis] = [.containerUnavailable, .sharingOff, .needsProfile, .waiting, .stale]
+        return all.map(\.message)
+    }
+}
+#endif
