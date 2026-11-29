@@ -15,6 +15,13 @@ import UIKit
 /// - Lock Screen and Control Center: through `SharedNowPlayingArbiter`, with
 ///   Play, Pause, Play/Pause and Stop only. A live stream has no seek bar.
 /// - Song and artist come from the stream's own ICY metadata when it sends any.
+/// - Build 155: also HLS timed metadata (ID3 title, artist, album) and, for
+///   IPTV music channels, a guide entry that names one song. Album artwork
+///   from `KyroRadioArtworkLookup` when a song matches confidently. Every
+///   song is cleared when the station changes, the connection is rebuilt,
+///   playback pauses, or the metadata goes stale.
+/// - Build 155: Radio audio effects (`KyroRadioAudioEffects`): the
+///   equalizer tap on Internet Radio, engine leveling on IPTV music.
 @MainActor @Observable
 final class KyroRadioPlayer {
     static let shared = KyroRadioPlayer()
@@ -28,6 +35,8 @@ final class KyroRadioPlayer {
     /// Song and artist from the stream, when it sends them. Only the radio
     /// bar and Now Playing read it.
     private(set) var track: KyroRadioTrack?
+    /// Build 155: album artwork for `track`, only after a confident match.
+    private(set) var trackArtwork: URL?
     var isShowingNowPlaying = false
 
     var station: KyroRadioStation? { status.station }
@@ -66,6 +75,19 @@ final class KyroRadioPlayer {
     @ObservationIgnored private var waitingForIPTVAudio = false
     /// Tells Silo's other engines whether radio holds the shared audio session.
     @ObservationIgnored private var audioClaim: AetherAudioSessionOwnership.Claim?
+    // Build 155: song metadata and audio effects.
+    @ObservationIgnored private var trackEntryID: UUID?
+    @ObservationIgnored private var trackArtworkTask: Task<Void, Never>?
+    @ObservationIgnored private var trackExpiry: Task<Void, Never>?
+    @ObservationIgnored private var guideTask: Task<Void, Never>?
+    @ObservationIgnored private var stationArtwork: MPMediaItemArtwork?
+    @ObservationIgnored let dspControl = KyroRadioDSPControl()
+    @ObservationIgnored private var tapContext: KyroRadioTapContext?
+    @ObservationIgnored private var tapAttachedItem: AVPlayerItem?
+    @ObservationIgnored private var tapUnavailable = false
+    @ObservationIgnored private var playingURL: URL?
+    @ObservationIgnored private let songs: KyroRadioSongHistory
+    @ObservationIgnored private let effects: KyroRadioAudioEffects
     @ObservationIgnored private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "com.cubbiestream.kyro", category: "KyroRadio")
 
@@ -74,11 +96,17 @@ final class KyroRadioPlayer {
     /// A playing IPTV stream that has waited this long (the engine's own
     /// reconnects included) is reconnected by Radio.
     static let iptvStallSeconds: UInt64 = 20
+    /// Stream metadata that hasn't changed for this long is no longer shown:
+    /// a station that leaves a slogan or an old title in place.
+    static let streamTrackLifetime: TimeInterval = 15 * 60
 
-    init(library: KyroRadioLibrary? = nil, client: KyroRadioBrowserClient = .shared) {
+    init(library: KyroRadioLibrary? = nil, client: KyroRadioBrowserClient = .shared,
+         songs: KyroRadioSongHistory? = nil, effects: KyroRadioAudioEffects? = nil) {
         self.library = library ?? .shared
         self.client = client
-        metadataDelegate.onTitle = { [weak self] value in self?.receiveStreamTitle(value) }
+        self.songs = songs ?? .shared
+        self.effects = effects ?? .shared
+        metadataDelegate.onMetadata = { [weak self] value in self?.receiveStreamMetadata(value) }
         audioClaim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { [weak self] in
             guard let self else { return false }
             return self.machine.isActive || (self.isBoundToSystemMedia && self.machine.retainsAudioForSystemTransport)
@@ -87,6 +115,7 @@ final class KyroRadioPlayer {
             self?.yieldToOtherPlayback()
         }
         observeAudioSession()
+        self.effects.onChange = { [weak self] in self?.applyAudioEffects() }
     }
 
     // MARK: Listener actions
@@ -107,8 +136,9 @@ final class KyroRadioPlayer {
     }
 
     private func start(_ station: KyroRadioStation) {
-        track = nil
+        clearTrack(publish: false)
         artwork = nil
+        stationArtwork = nil
         apply { $0.play(station) }
         loadArtwork(for: station)
     }
@@ -121,8 +151,9 @@ final class KyroRadioPlayer {
         detailsTask?.cancel()
         artworkTask?.cancel()
         apply { $0.stop() }
-        track = nil
+        clearTrack(publish: false)
         artwork = nil
+        stationArtwork = nil
         isShowingNowPlaying = false
     }
 
@@ -212,7 +243,7 @@ final class KyroRadioPlayer {
         activateAudioSession()
         let engine = iptvEngine ?? makeIPTVEngine()
         armStartupTimeout(generation: generation)
-        engine.load(url, generation: generation)
+        engine.load(url, generation: generation, leveling: effects.effective(for: station?.id).normalize)
     }
 
     private func makeIPTVEngine() -> KyroIPTVAudioEngine {
@@ -233,6 +264,7 @@ final class KyroRadioPlayer {
             stallWatchdog = nil
             apply { machine in machine.playerStarted(generation: generation); return [] }
             if wasWaiting { publishNowPlayingInfo() }
+            if guideTask == nil, track == nil { scheduleGuideCheck(after: 0, retryIfMissing: true) }
         case .waiting:
             if machine.state == .playing, !waitingForIPTVAudio {
                 waitingForIPTVAudio = true
@@ -260,6 +292,8 @@ final class KyroRadioPlayer {
         output.setDelegate(metadataDelegate, queue: .main)
         item.add(output)
         metadataOutput = output
+        playingURL = url
+        tapUnavailable = false
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
@@ -270,6 +304,7 @@ final class KyroRadioPlayer {
                 Task { @MainActor in
                     guard let self, generation == self.machine.generation else { return }
                     if status == .failed { self.apply { $0.playerFailed(generation: generation) } }
+                    if status == .readyToPlay { self.attachAudioTapIfNeeded() }
                 }
             },
             player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
@@ -307,6 +342,11 @@ final class KyroRadioPlayer {
 
     private func tearDownPlayer() {
         waitingForIPTVAudio = false
+        // A rebuilt or paused connection says nothing about what plays next.
+        clearTrack(publish: false)
+        tapContext = nil
+        tapAttachedItem = nil
+        playingURL = nil
         loadTask?.cancel()
         loadTask = nil
         startupTimeout?.cancel()
@@ -325,12 +365,193 @@ final class KyroRadioPlayer {
         metadataOutput = nil
     }
 
-    private func receiveStreamTitle(_ value: String?) {
+    // MARK: Song metadata (Build 155)
+
+    private func receiveStreamMetadata(_ value: KyroRadioStreamMetadata) {
+        guard let station, machine.isActive else { return }
+        let next: KyroRadioTrack? = if let icy = value.icyTitle {
+            KyroRadioTrackParser.icy(icy, stationName: station.name)
+        } else {
+            KyroRadioTrackParser.timed(title: value.title, artist: value.artist, album: value.album, stationName: station.name)
+        }
+        guard let next else {
+            // An empty or non-song title (an ad break, a jingle): the last song is over.
+            if track?.source != .guide { clearTrack(publish: true) }
+            return
+        }
+        adopt(next, expiresAt: Date().addingTimeInterval(Self.streamTrackLifetime))
+    }
+
+    /// Makes `next` the current song unless it is the same song.
+    private func adopt(_ next: KyroRadioTrack, expiresAt: Date) {
         guard let station else { return }
-        let next = KyroRadioTrack(streamTitle: value, stationName: station.name)
-        guard next != track else { return }
+        scheduleTrackExpiry(at: expiresAt)
+        if let track, track.identity == next.identity {
+            if track.album == nil, next.album != nil { self.track = next }
+            return
+        }
+        trackArtworkTask?.cancel()
+        trackArtwork = nil
+        artwork = stationArtwork
         track = next
+        logger.info("radio track source=\(next.source.rawValue, privacy: .public) artist=\(next.artist != nil) album=\(next.album != nil)")
+        let preferences = KyroRadioTrackSettings.shared.preferences
+        trackEntryID = preferences.recordSongs
+            ? songs.record(next, stationID: station.id, stationName: KyroRadioStationPresentation.title(station),
+                           sourceTitle: station.iptv?.collection.title ?? "Internet Radio")?.id
+            : nil
         publishNowPlayingInfo()
+        guard preferences.artworkLookup else { return }
+        let entryID = trackEntryID
+        let identity = next.identity
+        trackArtworkTask = Task { [weak self] in
+            guard let match = await KyroRadioArtworkLookup.shared.match(for: next), !Task.isCancelled,
+                  let self, self.track?.identity == identity else { return }
+            if next.artist == nil { self.track = match.track }
+            self.trackArtwork = match.artwork
+            if let entryID { self.songs.update(entryID, artwork: match.artwork, resolved: next.artist == nil ? match.track : nil) }
+            guard let image = try? await ImagePipeline.shared.image(for: match.artwork), !Task.isCancelled,
+                  self.track?.identity == identity else { return }
+            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.publishNowPlayingInfo()
+        }
+    }
+
+    private func clearTrack(publish: Bool) {
+        trackArtworkTask?.cancel()
+        trackArtworkTask = nil
+        trackExpiry?.cancel()
+        trackExpiry = nil
+        guideTask?.cancel()
+        guideTask = nil
+        trackEntryID = nil
+        let hadTrack = track != nil || trackArtwork != nil
+        if track != nil { track = nil }
+        if trackArtwork != nil { trackArtwork = nil }
+        artwork = stationArtwork
+        if publish, hadTrack { publishNowPlayingInfo() }
+    }
+
+    private func scheduleTrackExpiry(at date: Date) {
+        trackExpiry?.cancel()
+        let delay = max(1, date.timeIntervalSinceNow)
+        trackExpiry = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.trackExpiry = nil
+            let wasGuide = self.track?.source == .guide
+            self.clearTrack(publish: true)
+            // A guide song ended: read the next guide entry.
+            if wasGuide, self.machine.state == .playing { self.scheduleGuideCheck(after: 1, retryIfMissing: false) }
+        }
+    }
+
+    /// IPTV music: the guide's current entry, when it names one song. Checked
+    /// when audio starts, once more if the guide wasn't loaded yet, and at
+    /// each entry's end. Never polled.
+    private func scheduleGuideCheck(after seconds: TimeInterval, retryIfMissing: Bool) {
+        guideTask?.cancel()
+        guard let station, station.iptv != nil else { return }
+        let stationID = station.id
+        guideTask = Task { [weak self] in
+            if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            guard !Task.isCancelled, let self, self.station?.id == stationID, self.machine.state == .playing,
+                  let station = self.station, let channel = KyroIPTVMusicLibrary.shared.liveChannel(for: station) else { return }
+            self.guideTask = nil
+            let program = LiveTVService.shared.programPair(for: channel).current
+            guard let program else {
+                if retryIfMissing { self.scheduleGuideCheck(after: 10, retryIfMissing: false) }
+                return
+            }
+            let names = [station.name, KyroRadioStationPresentation.title(station), station.iptv?.collection.title ?? "", station.iptv?.category ?? ""]
+            if let song = KyroRadioTrackParser.guide(title: program.title, duration: program.endsAt.timeIntervalSince(program.startsAt),
+                                                      channelNames: names) {
+                self.adopt(song, expiresAt: program.endsAt)
+            } else if self.track?.source != .guide {
+                // Not a song: check again when this entry ends, if that's soon.
+                let remaining = program.endsAt.timeIntervalSinceNow
+                if remaining > 0, remaining < 2 * 3_600 { self.scheduleGuideCheck(after: remaining + 1, retryIfMissing: false) }
+            }
+        }
+    }
+
+    // MARK: Audio effects (Build 155)
+
+    /// What effects can do on the station playing now.
+    enum EffectsSupport: Equatable {
+        /// Nothing is loaded.
+        case none
+        /// Internet Radio over a progressive stream: equalizer and leveling.
+        case full
+        /// Internet Radio over HLS: AVFoundation does not tap HLS audio.
+        case hlsUnsupported
+        /// IPTV music through AetherEngine: leveling only, on connect.
+        case levelingOnly
+    }
+
+    var effectsSupport: EffectsSupport {
+        guard let station else { return .none }
+        if station.iptv != nil { return .levelingOnly }
+        let url = playingURL ?? station.playbackCandidates.first
+        guard let url else { return .none }
+        return KyroRadioAudioTap.supports(url, isHLS: station.isHLS) ? .full : .hlsUnsupported
+    }
+
+    /// Effects are processing audio right now.
+    var effectsRunning: Bool {
+        guard let station, machine.state == .playing else { return false }
+        if station.iptv != nil { return iptvEngine?.levelingApplied ?? false }
+        return dspControl.processed(within: 1.5)
+    }
+
+    /// The tap could not be attached, or AVFoundation offered a format Kyro leaves alone.
+    var effectsFailed: Bool { tapUnavailable || tapContext?.rejectedFormat == true }
+
+    /// IPTV leveling differs from what the connected channel carries.
+    var iptvLevelingNeedsReconnect: Bool {
+        guard let station, station.iptv != nil, let engine = iptvEngine, machine.isActive else { return false }
+        return engine.levelingLoaded != effects.effective(for: station.id).normalize
+    }
+
+    /// Reconnects the IPTV channel so new leveling applies (one brief gap).
+    func reconnectForEffects() {
+        guard let station, station.iptv != nil, machine.isActive else { return }
+        // Pause then resume keeps the session, the radio bar and Now Playing.
+        apply { $0.pause() }
+        apply { $0.resume() }
+    }
+
+    func applyAudioEffects() {
+        let settings = effects.effective(for: station?.id)
+        dspControl.parameters = settings.dsp
+        if station?.iptv != nil {
+            iptvEngine?.requestLeveling(settings.normalize)
+        } else {
+            attachAudioTapIfNeeded()
+        }
+    }
+
+    private func attachAudioTapIfNeeded() {
+        let settings = effects.effective(for: station?.id)
+        dspControl.parameters = settings.dsp
+        guard settings.isActive, tapAttachedItem == nil, !tapUnavailable, let station, station.iptv == nil,
+              let item = player?.currentItem, item.status == .readyToPlay, let url = playingURL,
+              KyroRadioAudioTap.supports(url, isHLS: station.isHLS), let asset = item.asset as? AVURLAsset else { return }
+        tapAttachedItem = item
+        let context = KyroRadioTapContext(control: dspControl)
+        let generation = machine.generation
+        Task { [weak self] in
+            let track = try? await asset.loadTracks(withMediaType: .audio).first
+            guard let self, generation == self.machine.generation, self.player?.currentItem === item else { return }
+            guard let track, let mix = KyroRadioAudioTap.audioMix(for: track, context: context) else {
+                self.tapUnavailable = true
+                self.logger.info("radio effects tap unavailable")
+                return
+            }
+            item.audioMix = mix
+            self.tapContext = context
+            self.logger.info("radio effects tap attached eq=\(settings.equalizes) leveling=\(settings.normalize)")
+        }
     }
 
     // MARK: Audio session
@@ -449,10 +670,14 @@ final class KyroRadioPlayer {
     private func publishNowPlayingInfo() {
         guard isBoundToSystemMedia, SharedNowPlayingArbiter.shared.isCurrentClaimant(self), let station else { return }
         let isPlayingAudio = machine.state == .playing && !waitingForIPTVAudio
+        // Build 155: the song when one is known, with the station kept as
+        // the album line so the Lock Screen never mistakes one for the other.
+        let shown = KyroRadioStationPresentation.track(track, station: station)
+        let stationTitle = KyroRadioStationPresentation.title(station)
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: track?.title ?? station.name,
-            MPMediaItemPropertyArtist: track?.artist ?? (track == nil ? station.location : station.name),
-            MPMediaItemPropertyAlbumTitle: station.name,
+            MPMediaItemPropertyTitle: shown?.title ?? stationTitle,
+            MPMediaItemPropertyArtist: shown.map { $0.artist ?? stationTitle } ?? station.location,
+            MPMediaItemPropertyAlbumTitle: shown == nil ? KyroRadioStationPresentation.source(station) : stationTitle,
             MPNowPlayingInfoPropertyIsLiveStream: true,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyPlaybackRate: isPlayingAudio ? 1.0 : 0.0,
@@ -471,7 +696,10 @@ final class KyroRadioPlayer {
             // Nuke's shared pipeline: the same cached image the station rows use.
             guard let image = try? await ImagePipeline.shared.image(for: url),
                   !Task.isCancelled, let self, self.station?.id == station.id else { return }
-            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            let logo = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.stationArtwork = logo
+            // Album artwork, once matched, stays in front of the logo.
+            if self.trackArtwork == nil { self.artwork = logo }
             self.publishNowPlayingInfo()
         }
     }
@@ -484,20 +712,44 @@ private extension KyroRadioPlaybackState {
     }
 }
 
+/// One metadata delivery from the stream.
+struct KyroRadioStreamMetadata: Equatable, Sendable {
+    /// Shoutcast/Icecast `StreamTitle`, read as ICY.
+    var icyTitle: String?
+    /// Timed metadata (HLS ID3 TIT2/TPE1/TALB, or common keys).
+    var title: String?
+    var artist: String?
+    var album: String?
+}
+
 /// Receives the stream's timed metadata (Shoutcast/Icecast `StreamTitle`,
-/// HLS ID3 titles) on the main queue.
+/// HLS ID3 title, artist and album) on the main queue.
 private final class MetadataDelegate: NSObject, AVPlayerItemMetadataOutputPushDelegate {
-    var onTitle: (@MainActor (String?) -> Void)?
+    var onMetadata: (@MainActor (KyroRadioStreamMetadata) -> Void)?
 
     func metadataOutput(_ output: AVPlayerItemMetadataOutput, didOutputTimedMetadataGroups groups: [AVTimedMetadataGroup],
                         from track: AVPlayerItemTrack?) {
         let items = groups.flatMap(\.items)
-        let title = items.first { item in
-            item.identifier == .icyMetadataStreamTitle || item.commonKey == .commonKeyTitle
+        guard !items.isEmpty else { return }
+        func first(_ identifiers: [AVMetadataIdentifier], _ key: AVMetadataKey) -> AVMetadataItem? {
+            items.first { item in item.identifier.map(identifiers.contains) == true || item.commonKey == key }
         }
-        Task { [onTitle] in
-            let value = try? await title?.load(.stringValue)
-            await MainActor.run { onTitle?(value ?? nil) }
+        let icy = items.first { $0.identifier == .icyMetadataStreamTitle }
+        let title = first([.id3MetadataTitleDescription, .iTunesMetadataSongName, .quickTimeMetadataTitle], .commonKeyTitle)
+        let artist = first([.id3MetadataLeadPerformer, .iTunesMetadataArtist, .quickTimeMetadataArtist], .commonKeyArtist)
+        let album = first([.id3MetadataAlbumTitle, .iTunesMetadataAlbum, .quickTimeMetadataAlbum], .commonKeyAlbumName)
+        // Segment timestamps and other private frames name no song: ignore them.
+        guard icy != nil || title != nil || artist != nil else { return }
+        Task { [onMetadata] in
+            var value = KyroRadioStreamMetadata()
+            if let icy {
+                value.icyTitle = (try? await icy.load(.stringValue)) ?? ""
+            } else {
+                value.title = try? await title?.load(.stringValue)
+                value.artist = try? await artist?.load(.stringValue)
+                value.album = try? await album?.load(.stringValue)
+            }
+            await MainActor.run { onMetadata?(value) }
         }
     }
 }

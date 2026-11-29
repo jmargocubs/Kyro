@@ -7,6 +7,9 @@ enum KyroRadioShelfLink: Hashable {
     case collection(KyroMusicCollection)
     case favorites
     case history
+    /// Build 155: Library destinations.
+    case favoriteStations
+    case recentSongs
 }
 
 struct KyroRadioDiscoverShelves: View {

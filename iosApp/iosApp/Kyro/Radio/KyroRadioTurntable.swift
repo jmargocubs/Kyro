@@ -3,6 +3,7 @@ import AVFoundation
 import AVKit
 import MediaPlayer
 import Nuke
+import NukeUI
 import SwiftUI
 import UIKit
 
@@ -1121,11 +1122,28 @@ private struct KyroRadioStationPanel: View {
             }
             if let track = KyroRadioStationPresentation.track(player.track, station: station), player.state == .playing {
                 Rectangle().fill(palette.panelStroke).frame(height: 1).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title).font(.headline).foregroundStyle(palette.panelPrimary).lineLimit(2)
-                    if let artist = track.artist {
-                        Text(artist).font(.subheadline).foregroundStyle(palette.panelSecondary).lineLimit(2)
+                HStack(alignment: .top, spacing: 12) {
+                    // Build 155: matched album artwork only; otherwise the station logo above stands.
+                    if let url = player.trackArtwork {
+                        LazyImage(url: url) { state in
+                            if let image = state.image { image.resizable().scaledToFill() } else { palette.panelStroke }
+                        }
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.panelStroke, lineWidth: 1))
+                        .accessibilityHidden(true)
                     }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("NOW PLAYING").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(palette.panelSecondary)
+                        Text(track.title).font(.headline).foregroundStyle(palette.panelPrimary).lineLimit(2)
+                        if let artist = track.artist {
+                            Text(artist).font(.subheadline).foregroundStyle(palette.panelSecondary).lineLimit(2)
+                        }
+                        if let album = track.album {
+                            Text(album).font(.caption).foregroundStyle(palette.panelSecondary).lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .accessibilityElement(children: .combine)
             } else if case .failed(let error) = player.state {

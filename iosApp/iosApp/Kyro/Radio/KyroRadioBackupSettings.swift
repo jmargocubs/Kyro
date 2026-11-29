@@ -20,7 +20,16 @@ import Foundation
 ///   device; no stream address or credential is ever included.
 /// - `radio.homeShelfLimits` (Build 139): Home's audio shelf sizes.
 ///
-/// Listening history is never included.
+/// - `radio.audioEffects` (Build 155): global equalizer, preset, band gains,
+///   Volume Leveling and saved presets.
+/// - `radio.stationEffects` (Build 155): per-station effects for Radio
+///   Browser stations, by their public station UUID. IPTV channel choices are
+///   provider-scoped and stay on the device.
+/// - `radio.libraryLayout` (Build 155): Library section order and visibility.
+/// - `radio.songDetails` (Build 155): album artwork lookup and whether
+///   Recently Played Songs is kept (never the songs themselves).
+///
+/// Listening history (stations and songs) is never included.
 enum KyroRadioBackupSettings {
     private struct InvalidValue: Error {}
 
@@ -30,8 +39,13 @@ enum KyroRadioBackupSettings {
     @MainActor
     static func make(library: KyroRadioLibrary, defaults: UserDefaults,
                      appearance: KyroRadioPlayerAppearance? = nil,
+                     effects: KyroRadioAudioEffects? = nil, layout: KyroRadioLibraryLayoutStore? = nil,
+                     songDetails: KyroRadioTrackSettings? = nil,
                      scope: @escaping @MainActor () -> String? = { nil }) -> [BackupSetting] {
         let appearance = appearance ?? .shared
+        let effects = effects ?? .shared
+        let layout = layout ?? .shared
+        let songDetails = songDetails ?? .shared
         return [
             BackupSetting(id: "radio.favorites", group: .radio, title: "Favorite radio stations",
                 validate: { favorites($0) != nil },
@@ -103,6 +117,51 @@ enum KyroRadioBackupSettings {
                 label: { value in
                     let limits = shelfLimits(value) ?? [:]
                     return KyroAudioShelfLimit.all.allSatisfy { limits[$0.key] == $0.defaultValue } ? "Default" : "Custom"
+                }),
+            BackupSetting(id: "radio.audioEffects", group: .radio, title: "Radio audio effects",
+                validate: { KyroRadioEffectsBackup.decode($0) != nil },
+                read: { KyroRadioEffectsBackup.encode(effects.state) },
+                write: { value in
+                    guard let restored = KyroRadioEffectsBackup.decode(value) else { throw InvalidValue() }
+                    effects.update { state in
+                        state.global = restored.global
+                        state.savedPresets = restored.presets
+                    }
+                },
+                label: { value in KyroRadioEffectsBackup.decode(value)?.global.summary ?? "Custom" }),
+            BackupSetting(id: "radio.stationEffects", group: .radio, title: "Radio station audio effects",
+                validate: { KyroRadioEffectsBackup.decodeStations($0) != nil },
+                read: { KyroRadioEffectsBackup.encodeStations(effects.state.stationOverrides) },
+                write: { value in
+                    guard let restored = KyroRadioEffectsBackup.decodeStations(value) else { throw InvalidValue() }
+                    effects.update { state in
+                        // Keep IPTV channel choices (device-only); replace portable ones.
+                        state.stationOverrides = state.stationOverrides.filter { UUID(uuidString: $0.key) == nil }
+                            .merging(restored) { _, new in new }
+                    }
+                },
+                label: { value in
+                    let count = KyroRadioEffectsBackup.decodeStations(value)?.count ?? 0
+                    return count == 1 ? "1 station" : "\(count) stations"
+                }),
+            BackupSetting(id: "radio.libraryLayout", group: .radio, title: "Radio Library layout",
+                validate: { KyroRadioLibraryLayout(backup: $0) != nil },
+                read: { layout.layout.backupValue },
+                write: { value in
+                    guard let restored = KyroRadioLibraryLayout(backup: value) else { throw InvalidValue() }
+                    layout.update { $0 = restored }
+                },
+                label: { value in KyroRadioLibraryLayout(backup: value) == KyroRadioLibraryLayout() ? "Default" : "Custom" }),
+            BackupSetting(id: "radio.songDetails", group: .radio, title: "Radio song details",
+                validate: { KyroRadioTrackPreferences(backup: $0) != nil },
+                read: { songDetails.preferences.backupValue },
+                write: { value in
+                    guard let restored = KyroRadioTrackPreferences(backup: value) else { throw InvalidValue() }
+                    songDetails.update { $0 = restored }
+                },
+                label: { value in
+                    guard let prefs = KyroRadioTrackPreferences(backup: value) else { return "Custom" }
+                    return prefs.artworkLookup ? "Artwork on" : "Artwork off"
                 }),
         ]
     }

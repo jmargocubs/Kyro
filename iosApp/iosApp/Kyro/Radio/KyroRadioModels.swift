@@ -339,32 +339,196 @@ enum KyroRadioPlaylist {
     }
 }
 
-/// Song and artist from a stream's ICY `StreamTitle`, which stations send as
-/// "Artist - Title". Nothing is invented: an empty value, the station's own
-/// name, or a value that looks like an address is dropped.
+/// Song, artist and album of what a station is playing now (Build 155 adds
+/// album and source). Nothing is invented: every field comes from the
+/// stream's own metadata or a guide entry that names a single song
+/// (`KyroRadioTrackParser`). Parsing lives in KyroRadioTrackMetadata.swift.
 struct KyroRadioTrack: Equatable, Sendable {
-    let title: String
-    let artist: String?
+    /// Where the song details came from.
+    enum Source: String, Codable, Equatable, Sendable {
+        /// Shoutcast/Icecast `StreamTitle` (ICY in-band metadata).
+        case icy
+        /// Timed ID3 or other HLS metadata in the stream.
+        case timedMetadata
+        /// The provider's programme guide naming one song for a few minutes.
+        case guide
 
-    init(title: String, artist: String?) {
-        self.title = title
-        self.artist = artist
-    }
-
-    init?(streamTitle raw: String?, stationName: String) {
-        let value = KyroRadioStation.clean(raw)
-        guard !value.isEmpty, value.compare(stationName, options: [.caseInsensitive]) != .orderedSame,
-              !value.lowercased().hasPrefix("http"), value.count >= 2 else { return nil }
-        let parts = value.components(separatedBy: " - ")
-        if parts.count >= 2 {
-            let artist = parts[0].trimmingCharacters(in: .whitespaces)
-            let title = parts.dropFirst().joined(separator: " - ").trimmingCharacters(in: .whitespaces)
-            if !artist.isEmpty, !title.isEmpty {
-                self.init(title: title, artist: artist)
-                return
+        var title: String {
+            switch self {
+            case .icy: "Stream metadata (ICY)"
+            case .timedMetadata: "Stream metadata (ID3)"
+            case .guide: "Programme guide"
             }
         }
-        self.init(title: value, artist: nil)
+    }
+
+    let title: String
+    let artist: String?
+    var album: String? = nil
+    var source: Source = .icy
+
+    init(title: String, artist: String?, album: String? = nil, source: Source = .icy) {
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.source = source
+    }
+
+    /// The ICY `StreamTitle` reading kept from Build 128 ("Artist - Title").
+    init?(streamTitle raw: String?, stationName: String) {
+        guard let parsed = KyroRadioTrackParser.icy(raw, stationName: stationName) else { return nil }
+        self = parsed
+    }
+}
+
+/// Build 155: reads song details from what a stream or guide actually says.
+/// Every reader refuses rather than guesses: an empty or generic value, the
+/// station's or channel's own name, an address, or an announcement such as
+/// "Commercial Break" is not a song.
+enum KyroRadioTrackParser {
+    /// Values stations send between songs, or as filler.
+    static let genericValues: Set<String> = [
+        "unknown", "unknown artist", "unknown title", "untitled", "n/a", "na", "none", "null", "-", "--",
+        "live", "on air", "onair", "now playing", "advertisement", "advert", "commercial", "commercial break",
+        "ad break", "ads", "station id", "station identification", "jingle", "promo", "news", "talk", "weather",
+        "traffic", "sports", "music", "radio", "stream", "track", "audio", "song", "artist", "title",
+        "listen live", "live stream", "streaming",
+    ]
+    static let maxLength = 160
+
+    // MARK: ICY
+
+    /// A Shoutcast/Icecast `StreamTitle`: "Artist - Title". Triton/iHeart
+    /// style values (`Artist - text="Title" song_spot="M" …`) are read by
+    /// their fields; one marked as a spot other than music (`song_spot` not
+    /// "M") is not a song.
+    static func icy(_ raw: String?, stationName: String) -> KyroRadioTrack? {
+        let value = clean(raw)
+        guard !value.isEmpty else { return nil }
+        switch tagged(value, stationName: stationName) {
+        case .song(let track): return track
+        case .notSong: return nil
+        case .untagged: break
+        }
+        guard acceptable(value, names: [stationName]) else { return nil }
+        if let (artist, title) = split(value) {
+            // "Station - Live" or "Station - Morning Show" is branding, not a song.
+            guard acceptable(title, names: [stationName]), fold(artist) != fold(stationName) else { return nil }
+            let artist = acceptable(artist, names: [stationName]) ? artist : nil
+            return KyroRadioTrack(title: title, artist: artist, source: .icy)
+        }
+        return KyroRadioTrack(title: value, artist: nil, source: .icy)
+    }
+
+    private enum Tagged { case untagged, notSong, song(KyroRadioTrack) }
+
+    /// Triton-style values that carry a `text="…"` field.
+    private static func tagged(_ value: String, stationName: String) -> Tagged {
+        let fields = attributes(value)
+        guard let text = fields["text"] else { return .untagged }
+        if let spot = fields["song_spot"]?.uppercased(), !spot.isEmpty, spot != "M" { return .notSong }
+        let title = clean(text)
+        guard acceptable(title, names: [stationName]) else { return .notSong }
+        var artist = fields["artist"].map(clean)
+        if artist == nil || artist?.isEmpty == true, let range = value.range(of: " - text=") {
+            artist = clean(String(value[..<range.lowerBound]))
+        }
+        let album = fields["album"].map(clean).flatMap { acceptable($0, names: [stationName]) ? $0 : nil }
+        let named = artist.flatMap { acceptable($0, names: [stationName, title]) ? $0 : nil }
+        return .song(KyroRadioTrack(title: title, artist: named, album: album, source: .icy))
+    }
+
+    /// `key="value"` pairs, keys lowercased.
+    static func attributes(_ value: String) -> [String: String] {
+        var result: [String: String] = [:]
+        var scanner = Substring(value)
+        while let equals = scanner.range(of: "=\"") {
+            let keyStart = scanner[..<equals.lowerBound].lastIndex(where: { $0 == " " }).map { scanner.index(after: $0) } ?? scanner.startIndex
+            let key = scanner[keyStart..<equals.lowerBound].lowercased()
+            let rest = scanner[equals.upperBound...]
+            guard let close = rest.firstIndex(of: "\"") else { break }
+            if !key.isEmpty, result[key] == nil { result[key] = String(rest[..<close]) }
+            scanner = rest[rest.index(after: close)...]
+        }
+        return result
+    }
+
+    // MARK: Timed metadata (HLS ID3, common keys)
+
+    /// Title, artist and album items from timed metadata. A title that holds
+    /// "Artist - Title" on its own is split like ICY.
+    static func timed(title: String?, artist: String?, album: String?, stationName: String) -> KyroRadioTrack? {
+        let names = [stationName]
+        let title = clean(title)
+        guard acceptable(title, names: names) else { return nil }
+        let artist = clean(artist)
+        let album = clean(album)
+        let albumValue = acceptable(album, names: names + [title]) ? album : nil
+        if acceptable(artist, names: names + [title]) {
+            return KyroRadioTrack(title: title, artist: artist, album: albumValue, source: .timedMetadata)
+        }
+        if let (splitArtist, splitTitle) = split(title), acceptable(splitTitle, names: names),
+           acceptable(splitArtist, names: names) {
+            return KyroRadioTrack(title: splitTitle, artist: splitArtist, album: albumValue, source: .timedMetadata)
+        }
+        return KyroRadioTrack(title: title, artist: nil, album: albumValue, source: .timedMetadata)
+    }
+
+    // MARK: Programme guide
+
+    /// Longest guide entry read as one song. Music channel guides that list
+    /// songs give each a few minutes; a generic block ("Today's Hits") runs
+    /// half an hour or more and is never a song.
+    static let guideSongRange: ClosedRange<TimeInterval> = 60...(15 * 60)
+
+    /// A guide entry that names one song: short, and "A - B" with both sides
+    /// real. Guides disagree on whether the artist comes first, so the whole
+    /// line is kept as the title and no artist is assumed; artwork matching
+    /// (`KyroRadioArtworkMatcher`) accepts either order.
+    static func guide(title raw: String, duration: TimeInterval, channelNames: [String]) -> KyroRadioTrack? {
+        guard guideSongRange.contains(duration) else { return nil }
+        let value = clean(raw)
+        guard acceptable(value, names: channelNames), let (left, right) = split(value),
+              acceptable(left, names: channelNames), acceptable(right, names: channelNames) else { return nil }
+        let lowered = fold(value)
+        // A block named after the channel ("Hits 1 - Today's Hits") is not a song.
+        guard !channelNames.map(fold).contains(where: { !$0.isEmpty && lowered.contains($0) }) else { return nil }
+        return KyroRadioTrack(title: left + " - " + right, artist: nil, source: .guide)
+    }
+
+    // MARK: Shared rules
+
+    static func split(_ value: String) -> (String, String)? {
+        for separator in [" - ", " – ", " — "] {
+            let parts = value.components(separatedBy: separator)
+            guard parts.count >= 2 else { continue }
+            let left = clean(parts[0])
+            let right = clean(parts.dropFirst().joined(separator: separator))
+            if !left.isEmpty, !right.isEmpty { return (left, right) }
+        }
+        return nil
+    }
+
+    static func acceptable(_ value: String, names: [String]) -> Bool {
+        guard value.count >= 2, value.count <= maxLength else { return false }
+        let folded = fold(value)
+        guard !folded.isEmpty, !genericValues.contains(folded),
+              folded.unicodeScalars.contains(where: CharacterSet.letters.contains),
+              !folded.contains("://"), !folded.hasPrefix("www."), !folded.hasPrefix("http") else { return false }
+        return !names.contains { !$0.isEmpty && fold($0) == folded }
+    }
+
+    static func clean(_ raw: String?) -> String {
+        let scalars = (raw ?? "").unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F }
+        let text = String(String.UnicodeScalarView(scalars))
+            .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        return String(text.prefix(maxLength + 1))
+    }
+
+    /// Lowercased, accents removed, outer punctuation trimmed.
+    static func fold(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
     }
 }
 #endif
