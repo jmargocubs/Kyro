@@ -38,7 +38,7 @@ struct KyroRadioTaste: Sendable {
         sourceWeights = sources
     }
 
-    static func source(_ station: KyroRadioStation) -> String { station.iptv?.collection.title ?? "Internet Radio" }
+    static func source(_ station: KyroRadioStation) -> String { station.customSourceName ?? station.iptv?.collection.title ?? "Internet Radio" }
 }
 
 enum KyroRadioPersonalization {

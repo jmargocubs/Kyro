@@ -99,13 +99,15 @@ struct KyroRadioPersonalizedDiscover: View {
         let iptvFavorites: Set<String>
         let statisticsReset: Int
         let dismissalsReset: Int
+        let customRevision: Int
     }
 
     var body: some View {
         let key = LoadKey(query: query, layout: preferences.layout, favorites: library.favorites.map(\.id),
                           musicRevision: music.revision, catalog: LiveTVService.shared.channelCatalogRevision,
                           iptvFavorites: LiveTVService.shared.favoriteChannelIDs,
-                          statisticsReset: activity.resetRevision, dismissalsReset: preferences.dismissalResetRevision)
+                          statisticsReset: activity.resetRevision, dismissalsReset: preferences.dismissalResetRevision,
+                          customRevision: KyroRadioCustomSources.shared.revision)
         // Keep the task on an actual list row even when all shelves are empty;
         // a Lazy List must not wait for a results row to start the load.
         Color.clear.frame(height: 0)
@@ -130,6 +132,7 @@ struct KyroRadioPersonalizedDiscover: View {
         return lastKey.query == key.query && lastKey.layout.personalized == key.layout.personalized
             && lastKey.musicRevision == key.musicRevision && lastKey.catalog == key.catalog
             && lastKey.statisticsReset == key.statisticsReset
+            && lastKey.customRevision == key.customRevision
     }
 
     private func load(_ key: LoadKey) async {
@@ -163,7 +166,7 @@ struct KyroRadioPersonalizedDiscover: View {
 
     private func rank(_ candidates: [KyroRadioStation], taste: KyroRadioTaste,
                       layout: KyroRadioDiscoverLayout) -> KyroRadioPersonalization.Result {
-        KyroRadioPersonalization.rank(candidates, taste: taste, dismissed: Set(preferences.dismissed), layout: layout)
+        KyroRadioPersonalization.rank(candidates + KyroRadioCustomSources.shared.stations, taste: taste, dismissed: Set(preferences.dismissed), layout: layout)
     }
 }
 

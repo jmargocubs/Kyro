@@ -19,6 +19,7 @@ enum KyroRadioStationPresentation {
     /// The player header: where the audio comes from.
     static func source(_ station: KyroRadioStation?) -> String {
         guard let station else { return "Radio" }
+        if let source = station.customSourceName { return source }
         guard let iptv = station.iptv else { return "Internet Radio" }
         switch iptv.collection {
         case .siriusXM, .musicChoice, .stingray: return iptv.collection.title

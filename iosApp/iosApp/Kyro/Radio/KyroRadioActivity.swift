@@ -27,7 +27,7 @@ struct KyroRadioActivityIdentity: Codable, Hashable, Sendable {
     init(station: KyroRadioStation, verifiedTrack: KyroRadioTrack?) {
         id = station.id
         title = String(KyroRadioStationPresentation.cleanName(station.name, collection: station.iptv?.collection).prefix(160))
-        source = station.iptv?.collection.title ?? "Internet Radio"
+        source = station.customSourceName ?? station.iptv?.collection.title ?? "Internet Radio"
         genres = KyroRadioGenre.genres(for: station).sorted { $0.rawValue < $1.rawValue }
         song = Song(verifiedTrack)
     }

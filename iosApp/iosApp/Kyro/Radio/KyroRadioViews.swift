@@ -101,6 +101,8 @@ struct KyroRadioView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
+            KyroRadioCustomSourceShelves(search: section == .discover ? browsing.discoverText : browsing.libraryText)
+
             switch section {
             case .discover:
                 KyroRadioDiscoverContent(model: discover, searchText: browsing.discoverText, scope: browsing.sourceScope, open: openShelf)
@@ -1000,6 +1002,7 @@ struct KyroRadioSettingsForm: View {
             // Build 139: IPTV music channels in Radio.
             Section {
                 NavigationLink("Manage Music Sources") { KyroIPTVMusicSourcesSettings() }
+                NavigationLink("Custom M3U Radio Sources") { KyroRadioCustomSourceSettings() }
             } header: {
                 Text("Music Sources")
             } footer: {
