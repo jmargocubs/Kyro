@@ -126,6 +126,16 @@ final class KyroRadioPlayer {
 
     func play(_ station: KyroRadioStation) {
         if self.station?.id == station.id, machine.isActive { isShowingNowPlaying = true; return }
+        if station.customSourceID != nil {
+            detailsTask?.cancel()
+            if let current = KyroRadioCustomSources.shared.resolve(station) { start(current); return }
+            detailsTask = Task { [weak self] in
+                await KyroRadioCustomSources.shared.hydrate(refresh: false)
+                guard !Task.isCancelled, let current = KyroRadioCustomSources.shared.resolve(station) else { return }
+                self?.start(current)
+            }
+            return
+        }
         detailsTask?.cancel()
         guard station.playbackCandidates.isEmpty else { start(station); return }
         // A favorite restored from a backup has only its ID and name: get its
@@ -194,7 +204,7 @@ final class KyroRadioPlayer {
             library.recordPlay(station)
             // Radio Browser's click report is for its own stations only; an IPTV
             // channel (Build 139) is never reported to a third party.
-            guard station.iptv == nil else { return }
+            guard station.iptv == nil, station.customSourceID == nil else { return }
             let client = client
             Task { await client.reportClick(station.id) }
         case .load(let candidate, let generation):
@@ -295,7 +305,8 @@ final class KyroRadioPlayer {
 
     private func startPlayer(_ url: URL, generation: Int) {
         activateAudioSession()
-        let item = AVPlayerItem(asset: AVURLAsset(url: url))
+        let options: [String: Any]? = station?.streamHeaders.map { ["AVURLAssetHTTPHeaderFieldsKey": $0] }
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: options))
         // Live radio: a short forward buffer keeps it near the live edge.
         item.preferredForwardBufferDuration = 8
         let output = AVPlayerItemMetadataOutput(identifiers: nil)
@@ -457,7 +468,7 @@ final class KyroRadioPlayer {
         let preferences = KyroRadioTrackSettings.shared.preferences
         trackEntryID = preferences.recordSongs
             ? songs.record(next, stationID: station.id, stationName: KyroRadioStationPresentation.title(station),
-                           sourceTitle: station.iptv?.collection.title ?? "Internet Radio")?.id
+                           sourceTitle: station.customSourceName ?? station.iptv?.collection.title ?? "Internet Radio")?.id
             : nil
         publishNowPlayingInfo()
         guard preferences.artworkLookup else { return }

@@ -137,6 +137,7 @@ struct KyroRadioGenrePage: View {
             }
             .listRowBackground(Color.clear)
 
+            if source == .all { KyroRadioCustomGenreResults(genre: genre) }
             if source.includesIPTV {
                 let channels = iptv.stations.filter(source.accepts)
                 if !channels.isEmpty || iptv.isLoading {

@@ -56,7 +56,7 @@ enum KyroRadioBackupSettings {
         let songDetails = songDetails ?? .shared
         let collections = collections ?? .shared
         let discover = discover ?? (defaults === UserDefaults.standard ? .shared : KyroRadioDiscoverPreferences(defaults: defaults))
-        return [
+        var entries = [
             BackupSetting(id: "radio.favorites", group: .radio, title: "Favorite radio stations",
                 validate: { favorites($0) != nil },
                 read: { encodeFavorites(library.favorites) },
@@ -203,6 +203,10 @@ enum KyroRadioBackupSettings {
                 },
                 label: { value in KyroRadioDiscoverLayout(backup: value) == KyroRadioDiscoverLayout() ? "Default" : "Custom" }),
         ]
+        #if os(iOS)
+        entries.append(KyroRadioCustomSources.backupSetting)
+        #endif
+        return entries
     }
 
     // MARK: Favorites

@@ -41,6 +41,11 @@ struct KyroRadioStation: Codable, Hashable, Identifiable, Sendable {
     /// Build 139: set for IPTV music channels only. Optional, so stations saved
     /// by earlier builds decode unchanged.
     var iptv: KyroIPTVStationSource? = nil
+    var customSourceID: UUID? = nil
+    var customSourceName: String? = nil
+    var customGuideID: String? = nil
+    var customGroup: String? = nil
+    var streamHeaders: [String: String]? = nil
 
     /// Longest name, tag or place Kyro keeps from a directory row.
     static let maxTextLength = 200
@@ -110,6 +115,7 @@ struct KyroRadioStation: Codable, Hashable, Identifiable, Sendable {
     }
 
     var location: String {
+        if let customSourceName { return customSourceName }
         if let iptv { return [iptv.collection.title, iptv.providerName].filter { !$0.isEmpty }.joined(separator: " · ") }
         let parts = [state, country.isEmpty ? countryCode : country].filter { !$0.isEmpty }
         return parts.joined(separator: ", ")
