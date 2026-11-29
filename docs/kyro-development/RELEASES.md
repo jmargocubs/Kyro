@@ -1,6 +1,6 @@
 # Kyro Release & Artifact History
 
-**Last Updated:** 2026-11-27  
+**Last Updated:** 2026-11-29  
 **Tracking System Version:** 1.2.0
 
 ---
@@ -39,7 +39,9 @@ release_record:
 
 ## 2. Release Candidates (Ready for Packaging)
 
-| **Kyro X iOS Build 141**<br>`Kyro-iOS-v1.0.141-Build141-Unsigned.ipa` | iOS | Silo | 141 | `kyro/ios-recovered`<br>`2ad764bb65c7773721846961d13642d553fbc299` | Music Source Identity, System Playback Controls (Lock Screen pause/play/reconnect), Primary Navigation customization (reorder/pin up to 4 tabs, simultaneous Radio + Podcasts), AetherEngine audio-only IPTV music | **Physically accepted on iPhone 16 Plus; all 15 checks passed. Current stable baseline.** Published release and catalog entry: `Kyro X — Build 141`. SHA-256 `2602473b8ae5654021d610cf02c7027bdbb4fb40ca074962e901e504ec873212`; 45,676,615 bytes; unsigned arm64; minimum iOS 18.0. Tag: `kyro-ios-v1.0.141-build141-stable`. See [BUILD141-ACCEPTANCE.md](BUILD141-ACCEPTANCE.md) / [kyro-build141-acceptance.md](../kyro-build141-acceptance.md). |
+| **Kyro X iOS Build 157**<br>`Kyro-iOS-v1.0.157-Build157-Unsigned.ipa` | iOS | Silo | 157 | `kyro/ios-recovered`<br>`035bd28000ae31334c6d82af1eb5bb6ad415ca21` | Radio Listening Statistics (active time, streaks, activity charts, heatmap, rankings), Radio Library customizable sections, Radio Discover local personalization and shelf management | **Physically accepted on iPhone 16 Plus; all 18 checks passed. Current stable baseline.** Published release and catalog entry: `Kyro X — Build 157`. SHA-256 `4204c053236e21bdf8e9fc5a034e562155892fa86f9b6dc026049c2204b1bfa5`; 47,947,999 bytes; unsigned arm64; minimum iOS 18.0. Tag: `kyro-ios-v1.0.157-build157-stable` / `kyro-ios-v1.0.157-build157-rc1`. See [BUILD157-ACCEPTANCE.md](BUILD157-ACCEPTANCE.md) / [kyro-build157-acceptance.md](../kyro-build157-acceptance.md). |
+
+| **Kyro X iOS Build 141**<br>`Kyro-iOS-v1.0.141-Build141-Unsigned.ipa` | iOS | Silo | 141 | `kyro/ios-recovered`<br>`2ad764bb65c7773721846961d13642d553fbc299` | Music Source Identity, System Playback Controls (Lock Screen pause/play/reconnect), Primary Navigation customization (reorder/pin up to 4 tabs, simultaneous Radio + Podcasts), AetherEngine audio-only IPTV music | **Physically accepted on iPhone 16 Plus; all 15 checks passed. Prior stable baseline.** Published release and catalog entry: `Kyro X — Build 141`. SHA-256 `2602473b8ae5654021d610cf02c7027bdbb4fb40ca074962e901e504ec873212`; 45,676,615 bytes; unsigned arm64; minimum iOS 18.0. Tag: `kyro-ios-v1.0.141-build141-stable`. See [BUILD141-ACCEPTANCE.md](BUILD141-ACCEPTANCE.md) / [kyro-build141-acceptance.md](../kyro-build141-acceptance.md). |
 
 | **Kyro X iOS Build 127**<br>`Kyro-iOS-v1.0.127-Build127-Unsigned.ipa` | iOS | Silo | 127 | `kyro/ios-recovered`<br>`e2364732e67514843c60687d793f5c040002b3a1` | Sports Settings, directory search/filtering, Home integration and soccer coverage | **Physically accepted on iPhone 16 Plus; all 16 checks passed. Prior stable baseline.** Published release and catalog entry: `Kyro X — Build 127`. SHA-256 `eb94f05b7f74b03b9102b10d60c392fe7923e6841393a8c45485e639e5419a83`; 44,413,077 bytes; unsigned arm64; minimum iOS 18.0. See [BUILD127-ACCEPTANCE.md](BUILD127-ACCEPTANCE.md). |
 
@@ -57,6 +59,9 @@ The following table records every known previous build artifact with verified SH
 
 | Build & Artifact | Platform | Target | Source Branch & Commit | Tree State | SHA-256 Checksum | Size (Bytes) | Included Features | Device Acceptance | Stable Tag |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Build 157 Stable (iOS)**<br>`Kyro-iOS-v1.0.157-Build157-Unsigned.ipa` | iOS | Silo | `kyro/ios-recovered`<br>`035bd280` | Clean | `4204c053236e21bdf8e9fc5a034e562155892fa86f9b6dc026049c2204b1bfa5` | 47,947,999 | Radio Listening Statistics, Library personalization, Discover local recommendations | **Accepted** (iPhone 16 Plus) | `kyro-ios-v1.0.157-build157-stable` |
+| **Build 141 Stable (iOS)**<br>`Kyro-iOS-v1.0.141-Build141-Unsigned.ipa` | iOS | Silo | `kyro/ios-recovered`<br>`2ad764bb` | Clean | `2602473b8ae5654021d610cf02c7027bdbb4fb40ca074962e901e504ec873212` | 45,676,615 | Music Source Identity, System Playback Controls, Primary Navigation customization, AetherEngine audio IPTV | **Accepted** (iPhone 16 Plus) | `kyro-ios-v1.0.141-build141-stable` |
+| **Build 127 Stable (iOS)**<br>`Kyro-iOS-v1.0.127-Build127-Unsigned.ipa` | iOS | Silo | `kyro/ios-recovered`<br>`e2364732` | Clean | `eb94f05b7f74b03b9102b10d60c392fe7923e6841393a8c45485e639e5419a83` | 44,413,077 | Sports Settings, directory search/filtering, Home integration and soccer coverage | **Accepted** (iPhone 16 Plus) | `kyro-ios-v1.0.127-build127-stable` |
 | **Build 84 Stable (iOS)**<br>`Kyro-v1.0.0-Build84-Unsigned.ipa` | iOS | Silo | `kyro/m1-rebrand`<br>`7f9224e5` | Clean | `e19ccd166517efe34261d0a7e8201975ba7fa34b011dde3a4cfea977219d3c31` | 29,129,391 | `FEAT-CAT-84`<br>`FEAT-PIP-69`<br>`FEAT-SPORTS-70` | **Accepted** (iPhone 16 Plus) | `kyro-v1.0.0-build84-stable` (Legacy) |
 | **Build 85 (iOS)**<br>`Kyro-v1.0.0-Build85-Unsigned.ipa` | iOS | Silo | `kyro/m1-rebrand`<br>WIP | Dirty | `3bc99810fcbb630e0307121f34bb7dfd955fa6fddef3ec763087438055213f0e` | 29,100,752 | `FEAT-CAT-84`<br>WIP Settings | Superseded by Build 86 | None |
 | **Build 86 (iOS)**<br>`Kyro-v1.0.0-Build86-Unsigned.ipa` | iOS | Silo | `kyro/m1-rebrand`<br>`94d9ad78` | Clean | `547d5f6392ed4584cb1874793250ecc19d24cc5261cd25cb39328649c5fd24cb` | 29,067,752 | `FEAT-CAT-84`<br>`FEAT-SET-86` | Unverified on device | None |

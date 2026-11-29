@@ -1,15 +1,15 @@
 # Kyro Development & Platform Status
 
-**Last Updated:** 2026-11-27  
+**Last Updated:** 2026-11-29  
 **Repository:** `<repo>`  
 **Tracking System Version:** 1.2.0
 
 ## Current stable iOS baseline
 
-**Kyro X iOS Build 141** (`1.0.141`, `2ad764bb65c7773721846961d13642d553fbc299`,
-`kyro/ios-recovered`) is physically accepted on iPhone 16 Plus. All 15 checks
+**Kyro X iOS Build 157** (`1.0.157`, `035bd28000ae31334c6d82af1eb5bb6ad415ca21`,
+`kyro/ios-recovered`) is physically accepted on iPhone 16 Plus. All 18 checks
 passed. The unsigned IPA and catalog listing are published as **Kyro X — Build
-141**. Tag: `kyro-ios-v1.0.141-build141-stable`. See [BUILD141-ACCEPTANCE.md](BUILD141-ACCEPTANCE.md) / [kyro-build141-acceptance.md](../kyro-build141-acceptance.md).
+157**. Tag: `kyro-ios-v1.0.157-build157-stable`. See [BUILD157-ACCEPTANCE.md](BUILD157-ACCEPTANCE.md) / [kyro-build157-acceptance.md](../kyro-build157-acceptance.md).
 
 ---
 
