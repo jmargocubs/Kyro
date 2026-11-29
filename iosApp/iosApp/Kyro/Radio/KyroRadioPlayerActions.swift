@@ -210,6 +210,7 @@ struct KyroRadioStationInfoSheet: View {
                         if let artist = track.artist { LabeledContent("Artist", value: artist) }
                         if let album = track.album { LabeledContent("Album", value: album) }
                         LabeledContent("Song details from", value: track.source.title)
+                        if track.source == .recognized { Text("Shown now; counted in your history once a second check confirms it.").font(.caption).foregroundStyle(.secondary) }
                         if player.trackArtwork != nil { LabeledContent("Artwork", value: "Apple Music catalogue") }
                     }
                 }
@@ -250,6 +251,10 @@ struct KyroRadioStationInfoSheet: View {
                         Text("Audio Output")
                         Spacer()
                         KyroAudioOutputPicker(tint: .secondary, activeTint: KyroTheme.accent).frame(width: 44, height: 44)
+                    }
+                    if station.iptv != nil, KyroRadioTrackSettings.shared.preferences.recognizeSongs, player.recognitionUnavailable {
+                        Text("Song identification isn’t available on this installation (Shazam refused the request).")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     if station.iptv != nil {
                         KyroIPTVNowPlayingExtras(station: station, failed: { if case .failed = player.state { true } else { false } }())

@@ -101,7 +101,6 @@ struct KyroRadioView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
-            KyroRadioCustomSourceShelves(search: section == .discover ? browsing.discoverText : browsing.libraryText)
 
             switch section {
             case .discover:
@@ -159,6 +158,7 @@ struct KyroRadioView: View {
             case .collections: KyroRadioCollectionsPage()
             case let .stationCollection(id): KyroRadioCollectionPage(collectionID: id)
             case let .genre(genre): KyroRadioGenrePage(genre: genre)
+            case let .customSource(id): KyroRadioCustomSourcePage(sourceID: id)
             case .statistics: KyroRadioStatisticsView()
             case .favorites, .history: EmptyView()
             }
@@ -192,6 +192,14 @@ struct KyroRadioView: View {
             discover.update(query)
         }
         .task { await refreshSavedDetails() }
+        // Build 159: a source that was disabled, removed or emptied is never kept
+        // as the search scope, so results can't come from a source that's gone.
+        .onChange(of: scopeAvailabilityKey, initial: true) { _, _ in
+            let collections = KyroIPTVMusicLibrary.shared.availableCollections
+            let custom = KyroRadioCustomSources.shared.sources.filter(\.enabled).map(\.id)
+            if !browsing.sourceScope.isAvailable(collections: collections, customSources: custom) { browsing.sourceScope = .all }
+        }
+        .task { await KyroRadioCustomSources.shared.hydrate() }
         // Build 139: IPTV music collections follow the Live TV catalog. Bounded indexed queries,
         // and only when the catalog, providers, hidden categories or a correction changed.
         .task(id: "\(LiveTVService.shared.channelCatalogRevision)|\(KyroIPTVMusicLibrary.shared.revision)") {
@@ -199,9 +207,15 @@ struct KyroRadioView: View {
         }
     }
 
+    private var scopeAvailabilityKey: String {
+        let collections = KyroIPTVMusicLibrary.shared.availableCollections.map(\.rawValue)
+        let custom = KyroRadioCustomSources.shared.sources.filter(\.enabled).map(\.id.uuidString)
+        return (collections + custom).joined(separator: ",")
+    }
+
     private func openShelf(_ link: KyroRadioShelfLink) {
         switch link {
-        case .directory, .collection, .favoriteStations, .recentSongs, .collections, .stationCollection, .genre, .statistics:
+        case .directory, .collection, .favoriteStations, .recentSongs, .collections, .stationCollection, .genre, .statistics, .customSource:
             directoryLink = link
         case .favorites: browsing.libraryText = ""; browsing.section = .library
         case .history: browsing.libraryText = ""; browsing.section = .history
@@ -236,10 +250,14 @@ struct KyroRadioView: View {
                         ForEach(KyroRadioQuery.Field.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     let collections = KyroIPTVMusicLibrary.shared.availableCollections
-                    if !collections.isEmpty {
+                    let customSources = KyroRadioCustomSources.shared.sources.filter(\.enabled)
+                    if !collections.isEmpty || !customSources.isEmpty {
                         Picker("Sources", selection: $browsing.sourceScope) {
                             Text(KyroRadioSearchScope.all.title).tag(KyroRadioSearchScope.all)
                             Text(KyroRadioSearchScope.internetRadio.title).tag(KyroRadioSearchScope.internetRadio)
+                            ForEach(customSources) { source in
+                                Text(source.name).tag(KyroRadioSearchScope.custom(source.id, name: source.name))
+                            }
                             ForEach(collections) { Text($0.title).tag(KyroRadioSearchScope.collection($0)) }
                         }
                     }
@@ -335,10 +353,15 @@ private struct KyroRadioDiscoverContent: View {
             }
             if showsShelves {
                 KyroRadioSourcesShelf(openInternetRadio: { open(.directory(title: "Internet Radio", query: .worldwide())) },
-                                      openCollection: { open(.collection($0)) })
+                                      openCollection: { open(.collection($0)) },
+                                      openCustom: { open(.customSource($0)) })
                 KyroRadioDiscoverShelves(local: model, preferences: library.preferences, open: open)
             } else {
-                if isSearching { KyroIPTVSearchResults(text: searchText, scope: scope) }
+                if isSearching {
+                    KyroIPTVSearchResults(text: searchText, scope: scope)
+                    // Build 159: custom sources follow the selected source like every other result.
+                    KyroRadioCustomSearchResults(text: searchText, scope: scope)
+                }
                 if !isSearching || scope.includesInternetRadio { results }
             }
         }
@@ -666,6 +689,8 @@ private struct KyroRadioHistoryContent: View {
 struct KyroRadioStationRow: View {
     let station: KyroRadioStation
     var playedAt: Date?
+    /// Build 159: informative scheduled programming (never shown as a song).
+    var programme: String? = nil
     @Environment(\.kyroRadioContext) private var context
     private let player = KyroRadioPlayer.shared
     private let library = KyroRadioLibrary.shared
@@ -695,7 +720,15 @@ struct KyroRadioStationRow: View {
                         if !station.location.isEmpty {
                             Text(station.location).font(.subheadline).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
                         }
-                        Text(detailLine).font(.caption).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
+                        if isCurrent, player.state == .playing, let track = player.track {
+                            // The song really playing on this station now.
+                            Label([track.title, track.artist].compactMap { $0 }.joined(separator: " — "), systemImage: "music.note")
+                                .font(.caption).foregroundStyle(KyroTheme.accentInk).lineLimit(1)
+                        } else if let programme {
+                            Text(programme).font(.caption).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
+                        } else if let detail = detailLine {
+                            Text(detail).font(.caption).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -720,7 +753,9 @@ struct KyroRadioStationRow: View {
         .modifier(KyroRadioRowCollectionMenu(station: station))
     }
 
-    private var detailLine: String {
+    /// Build 159: no stream formats here (HLS, AAC, MP3 and bitrates are in
+    /// Station Info); played time, channel number and genres only.
+    private var detailLine: String? {
         var parts: [String] = []
         // Build 156: a channel number only when the provider labels one.
         if KyroRadioCollectionsStore.shared.organization.showChannelNumbers,
@@ -728,9 +763,8 @@ struct KyroRadioStationRow: View {
             parts.append(KyroRadioChannelNumber.label(number))
         }
         if let playedAt { parts.append(playedAt.formatted(.relative(presentation: .named))) }
-        if let format = station.formatLine { parts.append(format) }
         parts += station.tags.prefix(2).map(\.capitalized)
-        return parts.isEmpty ? "Live radio" : parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
@@ -986,10 +1020,12 @@ struct KyroRadioSettingsForm: View {
                     track.update { $0.recordSongs = on }
                     KyroRadioPlayer.shared.updateActivityTrack()
                 }))
+                Toggle("Identify Songs on Music Channels", isOn: Binding(get: { track.preferences.recognizeSongs },
+                                                                         set: { on in track.update { $0.recognizeSongs = on } }))
             } header: {
                 Text("Song Details")
             } footer: {
-                Text("When a station names the song it’s playing, Kyro shows it. Album Artwork looks up the artist and song title in Apple’s public music catalogue; nothing else is sent, and a station logo stays when there’s no sure match.")
+                Text("When a station names the song it’s playing, Kyro shows it. iHeartRadio stations use iHeartRadio’s own now-playing service, asked once per song. Album Artwork looks up the artist and song title in Apple’s public music catalogue; nothing else is sent, and a station logo stays when there’s no sure match. Identify Songs (off by default) uses Shazam on IPTV music channels such as Music Choice and SiriusXM, whose streams don’t name songs: a few seconds of the playing audio every one to five minutes, as an audio signature sent to Apple. A song counts in your history only after a second check confirms it.")
             }
             .kyroSettingsRowSurface()
             KyroRadioLibraryLayoutSettingsSection()

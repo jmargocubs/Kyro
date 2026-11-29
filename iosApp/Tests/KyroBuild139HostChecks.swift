@@ -288,13 +288,19 @@ enum KyroBuild139HostChecks {
         check(!historyType.contains("stream"), "history stores no stream address")
         check(music.contains("KyroRadioPlayer.shared.stop()\n        service.choose(channel, from: .shell)"),
               "Live TV fallback stops Radio first: one session")
-        check(player.contains("guard station.iptv == nil else { return }"), "IPTV plays are never reported to Radio Browser")
+        // Build 158 extended the guard to custom M3U sources; IPTV plays are still never reported.
+        check(player.contains("guard station.iptv == nil, station.customSourceID == nil else { return }"),
+              "IPTV (and custom-source) plays are never reported to Radio Browser")
         check(player.contains("KyroPlaybackExclusivity.shared.register(self, source: .radio)"), "Radio exclusivity unchanged")
         check(views.contains("case .iptv(let entry):") && views.contains("KyroIPTVFavoriteRows(searchText: searchText)"),
               "Library and History show both sources")
         check(views.contains("KyroRadioSourcesShelf(") && views.contains("KyroIPTVSearchResults(text: searchText, scope: scope)"),
               "Discover sources and unified search")
-        check(music.contains("if !collections.isEmpty {"), "no empty IPTV collections")
+        // Build 159: the shelf also shows for custom Radio sources; IPTV collections still
+        // come only from availableCollections, which drops empty ones.
+        check(music.contains("let collections = library.availableCollections")
+              && music.contains("} else if !collections.isEmpty || !sources.isEmpty {")
+              && music.contains("KyroMusicCollection.allCases.filter { count($0) > 0 }"), "no empty IPTV collections")
         check(rail.contains("KyroHomeListeningCard(") && rail.contains("\"headphones\"") && rail.contains("min left"),
               "Continue Listening card: square art, headphones, time left")
         check(rail.contains("KyroAudioShelfLimits.shared.value(.continueListening)"), "podcast shelves use the chosen limits")

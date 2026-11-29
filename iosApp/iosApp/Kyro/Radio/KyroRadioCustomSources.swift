@@ -9,6 +9,12 @@ struct KyroRadioCustomSource: Codable, Identifiable, Equatable, Sendable {
     var guide: URL?
     var enabled = true
     var automaticRefresh = true
+    /// Build 159: an optional logo address for sources Kyro has no bundled logo for.
+    var logo: URL? = nil
+
+    var brand: KyroRadioSourceBrand { .custom(name: name, playlist: playlist, logo: logo) }
+    /// iHeartRadio playlists carry iHeart's own numeric station IDs as `tvg-id`.
+    var usesIHeartServices: Bool { brand == .iHeartRadio }
 }
 
 struct KyroRadioProgramme: Codable, Equatable, Sendable {
@@ -102,6 +108,12 @@ enum KyroRadioCustomParser {
     }
 }
 
+/// Build 159: saved directory details for one source.
+struct KyroRadioDetailsFile: Codable, Sendable {
+    var date: Date
+    var stations: [String: KyroRadioStationDetails]
+}
+
 // XMLTV is schedule data only. Never pass it to the song metadata pipeline.
 final class KyroRadioXMLTV: NSObject, XMLParserDelegate {
     var names: [String: Set<String>] = [:]
@@ -170,6 +182,24 @@ actor KyroRadioCustomFeedLoader {
         guard size <= limit else { throw KyroRadioCustomParser.Failure.message("Feed is too large.") }
         return try Data(contentsOf: file)
     }
+    /// iHeartRadio directory details for `ids`, 500 per request, stopping at
+    /// the first failure (nil when nothing arrived).
+    func directory(ids: [String]) async -> [String: KyroRadioStationDetails]? {
+        var result: [String: KyroRadioStationDetails] = [:]
+        let session = URLSession(configuration: .ephemeral)
+        for start in stride(from: 0, to: min(ids.count, 20 * KyroIHeartDirectory.batchSize), by: KyroIHeartDirectory.batchSize) {
+            let batch = Array(ids[start..<min(start + KyroIHeartDirectory.batchSize, ids.count)])
+            guard let url = KyroIHeartDirectory.url(ids: batch) else { continue }
+            var request = URLRequest(url: url); request.timeoutInterval = 30
+            request.setValue("Kyro Radio", forHTTPHeaderField: "User-Agent")
+            guard let (data, response) = try? await session.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { break }
+            result.merge(KyroIHeartDirectory.parse(data, requested: Set(batch))) { _, new in new }
+            if Task.isCancelled { break }
+        }
+        return result.isEmpty ? nil : result
+    }
+
     func refresh(_ source: KyroRadioCustomSource) async throws -> Snapshot {
         let stations = try KyroRadioCustomParser.playlist(await fetch(source.playlist, limit: 16_000_000), source: source)
         var programmes: [String: [KyroRadioProgramme]] = [:]
@@ -198,7 +228,34 @@ final class KyroRadioCustomSources {
     private(set) var revision = 0
     private let loader = KyroRadioCustomFeedLoader()
     private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("KyroRadioSources")
-    var stations: [KyroRadioStation] { sources.filter(\.enabled).flatMap { snapshots[$0.id]?.stations ?? [] } }
+    /// Build 159: directory details by source, then station ID (iHeartRadio only).
+    private(set) var details: [UUID: KyroRadioDetailsFile] = [:]
+    private(set) var enriching = Set<UUID>()
+    /// Enabled sources' stations with directory details applied, rebuilt only when
+    /// a feed, details or the source list changes (never per view update).
+    private(set) var stationsBySource: [UUID: [KyroRadioStation]] = [:]
+    private var indexes: [UUID: (revision: Int, index: KyroRadioCustomSourceIndex)] = [:]
+    var stations: [KyroRadioStation] { sources.filter(\.enabled).flatMap { stationsBySource[$0.id] ?? [] } }
+
+    func source(_ id: UUID?) -> KyroRadioCustomSource? { id.flatMap { id in sources.first { $0.id == id } } }
+
+    private func rebuild(_ id: UUID) {
+        let table = details[id]?.stations ?? [:]
+        stationsBySource[id] = (snapshots[id]?.stations ?? []).map { station in
+            KyroIHeartDirectory.apply(station.customGuideID.flatMap { table[$0] }, to: station)
+        }
+        indexes[id] = nil
+    }
+
+    /// The browse index for one source, built off the main thread and reused
+    /// until the source's stations change.
+    func index(for id: UUID) async -> KyroRadioCustomSourceIndex {
+        if let cached = indexes[id], cached.revision == revision { return cached.index }
+        let stations = stationsBySource[id] ?? []
+        let built = await Task.detached(priority: .userInitiated) { KyroRadioCustomSourceIndex(stations) }.value
+        indexes[id] = (revision, built)
+        return built
+    }
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.key), let saved = try? JSONDecoder().decode([KyroRadioCustomSource].self, from: data) { sources = saved }
     }
@@ -207,7 +264,10 @@ final class KyroRadioCustomSources {
         else if sources.count < 20 { sources.append(source) }
         persist()
     }
-    func delete(_ id: UUID) { sources.removeAll { $0.id == id }; snapshots[id] = nil; errors[id] = nil; persist() }
+    func delete(_ id: UUID) {
+        sources.removeAll { $0.id == id }; snapshots[id] = nil; errors[id] = nil; details[id] = nil
+        stationsBySource[id] = nil; indexes[id] = nil; persist()
+    }
     private func persist() { revision += 1; if let data = try? JSONEncoder().encode(sources) { UserDefaults.standard.set(data, forKey: Self.key) } }
     func hydrate(refresh: Bool = true) async {
         for source in sources {
@@ -218,9 +278,16 @@ final class KyroRadioCustomSources {
                     return try? JSONDecoder().decode(KyroRadioCustomFeedLoader.Snapshot.self, from: data)
                 }.value
                 snapshots[source.id] = cached
+                let detailsFile = directory.appendingPathComponent(source.id.uuidString + "-details.json")
+                details[source.id] = await Task.detached { () -> KyroRadioDetailsFile? in
+                    guard let data = try? Data(contentsOf: detailsFile), data.count <= 8_000_000 else { return nil }
+                    return try? JSONDecoder().decode(KyroRadioDetailsFile.self, from: data)
+                }.value
+                rebuild(source.id)
                 if cached != nil { revision += 1 }
             }
             if refresh, source.enabled, source.automaticRefresh, Date().timeIntervalSince(snapshots[source.id]?.date ?? .distantPast) > 86400 { await self.refresh(source) }
+            if refresh, source.enabled { await enrichIfNeeded(source) }
         }
     }
     func refresh(_ source: KyroRadioCustomSource) async {
@@ -230,8 +297,9 @@ final class KyroRadioCustomSources {
             let snapshot = try await loader.refresh(source)
             guard sources.contains(source) else { return }
             snapshots[source.id] = snapshot; errors[source.id] = snapshot.warning
+            rebuild(source.id)
             revision += 1
-            KyroRadioLibrary.shared.refreshDetails(snapshot.stations)
+            KyroRadioLibrary.shared.refreshDetails(stationsBySource[source.id] ?? snapshot.stations)
             let file = directory.appendingPathComponent(source.id.uuidString + ".json")
             await Task.detached {
                 try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -241,7 +309,34 @@ final class KyroRadioCustomSources {
     }
     func resolve(_ station: KyroRadioStation) -> KyroRadioStation? {
         guard let id = station.customSourceID, sources.contains(where: { $0.id == id && $0.enabled }) else { return nil }
-        return snapshots[id]?.stations.first { $0.id == station.id }
+        return stationsBySource[id]?.first { $0.id == station.id }
+    }
+
+    // MARK: Directory details (Build 159)
+
+    /// iHeartRadio sources: genres, city and state from iHeart's own station
+    /// directory, matched by station ID. At most 15 requests of 500 IDs, once a
+    /// week, when Radio opens or the source refreshes; the last details stay
+    /// if a refresh fails.
+    func enrichIfNeeded(_ source: KyroRadioCustomSource, force: Bool = false) async {
+        guard source.usesIHeartServices, source.enabled, !enriching.contains(source.id),
+              let stations = snapshots[source.id]?.stations, !stations.isEmpty else { return }
+        if !force, let date = details[source.id]?.date, Date().timeIntervalSince(date) < KyroIHeartDirectory.refreshInterval { return }
+        enriching.insert(source.id)
+        defer { enriching.remove(source.id) }
+        let ids = Array(Set(stations.compactMap(\.customGuideID))).sorted()
+        guard let table = await loader.directory(ids: ids) else { return }
+        guard sources.contains(where: { $0.id == source.id }) else { return }
+        let file = KyroRadioDetailsFile(date: Date(), stations: table)
+        details[source.id] = file
+        rebuild(source.id)
+        revision += 1
+        KyroRadioLibrary.shared.refreshDetails(stationsBySource[source.id] ?? [])
+        let url = directory.appendingPathComponent(source.id.uuidString + "-details.json")
+        await Task.detached {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let data = try? JSONEncoder().encode(file) { try? data.write(to: url, options: [.atomic]) }
+        }.value
     }
 }
 

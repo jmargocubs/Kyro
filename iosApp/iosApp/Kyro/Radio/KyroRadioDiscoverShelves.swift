@@ -15,6 +15,8 @@ enum KyroRadioShelfLink: Hashable {
     case stationCollection(UUID)
     case genre(KyroRadioGenre)
     case statistics
+    /// Build 159: a custom Radio source's page (iHeartRadio and others).
+    case customSource(UUID)
 }
 
 struct KyroRadioDiscoverShelves: View {

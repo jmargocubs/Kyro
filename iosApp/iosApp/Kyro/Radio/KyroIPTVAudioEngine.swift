@@ -126,6 +126,17 @@ final class KyroIPTVAudioEngine {
         }
     }
 
+    /// Build 159: the engine's read-only decoded-audio tap on the playing
+    /// session, for opt-in song recognition. nil when no audio is delivered.
+    /// Never a second connection: it reads the same session's decoded audio.
+    func installSongTap() -> AsyncStream<AudioTapBuffer>? {
+        guard let engine, holdsAudio else { return nil }
+        let stream = engine.installAudioTap()
+        return engine.audioTapHasDeliverySource ? stream : nil
+    }
+
+    func removeSongTap() { engine?.removeAudioTap() }
+
     /// Stores leveling for the next connection. A live channel has no
     /// position to rebuild at, so the running session keeps what it has.
     func requestLeveling(_ on: Bool) {

@@ -111,8 +111,14 @@ struct KyroRadioGenrePage: View {
     private let library = KyroRadioLibrary.shared
     private let music = KyroIPTVMusicLibrary.shared
 
+    /// Custom sources appear only when their stations carry verified genres
+    /// (from the provider's directory or the playlist's own genre field).
     private var sources: [KyroRadioGenreSource] {
-        [.all, .internetRadio] + music.availableCollections.map { .music($0) }
+        let custom = KyroRadioCustomSources.shared
+        let withGenres = custom.sources.filter { source in
+            source.enabled && (custom.stationsBySource[source.id] ?? []).contains { !$0.tags.isEmpty }
+        }
+        return [.all, .internetRadio] + withGenres.map { .custom($0.id, name: $0.name) } + music.availableCollections.map { .music($0) }
     }
 
     private var query: KyroRadioQuery {
@@ -138,6 +144,7 @@ struct KyroRadioGenrePage: View {
             .listRowBackground(Color.clear)
 
             if source == .all { KyroRadioCustomGenreResults(genre: genre) }
+            if case .custom(let id, _) = source { KyroRadioCustomGenreResults(genre: genre, only: id) }
             if source.includesIPTV {
                 let channels = iptv.stations.filter(source.accepts)
                 if !channels.isEmpty || iptv.isLoading {

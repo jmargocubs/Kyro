@@ -184,12 +184,15 @@ enum KyroRadioGenre: String, CaseIterable, Codable, Identifiable, Sendable {
 /// Where a genre page looks.
 enum KyroRadioGenreSource: Hashable, Identifiable, Sendable {
     case all, internetRadio, music(KyroMusicCollection)
+    /// Build 159: one custom Radio source (iHeartRadio and others).
+    case custom(UUID, name: String)
 
     var id: String {
         switch self {
         case .all: "all"
         case .internetRadio: "internet"
         case .music(let collection): collection.rawValue
+        case .custom(let id, _): id.uuidString
         }
     }
 
@@ -198,18 +201,79 @@ enum KyroRadioGenreSource: Hashable, Identifiable, Sendable {
         case .all: "All Sources"
         case .internetRadio: "Internet Radio"
         case .music(let collection): collection.title
+        case .custom(_, let name): name
         }
     }
 
     var includesInternetRadio: Bool { self == .all || self == .internetRadio }
-    var includesIPTV: Bool { self != .internetRadio }
+    var includesIPTV: Bool {
+        switch self {
+        case .all, .music: true
+        case .internetRadio, .custom: false
+        }
+    }
 
+    func includes(customSource id: UUID) -> Bool {
+        switch self {
+        case .all: true
+        case .custom(let selected, _): selected == id
+        default: false
+        }
+    }
+
+    /// Build 159: Internet Radio means Radio Browser stations only; before,
+    /// stations from custom sources were counted as Internet Radio too.
     func accepts(_ station: KyroRadioStation) -> Bool {
         switch self {
         case .all: true
-        case .internetRadio: station.iptv == nil
+        case .internetRadio: station.iptv == nil && station.customSourceID == nil
         case .music(let collection): station.iptv?.collection == collection
+        case .custom(let id, _): station.customSourceID == id
         }
     }
 }
+/// Where Radio's search looks.
+///
+/// Build 159: a custom source (iHeartRadio, other M3U sources) is its own
+/// scope. Before, choosing Internet Radio or SiriusXM still listed every
+/// custom source's matches, and custom sources couldn't be chosen at all.
+enum KyroRadioSearchScope: Hashable {
+    case all, internetRadio, collection(KyroMusicCollection), custom(UUID, name: String)
+
+    var title: String {
+        switch self {
+        case .all: "All Sources"
+        case .internetRadio: "Internet Radio"
+        case .collection(let collection): collection.title
+        case .custom(_, let name): name
+        }
+    }
+
+    var includesInternetRadio: Bool { self == .all || self == .internetRadio }
+    var includesIPTV: Bool {
+        switch self {
+        case .all, .collection: true
+        case .internetRadio, .custom: false
+        }
+    }
+    var collection: KyroMusicCollection? { if case .collection(let collection) = self { collection } else { nil } }
+
+    func includes(customSource id: UUID) -> Bool {
+        switch self {
+        case .all: true
+        case .custom(let selected, _): selected == id
+        case .internetRadio, .collection: false
+        }
+    }
+
+    /// Whether the scope still names something that exists and is enabled.
+    func isAvailable(collections: [KyroMusicCollection], customSources: [UUID]) -> Bool {
+        switch self {
+        case .all, .internetRadio: true
+        case .collection(let collection): collections.contains(collection)
+        case .custom(let id, _): customSources.contains(id)
+        }
+    }
+}
+
 #endif

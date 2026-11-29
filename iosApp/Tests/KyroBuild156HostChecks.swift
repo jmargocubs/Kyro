@@ -409,8 +409,12 @@ enum KyroBuild156HostChecks {
             text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
         }
         let engine = code(try source("Radio/KyroIPTVAudioEngine.swift"))
+        // Build 159: the opt-in song recognizer reads the same session's decoded-audio tap,
+        // only through installSongTap(); still one load and no network session here.
         check(engine.components(separatedBy: "engine.load(url:").count == 2 && !engine.contains("URLSession")
-              && !engine.contains("installAudioTap"), "IPTV metadata checks open no second connection or tap")
+              && engine.components(separatedBy: "installAudioTap").count <= 2
+              && (!engine.contains("installAudioTap") || engine.contains("func installSongTap()")),
+              "IPTV metadata checks open no second connection; the only tap is the opt-in song tap")
         check(engine.contains("updates=none") && !engine.contains("snapshot?.title ?? ") && !engine.contains("\\(url"),
               "the journal records metadata presence only, never titles or addresses")
         check(player.contains("if station.iptv != nil { return .levelingOnly }"), "IPTV still reports leveling only, never a working EQ")
@@ -452,8 +456,8 @@ enum KyroBuild156HostChecks {
         check(backup.contains("collections.update { $0.merge(restored) }"), "restoring collections merges, never replaces")
         let project = try String(contentsOfFile: root + "/iosApp/project.yml", encoding: .utf8)
         check(project.contains("revision: f470d8dc610537929c83ef31877287e9d2ad9d28"), "AetherEngine stays at the reviewed revision")
-        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.158\"").count == 5
-              && project.components(separatedBy: "CURRENT_PROJECT_VERSION: 158").count == 5, "all four iOS products are 1.0.158 (158)")
+        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.159\"").count == 5
+              && project.components(separatedBy: "CURRENT_PROJECT_VERSION: 159").count == 5, "all four iOS products are 1.0.159 (159)")
         let resolved = try String(contentsOfFile: root + "/iosApp/Silo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
                                   encoding: .utf8)
         check(resolved.contains("9c87af0231fd1403654c14a0e867fe8aa43c5bea") && resolved.contains("f470d8dc610537929c83ef31877287e9d2ad9d28"),
