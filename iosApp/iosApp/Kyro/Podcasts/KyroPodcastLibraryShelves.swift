@@ -95,23 +95,20 @@ private struct KyroPodcastRecentShowCell: View {
     let show: PodcastShow
     let newCount: Int
 
+    /// New-episode availability on these cards only. Brighter than the sage
+    /// Listened mark, and independent of the crimson brand.
+    private static let newEpisodeGreen = Color(hex: "#30D158")
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             KyroPodcastArtwork(url: show.artwork, size: 52, decodeSize: 104)
                 .clipShape(.rect(cornerRadius: 6))
-            Text(show.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+            Text(show.title).font(.subheadline.weight(.semibold)).lineLimit(2).allowsTightening(true)
+                .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if newCount > 0 {
-                Group {
-                    if newCount > 1 {
-                        Text(newCount > 99 ? "99+" : "\(newCount)").font(.caption2.weight(.bold).monospacedDigit())
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Capsule().fill(KyroModernStyle.crimson))
-                    } else {
-                        Circle().fill(KyroModernStyle.crimson).frame(width: 9, height: 9)
-                    }
-                }
-                .padding(.trailing, 8)
+                newEpisodeMark.fixedSize(horizontal: true, vertical: true)
+                    .padding(.trailing, 4)
             }
         }
         .frame(height: 52)
@@ -121,6 +118,19 @@ private struct KyroPodcastRecentShowCell: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(show.title + (newCount > 0 ? ", \(newCount) new episode" + (newCount == 1 ? "" : "s") : ""))
         .accessibilityHint("Opens the show")
+    }
+
+    @ViewBuilder private var newEpisodeMark: some View {
+        if newCount > 1 {
+            Text(newCount > 99 ? "99+" : "\(newCount)")
+                .font(.caption2.weight(.bold).monospacedDigit())
+                .foregroundStyle(.black)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Self.newEpisodeGreen, in: Capsule())
+        } else {
+            Circle().fill(Self.newEpisodeGreen).frame(width: 8, height: 8)
+        }
     }
 }
 

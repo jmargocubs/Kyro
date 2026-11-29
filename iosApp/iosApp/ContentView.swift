@@ -1098,6 +1098,7 @@ struct ContentView: View {
                 if case .open = route { pendingDeepLink = url }
                 if case .collection = route { pendingDeepLink = url }
                 if case .podcasts = route { pendingDeepLink = url }
+                if case .settings = route { pendingDeepLink = url }
                 return
             }
             handleWidgetRoute(route, revision: revision)
@@ -1389,6 +1390,9 @@ struct ContentView: View {
         let radio = KyroRadioBrowsing.shared
         let personal = publisher.enabled && isAuthenticatedAppVisible && launchPreferences.behavior == .automatic
         switch route {
+        case .settings:
+            router.navigate(to: .settings)
+            KyroWidgetNavigation.shared.requestSettings()
         case .open(let kind):
             switch kind {
             case .continueListening, .newReleases, .statistics, .upNext:

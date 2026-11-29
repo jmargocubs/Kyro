@@ -26,19 +26,49 @@ final class KyroPodcastRecommendationControls {
             rows = Array(loaded.suffix(512))
             dismissed = Set(rows.joined())
         }
+        if let data = try? Data(contentsOf: displayFile), data.count < 200_000,
+           let loaded = try? JSONDecoder().decode([String: PodcastRecommendationCache].self, from: data) {
+            let cutoff = Date().addingTimeInterval(-21 * 86400)
+            displays = loaded.filter { $0.value.saved > cutoff }
+        }
+    }
+
+    private var displayFile: URL { directory.appendingPathComponent("Recommendations.json") }
+
+    private func saveDisplays() {
+        do {
+            var folder = directory
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var resources = URLResourceValues()
+            resources.isExcludedFromBackup = true
+            try folder.setResourceValues(resources)
+            let data = try JSONEncoder().encode(displays)
+            guard data.count < 200_000 else { return }
+            try data.write(to: displayFile, options: .atomic)
+            problem = nil
+        } catch {
+            problem = "Kyro couldn’t save your recommendation preferences on this device."
+        }
     }
 
     func refresh() { revision = (revision + 1) % 10_000 }
 
-    /// Build 153: the last result per region, in memory only, so Discover keeps
-    /// its shelves while switching sections. Never written to disk.
-    @ObservationIgnored private var latestResult: (region: String, result: PodcastRecommendationResult)?
+    /// Build 154: the last ranked shelves per region. Discover shows them
+    /// immediately, including after a cold launch, then refreshes underneath.
+    /// The file holds public catalogue shows and the short reasons already
+    /// displayed. It is not a Settings Backup and it stores no listening history.
+    @ObservationIgnored private var displays: [String: PodcastRecommendationCache] = [:]
 
     func latest(for region: String) -> PodcastRecommendationResult? {
-        latestResult.flatMap { $0.region == region ? $0.result : nil }
+        loadIfNeeded()
+        return displays[region]?.result()
     }
 
-    func remember(_ result: PodcastRecommendationResult, region: String) { latestResult = (region, result) }
+    func remember(_ result: PodcastRecommendationResult, region: String) {
+        loadIfNeeded()
+        displays[region] = PodcastRecommendationCache(result, saved: Date())
+        saveDisplays()
+    }
 
     func dismiss(_ candidate: PodcastRecommendationCandidate) {
         loadIfNeeded()
@@ -69,8 +99,53 @@ final class KyroPodcastRecommendationControls {
     }
 }
 
-/// Private inputs and ranked outputs exist only in memory. Files maintained by
-/// the catalogue contain only public Apple metadata.
+/// Ranked outputs shown on Discover are also kept per region in the controls'
+/// display cache. The catalogue files contain only public Apple metadata.
+
+struct PodcastRecommendationCache: Codable, Equatable, Sendable {
+    struct Item: Codable, Equatable, Sendable {
+        var candidate: PodcastRecommendationCandidate
+        var reason: String
+    }
+
+    var saved: Date
+    var categories: [PodcastCategory]
+    var sourceTitle: String?
+    var offline: Bool
+    var hasSignals: Bool
+    var candidatesUnavailable: Bool
+    var shelves: [String: [Item]]
+
+    init(_ result: PodcastRecommendationResult, saved: Date) {
+        self.saved = saved
+        categories = result.categories
+        sourceTitle = result.sourceTitle.map { String($0.prefix(80)) }
+        offline = result.offline
+        hasSignals = result.hasSignals
+        candidatesUnavailable = result.candidatesUnavailable
+        var stored: [String: [Item]] = [:]
+        for (section, items) in result.shelves where section.personalized {
+            stored[section.rawValue] = items.prefix(12).map {
+                Item(candidate: $0.candidate, reason: String($0.reason.prefix(80)))
+            }
+        }
+        shelves = stored
+    }
+
+    func result() -> PodcastRecommendationResult {
+        var value = PodcastRecommendationResult()
+        value.categories = categories
+        value.sourceTitle = sourceTitle
+        value.offline = offline
+        value.hasSignals = hasSignals
+        value.candidatesUnavailable = candidatesUnavailable
+        for (key, items) in shelves {
+            guard let section = PodcastDiscoverSection(rawValue: key) else { continue }
+            value.shelves[section] = items.map { PodcastRecommendation(candidate: $0.candidate, reason: $0.reason) }
+        }
+        return value
+    }
+}
 actor PodcastRecommendationService {
     static let shared = PodcastRecommendationService()
     static let profileMaxAge: TimeInterval = 10 * 60
@@ -102,7 +177,8 @@ actor PodcastRecommendationService {
     }
 
     func recommendations(country: String, input: PodcastRecommendationInput, active: Set<PodcastDiscoverSection>,
-                         dismissed: Set<String>, revision: Int, now: Date = Date()) async throws -> PodcastRecommendationResult {
+                         dismissed: Set<String>, revision: Int, allowCatalogueRefresh: Bool = true,
+                         now: Date = Date()) async throws -> PodcastRecommendationResult {
         guard !active.isEmpty else { return .init() }
         try Task.checkCancellation()
         if checkedRevision != revision || !PodcastRecommendationCatalog.fresh(checked, for: Self.profileMaxAge, now: now) {
@@ -113,7 +189,8 @@ actor PodcastRecommendationService {
         }
         // Build 153: the strongest local genres steer which public charts are sampled.
         let interests = PodcastRecommendationRanker.interests(input: input, activity: measured, now: now)
-        let pool = try await catalog.snapshot(country: country, allowRefresh: Self.needsCandidates(active, input: input, activity: measured),
+        let pool = try await catalog.snapshot(country: country,
+                                              allowRefresh: allowCatalogueRefresh && Self.needsCandidates(active, input: input, activity: measured),
                                               preferred: interests)
         try Task.checkCancellation()
         let key = RankedKey(input: input, activity: measured, visible: active, dismissed: dismissed, pool: pool,

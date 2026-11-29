@@ -125,6 +125,20 @@ enum KyroBuild153PodcastChecks {
               "no listening means no Most Listened shows, never arbitrary subscriptions")
         let counts = PodcastLibraryShelves.newCounts([entry("a", 1), entry("a", 2), entry("b", 1)])
         check(counts == ["a": 2, "b": 1], "new-episode counts per show")
+        let shelves = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastLibraryShelves.swift")
+        let cell = shelves.components(separatedBy: "struct KyroPodcastRecentShowCell").dropFirst().first?
+            .components(separatedBy: "struct KyroPodcastMostListenedShelf").first ?? ""
+        check(cell.contains("Color(hex: \"#30D158\")") && cell.contains(".foregroundStyle(.black)"),
+              "one bright-green dot or a numbered badge with dark text")
+        check(cell.contains("if newCount > 0") && cell.contains("if newCount > 1") && cell.contains("Circle()"),
+              "no mark without new episodes; a dot for one; a count for more")
+        check(!cell.contains("KyroModernStyle.crimson") && cell.contains(".frame(height: 52)"),
+              "recent cards keep their height and leave crimson branding alone")
+        check(shelves.contains("GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)"),
+              "two-column grid unchanged")
+        let status = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastEpisodeStatus.swift")
+        check(status.contains("static let listenedColor") && !status.contains("#30D158"),
+              "completed episodes stay on the quieter listened color")
         check(PodcastLibraryShelves.headline(categories: ["Comedy", "Comedy Interviews"], episodes: 695) == "Comedy · 695 Episodes"
               && PodcastLibraryShelves.headline(categories: nil, episodes: 1) == "1 Episode", "show headline")
 
@@ -170,6 +184,22 @@ enum KyroBuild153PodcastChecks {
         let reparsed = try PodcastFeed.parse(Data(rss.utf8), at: URL(string: "https://feeds.example.com/s.xml")!, showID: "s")
         check(parsed.episodes.map(\.id) == reparsed.episodes.map(\.id), "episode IDs are stable")
         check(PodcastFeedCache.notesFormat == 3, "older caches refetch once to pick up episode artwork")
+
+        let cacheDir = folder.appendingPathComponent("Discover154")
+        let controls = KyroPodcastRecommendationControls(directory: cacheDir)
+        var stored = PodcastRecommendationResult()
+        stored.shelves[.recommended] = [PodcastRecommendation(candidate: candidate("kept", .comedy), reason: "Matches your Comedy interests")]
+        stored.categories = [.comedy]
+        stored.hasSignals = true
+        controls.remember(stored, region: "US")
+        let reloaded = KyroPodcastRecommendationControls(directory: cacheDir)
+        check(reloaded.latest(for: "US")?.shelves[.recommended]?.map(\.candidate.id) == ["kept"], "cold launch hydrates cached shelves")
+        check(reloaded.latest(for: "GB") == nil, "another region is not invented")
+        let rawCache = try String(contentsOf: cacheDir.appendingPathComponent("Recommendations.json"), encoding: .utf8)
+        check(rawCache.contains("kept") && !rawCache.contains("\"history\""), "cache stores the public shelf")
+        let discoverHome = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastDiscoverHome.swift")
+        check(discoverHome.contains("allowCatalogueRefresh: false") && discoverHome.contains("latest(for: storefront)")
+              && !discoverHome.contains("recommendations = nil"), "shelves are not cleared while a refresh runs")
 
         print("Build 153 Discover: \(passed) recommendation, catalogue and stability checks passed.")
     }
@@ -238,7 +268,45 @@ enum KyroBuild153AlertChecks {
         check(D.resolve(containerAvailable: true, status: status(.on), snapshotDate: now.addingTimeInterval(-KyroWidgetSnapshot.life),
                         readable: false, now: now) == .stale, "stale")
         check(D.resolve(containerAvailable: true, status: status(.on), snapshotDate: now, readable: true, now: now) == .ready, "ready")
-        check(D.allMessages.allSatisfy { !$0.contains("://") }, "messages hold no addresses")
+        check(D.allMessages.allSatisfy { !$0.contains("://") && $0.count <= 24 }, "short labels, no addresses")
+        check(D.containerUnavailable.label == "Sharing Unavailable" && D.containerUnavailable.opensSettings
+              && D.containerUnavailable.actionTitle == "Widget Settings", "missing group opens settings")
+        check(D.sharingOff.label == "Sharing Disabled" && D.sharingOff.opensSettings, "sharing off")
+        check(D.needsProfile.label == "Sign In Required" && !D.needsProfile.opensSettings
+              && D.needsProfile.actionTitle == "Open Kyro", "profile opens Kyro")
+        check(D.waiting.label == "Waiting for Data" && D.stale.label == "Data Out of Date", "waiting and stale labels")
+        check(KyroWidgetRoute(KyroWidgetRoute.settings.url) == .settings, "settings route")
+        check(KyroWidgetRoute(URL(string: "kyro://widget/v1/settings/play")!) == nil, "settings route is exact")
+        let remap = "group.AB.com.cubbiestream.kyro"
+        let profile = Data("""
+        <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Entitlements</key><dict>\
+        <key>com.apple.security.application-groups</key><array><string>group.com.other.app</string><string>\(remap)</string></array>\
+        </dict></dict></plist>
+        """.utf8)
+        check(KyroWidgetContainer.groups(inProvisioningProfile: profile) == [remap], "foreign groups are ignored")
+        check(KyroWidgetContainer.candidateGroups(profile: [remap], signature: nil) == [KyroWidgetContainer.canonical, remap],
+              "an unknown signature may use the profile's Kyro group")
+        check(KyroWidgetContainer.candidateGroups(profile: [remap], signature: []) == [KyroWidgetContainer.canonical],
+              "a signature without a group does not borrow one")
+        check(KyroWidgetContainer.candidateGroups(profile: [remap], signature: [remap]) == [KyroWidgetContainer.canonical, remap],
+              "app and extension follow the signed group")
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict><key>com.apple.security.application-groups</key><array><string>\(remap)</string></array></dict></plist>
+        """
+        let executable = signedExecutable(Data(xml.utf8))
+        let blob = KyroWidgetContainer.entitlementsBlob(inExecutable: executable)
+        check(blob != nil && KyroWidgetContainer.groups(inEntitlementsBlob: blob!) == [remap], "entitlements blob round-trip")
+        check(KyroWidgetContainer.entitlementsBlob(inExecutable: Data([0, 1, 2, 3])) == nil, "unsigned bytes have no entitlement")
+        let widgetView = source("iosApp/KyroWidgets/KyroWidgets.swift")
+        check(widgetView.contains("No Recent Activity") && widgetView.contains("diagnosis.label")
+              && !widgetView.contains("Shared widget storage"), "empty states stay short")
+        check(widgetView.contains("kind != .podcastLauncher") && widgetView.contains("kind == .radio || kind == .podcastLauncher"),
+              "launchers do not depend on the shared container")
+        let project = source("iosApp/project.yml")
+        check(project.components(separatedBy: "CURRENT_PROJECT_VERSION: 154").count == 5, "four iOS products are Build 154")
+        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.154\"").count == 5, "version 1.0.154")
 
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try status(.needsProfile).write(to: folder)
@@ -274,6 +342,24 @@ enum KyroBuild153AlertChecks {
 
         print("Build 153 alerts and widgets: \(passed) checks passed.")
     }
+}
+
+private func signedExecutable(_ xml: Data) -> Data {
+    func le(_ value: UInt32) -> [UInt8] {
+        [UInt8(value & 0xff), UInt8((value >> 8) & 0xff), UInt8((value >> 16) & 0xff), UInt8(value >> 24)]
+    }
+    func be(_ value: UInt32) -> [UInt8] {
+        [UInt8(value >> 24), UInt8((value >> 16) & 0xff), UInt8((value >> 8) & 0xff), UInt8(value & 0xff)]
+    }
+    let blobLength = UInt32(8 + xml.count)
+    let superLength = 20 + blobLength
+    var data = Data()
+    data.append(contentsOf: le(0xFEEDFACF) + le(0x0100000C) + le(0) + le(2) + le(1) + le(16) + le(0) + le(0))
+    data.append(contentsOf: le(0x1D) + le(16) + le(48) + le(superLength))
+    data.append(contentsOf: be(0xFADE0CC0) + be(superLength) + be(1) + be(5) + be(20))
+    data.append(contentsOf: be(0xFADE7171) + be(blobLength))
+    data.append(xml)
+    return data
 }
 
 extension KyroWidgetDiagnosis {

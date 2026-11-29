@@ -139,8 +139,15 @@ private struct KyroWidgetContent: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             }
             .environment(\.colorScheme, rendering == .fullColor ? .dark : .light)
-            .widgetURL(openURL)
+            .widgetURL(widgetLink)
         }
+    }
+
+    /// Launchers ignore shared storage. Empty personal widgets open Settings
+    /// only when sharing itself is the problem.
+    private var widgetLink: URL {
+        if kind == .radio || kind == .podcastLauncher || snapshot != nil { return openURL }
+        return entry.diagnosis.opensSettings ? KyroWidgetRoute.settings.url : openURL
     }
 
     private var header: some View {
@@ -155,15 +162,15 @@ private struct KyroWidgetContent: View {
     @ViewBuilder private var personal: some View {
         switch kind {
         case .continueListening:
-            if let item = snapshot?.continuing { continuing(item) } else { message("No unfinished episodes", symbol: "checkmark.circle") }
+            if let item = snapshot?.continuing { continuing(item) } else { noRecentActivity() }
         case .newReleases:
             let count = snapshot?.releaseCount ?? 0
             if count > 0 {
                 Text(count >= 300 ? "300+ unplayed" : "\(count) unplayed").font(.caption).foregroundStyle(.secondary)
-                rows(snapshot?.releases ?? [], empty: "No new releases", route: KyroWidgetRoute.episode)
-            } else { message("No new releases", symbol: "sparkles") }
+                rows(snapshot?.releases ?? [], route: KyroWidgetRoute.episode)
+            } else { noRecentActivity() }
         case .upNext:
-            rows(snapshot?.queue ?? [], empty: "Queue is empty", route: nil)
+            rows(snapshot?.queue ?? [], route: nil)
         case .statistics:
             if let week = snapshot?.week {
                 VStack(alignment: .leading, spacing: 6) {
@@ -173,11 +180,11 @@ private struct KyroWidgetContent: View {
                     chart(week.days)
                     if !small, week.saved > 0 { Text("\(duration(week.saved)) saved").font(.caption) }
                 }
-            } else { message("No listening this week yet", symbol: "chart.bar") }
+            } else { noRecentActivity() }
         case .favorites:
-            rows(snapshot?.favorites ?? [], empty: "No favorite stations", route: KyroWidgetRoute.station)
+            rows(snapshot?.favorites ?? [], route: KyroWidgetRoute.station)
         case .recentRadio:
-            rows(snapshot?.recent ?? [], empty: "No recently played stations", route: KyroWidgetRoute.station)
+            rows(snapshot?.recent ?? [], route: KyroWidgetRoute.station)
         case .radio, .podcastLauncher: EmptyView()
         }
     }
@@ -270,16 +277,17 @@ private struct KyroWidgetContent: View {
             .font(.caption.weight(.semibold)).foregroundStyle(highlight).lineLimit(1)
     }
 
-    @ViewBuilder private func rows(_ items: [KyroWidgetSnapshot.Item], empty: String,
+    @ViewBuilder private func rows(_ items: [KyroWidgetSnapshot.Item],
                                    route: ((String) -> KyroWidgetRoute)?) -> some View {
-        if items.isEmpty { message(empty, symbol: kind.symbol) }
-        VStack(alignment: .leading, spacing: large ? 10 : 7) {
+        if items.isEmpty { noRecentActivity() }
+        else { VStack(alignment: .leading, spacing: large ? 10 : 7) {
             ForEach(items.prefix(large ? 4 : small ? 1 : 2)) { item in
                 if !small, let route {
                     Link(destination: route(item.id).url) { row(item) }
                         .accessibilityHint(kind == .newReleases ? "Opens episode details in Kyro" : "Opens Kyro and plays this station")
                 } else { row(item) }
             }
+        }
         }
     }
 
@@ -321,17 +329,25 @@ private struct KyroWidgetContent: View {
         .accessibilityLabel("Daily listening: " + values.map(duration).joined(separator: ", "))
     }
 
-    /// Build 153: says why there is no data, using the app's status marker.
     private func emptyState(_ diagnosis: KyroWidgetDiagnosis) -> some View {
-        message(diagnosis.message, symbol: diagnosis == .containerUnavailable ? "exclamationmark.triangle" : "lock.open")
+        status(title: diagnosis.label, symbol: diagnosis.symbol, action: diagnosis.actionTitle)
     }
 
-    private func message(_ text: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func noRecentActivity() -> some View {
+        status(title: "No Recent Activity", symbol: "waveform", action: "Open Kyro")
+    }
+
+    /// Short enough for a small widget: one icon, one label, one action.
+    private func status(title: String, symbol: String, action: String) -> some View {
+        VStack(alignment: .leading, spacing: small ? 3 : 5) {
             Spacer(minLength: 0)
-            Image(systemName: symbol).font(.title3).foregroundStyle(highlight.opacity(0.8))
-            Text(text).font(.footnote).foregroundStyle(.secondary).lineLimit(small ? 4 : 3)
+            Image(systemName: symbol).font(small ? .body.weight(.semibold) : .title3.weight(.semibold))
+                .foregroundStyle(highlight).widgetAccentable()
+            Text(title).font(small ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Text(action).font(.caption2.weight(.bold)).foregroundStyle(highlight).lineLimit(1)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func duration(_ seconds: Double) -> String {

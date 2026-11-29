@@ -213,6 +213,7 @@ struct IOSSettingsOverview: View {
     @Environment(AppRouter.self) private var router
     @State private var searchText = ""
     @State private var downloads = IOSSettingsDownloadsHydrator.live
+    @State private var widgetNavigation = KyroWidgetNavigation.shared
 
     private var downloadsEnabled: Bool { downloads.availability.isVisible }
 
@@ -271,6 +272,10 @@ struct IOSSettingsOverview: View {
         .task(id: ServerRegistry.shared.activeServerId) {
             downloads.reset()
             await downloads.hydrate()
+        }
+        .navigationDestination(isPresented: Binding(get: { widgetNavigation.showSettings },
+                                                    set: { widgetNavigation.showSettings = $0 })) {
+            KyroWidgetSettings()
         }
     }
 
