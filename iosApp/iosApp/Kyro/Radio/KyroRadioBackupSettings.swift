@@ -48,12 +48,14 @@ enum KyroRadioBackupSettings {
                      effects: KyroRadioAudioEffects? = nil, layout: KyroRadioLibraryLayoutStore? = nil,
                      songDetails: KyroRadioTrackSettings? = nil,
                      collections: KyroRadioCollectionsStore? = nil,
+                     discover: KyroRadioDiscoverPreferences? = nil,
                      scope: @escaping @MainActor () -> String? = { nil }) -> [BackupSetting] {
         let appearance = appearance ?? .shared
         let effects = effects ?? .shared
         let layout = layout ?? .shared
         let songDetails = songDetails ?? .shared
         let collections = collections ?? .shared
+        let discover = discover ?? (defaults === UserDefaults.standard ? .shared : KyroRadioDiscoverPreferences(defaults: defaults))
         return [
             BackupSetting(id: "radio.favorites", group: .radio, title: "Favorite radio stations",
                 validate: { favorites($0) != nil },
@@ -192,6 +194,14 @@ enum KyroRadioBackupSettings {
                 label: { value in
                     KyroRadioOrganizationPreferences(backup: value)?.showChannelNumbers == false ? "Hidden" : "Shown"
                 }),
+            BackupSetting(id: "radio.discoverLayout", group: .radio, title: "Radio Discover layout",
+                validate: { KyroRadioDiscoverLayout(backup: $0) != nil },
+                read: { discover.layout.backupValue },
+                write: { value in
+                    guard let restored = KyroRadioDiscoverLayout(backup: value) else { throw InvalidValue() }
+                    discover.update { $0 = restored }
+                },
+                label: { value in KyroRadioDiscoverLayout(backup: value) == KyroRadioDiscoverLayout() ? "Default" : "Custom" }),
         ]
     }
 

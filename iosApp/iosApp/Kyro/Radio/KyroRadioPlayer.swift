@@ -88,6 +88,10 @@ final class KyroRadioPlayer {
     @ObservationIgnored private var playingURL: URL?
     @ObservationIgnored private let songs: KyroRadioSongHistory
     @ObservationIgnored private let effects: KyroRadioAudioEffects
+    @ObservationIgnored private let activity = KyroRadioActivityRecorder.shared
+    @ObservationIgnored private var activityStation: KyroRadioActivityIdentity?
+    @ObservationIgnored private var verifiedActivitySong: KyroRadioActivityIdentity.Song?
+    @ObservationIgnored private var activityCheckpoint: Task<Void, Never>?
     @ObservationIgnored private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "com.cubbiestream.kyro", category: "KyroRadio")
 
@@ -136,6 +140,7 @@ final class KyroRadioPlayer {
     }
 
     private func start(_ station: KyroRadioStation) {
+        setActivityPlaying(false)
         clearTrack(publish: false)
         artwork = nil
         stationArtwork = nil
@@ -264,9 +269,11 @@ final class KyroRadioPlayer {
             stallWatchdog?.cancel()
             stallWatchdog = nil
             apply { machine in machine.playerStarted(generation: generation); return [] }
+            setActivityPlaying(true)
             if wasWaiting { publishNowPlayingInfo() }
             if guideTask == nil, track == nil { scheduleGuideCheck(after: 0, retryIfMissing: true) }
         case .waiting:
+            setActivityPlaying(false)
             if machine.state == .playing, !waitingForIPTVAudio {
                 waitingForIPTVAudio = true
                 publishNowPlayingInfo()
@@ -281,6 +288,8 @@ final class KyroRadioPlayer {
             }
         case .failed:
             apply { $0.playerFailed(generation: generation) }
+        case .inactive:
+            setActivityPlaying(false)
         }
     }
 
@@ -310,10 +319,15 @@ final class KyroRadioPlayer {
             },
             player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
                 let status = player.timeControlStatus
+                let uptime = ProcessInfo.processInfo.systemUptime
+                let date = Date()
                 Task { @MainActor in
-                    guard let self, generation == self.machine.generation, status == .playing else { return }
-                    self.startupTimeout?.cancel()
-                    self.apply { machine in machine.playerStarted(generation: generation); return [] }
+                    guard let self, generation == self.machine.generation, self.machine.isActive else { return }
+                    if status == .playing {
+                        self.startupTimeout?.cancel()
+                        self.apply { machine in machine.playerStarted(generation: generation); return [] }
+                    }
+                    self.setActivityPlaying(status == .playing, uptime: uptime, date: date)
                 }
             },
         ]
@@ -342,6 +356,7 @@ final class KyroRadioPlayer {
     }
 
     private func tearDownPlayer() {
+        setActivityPlaying(false)
         waitingForIPTVAudio = false
         // A rebuilt or paused connection says nothing about what plays next.
         clearTrack(publish: false)
@@ -366,6 +381,45 @@ final class KyroRadioPlayer {
         metadataOutput = nil
     }
 
+    // MARK: On-device listening time
+
+    private var activityIdentity: KyroRadioActivityIdentity? {
+        guard var identity = activityStation else { return nil }
+        if KyroRadioTrackSettings.shared.preferences.recordSongs { identity.song = verifiedActivitySong }
+        return identity
+    }
+
+    private func setActivityPlaying(_ playing: Bool, uptime: Double = ProcessInfo.processInfo.systemUptime,
+                                    date: Date = Date()) {
+        if playing, machine.state == .playing, let station {
+            if activityStation?.id != station.id {
+                activityStation = .init(station: station, verifiedTrack: nil)
+            }
+            if activityCheckpoint == nil {
+                activityCheckpoint = Task { [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(15))
+                        guard !Task.isCancelled, let self else { return }
+                        self.updateActivityTrack(checkpoint: true)
+                    }
+                }
+            }
+        } else {
+            activityStation = nil
+            activityCheckpoint?.cancel()
+            activityCheckpoint = nil
+        }
+        activity.update(activityIdentity, uptime: uptime, date: date)
+    }
+
+    func updateActivityTrack(checkpoint: Bool = false) {
+        activity.update(activityIdentity, uptime: ProcessInfo.processInfo.systemUptime, checkpoint: checkpoint)
+    }
+
+    func resetListeningStatistics() async -> Bool {
+        await activity.reset(restart: activityIdentity, uptime: ProcessInfo.processInfo.systemUptime)
+    }
+
     // MARK: Song metadata (Build 155)
 
     private func receiveStreamMetadata(_ value: KyroRadioStreamMetadata) {
@@ -387,6 +441,10 @@ final class KyroRadioPlayer {
     private func adopt(_ next: KyroRadioTrack, expiresAt: Date) {
         guard let station else { return }
         scheduleTrackExpiry(at: expiresAt)
+        // Attribute only observations from ICY, timed tags or a verified
+        // song-level guide; never the artist filled in by artwork search.
+        verifiedActivitySong = .init(next)
+        updateActivityTrack()
         if let track, track.identity == next.identity {
             if track.album == nil, next.album != nil { self.track = next }
             return
@@ -426,6 +484,8 @@ final class KyroRadioPlayer {
         guideTask?.cancel()
         guideTask = nil
         trackEntryID = nil
+        verifiedActivitySong = nil
+        updateActivityTrack()
         let hadTrack = track != nil || trackArtwork != nil
         if track != nil { track = nil }
         if trackArtwork != nil { trackArtwork = nil }

@@ -11,6 +11,7 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -parse-as-library -o "$OUTPUT/build139" \
   iosApp/Tests/KyroBuild139HostChecks.swift \
   "$ROOT"/Radio/KyroIPTVMusicClassifier.swift \
   "$ROOT"/Radio/KyroRadio{PlayerTheme,Models,BrowserClient,Library,PlaybackMachine,BackupSettings}.swift \
+  "$ROOT"/Radio/KyroRadio{Equalizer,LibraryLayout,TrackMetadata,Collections}.swift \
   "$ROOT"/Home/KyroHome{Preferences,Arrangement}.swift \
   "$ROOT"/Sports/Models/KyroSportsModels.swift \
   "$ROOT"/Sports/Providers/KyroSportsProvider.swift \

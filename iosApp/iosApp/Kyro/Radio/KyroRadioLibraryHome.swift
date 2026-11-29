@@ -11,8 +11,10 @@ struct KyroRadioLibraryPersonalSections: View {
     let open: (KyroRadioShelfLink) -> Void
     let showHistory: () -> Void
     @State private var iptvFavorites: [KyroRadioStation] = []
+    @State private var report: KyroRadioActivityReport?
     private let layout = KyroRadioLibraryLayoutStore.shared
     private let music = KyroIPTVMusicLibrary.shared
+    private let activity = KyroRadioActivityRecorder.shared
 
     var body: some View {
         Group {
@@ -23,11 +25,17 @@ struct KyroRadioLibraryPersonalSections: View {
                 case .collections: KyroRadioCollectionsShelf(open: open)
                 case .recentSongs: KyroRadioRecentSongsPreview { open(.recentSongs) }
                 case .sources: KyroRadioLibraryDestinations(open: open, showHistory: showHistory)
+                case .mostListened, .favoriteGenres, .statistics:
+                    KyroRadioLibraryPersonalization(section: section, report: report, iptvFavorites: iptvFavorites, open: open)
                 }
             }
         }
         .task(id: "\(LiveTVService.shared.favoriteChannelIDs.count)|\(music.revision)|\(LiveTVService.shared.channelCatalogRevision)") {
             iptvFavorites = await music.favoriteStations()
+        }
+        .task(id: activity.revision) {
+            let snapshot = try? await activity.report(.all)
+            if !Task.isCancelled { report = snapshot }
         }
     }
 }

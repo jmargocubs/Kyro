@@ -14,6 +14,7 @@ enum KyroRadioShelfLink: Hashable {
     case collections
     case stationCollection(UUID)
     case genre(KyroRadioGenre)
+    case statistics
 }
 
 struct KyroRadioDiscoverShelves: View {
@@ -25,6 +26,7 @@ struct KyroRadioDiscoverShelves: View {
     private let library = KyroRadioLibrary.shared
 
     var body: some View {
+        KyroRadioPersonalizedDiscover(query: preferences.discoveryQuery, open: open)
         directory("Featured Stations", caption: "Most voted for on Radio Browser", model: featured)
             .onAppear { featured.loadIfNeeded(.init(ranking: .communityVotes)) }
         directory("Popular Stations", caption: "Most clicked on Radio Browser", model: popular)
@@ -71,18 +73,21 @@ struct KyroRadioDiscoverShelves: View {
     }
 }
 
-private struct KyroRadioStationShelf: View {
+struct KyroRadioStationShelf: View {
     let title: String
     var caption: String?
     let stations: [KyroRadioStation]
-    let seeAll: () -> Void
+    var seeAll: (() -> Void)? = nil
+    var dismiss: ((KyroRadioStation) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             KyroAudioShelfHeader(title: title, caption: caption, seeAll: seeAll)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(stations) { KyroRadioStationTile(station: $0, size: 120) }
+                    ForEach(stations) { station in
+                        KyroRadioStationTile(station: station, size: 120, dismiss: dismiss.map { action in { action(station) } })
+                    }
                         .kyroRadioContext(title, stations)
                 }
                 .padding(.horizontal, 20)
@@ -98,6 +103,7 @@ private struct KyroRadioStationShelf: View {
 struct KyroRadioStationTile: View {
     let station: KyroRadioStation
     let size: CGFloat
+    var dismiss: (() -> Void)? = nil
     @Environment(\.kyroRadioContext) private var context
     private let player = KyroRadioPlayer.shared
     private let library = KyroRadioLibrary.shared
@@ -130,6 +136,9 @@ struct KyroRadioStationTile: View {
             }
             KyroStationReminderButton(station: station)
             KyroRadioAddToCollectionMenu(station: station)
+            if let dismiss {
+                Button("Dismiss Recommendation", systemImage: "xmark.circle", action: dismiss)
+            }
         }
     }
 }
