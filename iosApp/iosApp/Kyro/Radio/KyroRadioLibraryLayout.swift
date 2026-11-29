@@ -6,22 +6,26 @@ import Observation
 // Library (Build 153). Pure layout and ranking, so the rules are host-checked.
 
 enum KyroRadioLibrarySection: String, CaseIterable, Codable, Identifiable, Sendable {
-    case recentStations, favoriteStations, collections, recentSongs, sources
+    case recentStations, favoriteStations, mostListened, favoriteGenres, collections, recentSongs, sources, statistics
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .recentStations: "Recently Played Stations"
         case .favoriteStations: "Favorite Stations"
+        case .mostListened: "Most Listened Stations"
+        case .favoriteGenres: "Favorite Genres"
         case .collections: "My Collections"
         case .recentSongs: "Recently Played Songs"
         case .sources: "Music Sources"
+        case .statistics: "Listening Statistics"
         }
     }
 
     /// Build 156: sections added after Build 155. A Build 155 layout or
     /// backup has no field for them, so they appear at their default place.
     static let addedInBuild156: Set<Self> = [.collections]
+    static let addedInBuild157: Set<Self> = [.mostListened, .favoriteGenres, .statistics]
 
     /// Backup field for "hidden".
     var hideKey: String { "hide" + rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
@@ -95,7 +99,8 @@ struct KyroRadioLibraryLayout: Codable, Equatable, Sendable {
 
     init?(backup value: BackupValue) {
         // Build 155 backups have no field for sections added later.
-        let required = Set(["order"] + KyroRadioLibrarySection.allCases.filter { !KyroRadioLibrarySection.addedInBuild156.contains($0) }.map(\.hideKey))
+        let added = KyroRadioLibrarySection.addedInBuild156.union(KyroRadioLibrarySection.addedInBuild157)
+        let required = Set(["order"] + KyroRadioLibrarySection.allCases.filter { !added.contains($0) }.map(\.hideKey))
         let allowed = Set(["order"] + KyroRadioLibrarySection.allCases.map(\.hideKey))
         guard case .record(let fields) = value, case .string(let text)? = fields["order"],
               required.isSubset(of: fields.keys), Set(fields.keys).isSubset(of: allowed) else { return nil }
@@ -108,6 +113,92 @@ struct KyroRadioLibraryLayout: Codable, Equatable, Sendable {
             guard case .bool(let hide) = field else { return nil }
             if hide { hidden.insert(section) }
         }
+    }
+}
+
+enum KyroRadioDiscoverSection: String, Codable, CaseIterable, Identifiable, Sendable {
+    case recommended, because, favoriteGenres, newStations
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .recommended: "Recommended for You"
+        case .because: "Because You Listen To"
+        case .favoriteGenres: "Favorite Genres"
+        case .newStations: "Discover New Stations"
+        }
+    }
+}
+
+struct KyroRadioDiscoverLayout: Equatable, Sendable {
+    static let key = "kyrox.radio.discoverLayout.v1"
+    var order = KyroRadioDiscoverSection.allCases
+    var hidden: Set<KyroRadioDiscoverSection> = []
+    var personalized = true
+    var visible: [KyroRadioDiscoverSection] { order.filter { !hidden.contains($0) } }
+
+    init() {}
+
+    mutating func move(_ section: KyroRadioDiscoverSection, by offset: Int) {
+        guard let index = order.firstIndex(of: section) else { return }
+        order.remove(at: index)
+        order.insert(section, at: max(0, min(order.count, index + offset)))
+    }
+
+    var backupValue: BackupValue {
+        .record(["order": .string(order.map(\.rawValue).joined(separator: ",")),
+                 "hidden": .string(KyroRadioDiscoverSection.allCases.filter { hidden.contains($0) }.map(\.rawValue).joined(separator: ",")),
+                 "personalized": .bool(personalized)])
+    }
+
+    init?(backup: BackupValue) {
+        guard case .record(let fields) = backup, Set(fields.keys) == ["order", "hidden", "personalized"],
+              case .string(let order)? = fields["order"], case .string(let hidden)? = fields["hidden"],
+              case .bool(let personalized)? = fields["personalized"] else { return nil }
+        let ordered = order.split(separator: ",").compactMap { KyroRadioDiscoverSection(rawValue: String($0)) }
+        let hiddenNames = hidden.split(separator: ",")
+        let hiddenSections = hiddenNames.compactMap { KyroRadioDiscoverSection(rawValue: String($0)) }
+        guard ordered.count == KyroRadioDiscoverSection.allCases.count, Set(ordered).count == ordered.count,
+              order.split(separator: ",").count == ordered.count, hiddenNames.count == hiddenSections.count else { return nil }
+        self.order = ordered
+        self.hidden = Set(hiddenSections)
+        self.personalized = personalized
+    }
+}
+
+@MainActor @Observable
+final class KyroRadioDiscoverPreferences {
+    static let shared = KyroRadioDiscoverPreferences()
+    private(set) var layout: KyroRadioDiscoverLayout
+    private(set) var dismissed: [String]
+    private(set) var dismissalResetRevision = 0
+    @ObservationIgnored private let defaults: UserDefaults
+    private static let dismissalKey = "kyrox.radio.dismissedRecommendations.v1"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        layout = defaults.data(forKey: KyroRadioDiscoverLayout.key)
+            .flatMap { try? JSONDecoder().decode(BackupValue.self, from: $0) }
+            .flatMap(KyroRadioDiscoverLayout.init(backup:)) ?? .init()
+        dismissed = Array((defaults.stringArray(forKey: Self.dismissalKey) ?? []).prefix(200))
+    }
+
+    func update(_ change: (inout KyroRadioDiscoverLayout) -> Void) {
+        var next = layout
+        change(&next)
+        guard next != layout else { return }
+        layout = next
+        defaults.set(try? JSONEncoder().encode(next.backupValue), forKey: KyroRadioDiscoverLayout.key)
+    }
+
+    func dismiss(_ id: String) {
+        dismissed = [id] + dismissed.filter { $0 != id }.prefix(199)
+        defaults.set(dismissed, forKey: Self.dismissalKey)
+    }
+
+    func clearDismissals() {
+        dismissed = []
+        dismissalResetRevision &+= 1
+        defaults.removeObject(forKey: Self.dismissalKey)
     }
 }
 

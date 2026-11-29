@@ -157,6 +157,7 @@ struct KyroRadioView: View {
             case .collections: KyroRadioCollectionsPage()
             case let .stationCollection(id): KyroRadioCollectionPage(collectionID: id)
             case let .genre(genre): KyroRadioGenrePage(genre: genre)
+            case .statistics: KyroRadioStatisticsView()
             case .favorites, .history: EmptyView()
             }
         }
@@ -198,7 +199,7 @@ struct KyroRadioView: View {
 
     private func openShelf(_ link: KyroRadioShelfLink) {
         switch link {
-        case .directory, .collection, .favoriteStations, .recentSongs, .collections, .stationCollection, .genre:
+        case .directory, .collection, .favoriteStations, .recentSongs, .collections, .stationCollection, .genre, .statistics:
             directoryLink = link
         case .favorites: browsing.libraryText = ""; browsing.section = .library
         case .history: browsing.libraryText = ""; browsing.section = .history
@@ -979,7 +980,10 @@ struct KyroRadioSettingsForm: View {
                 Toggle("Album Artwork", isOn: Binding(get: { track.preferences.artworkLookup },
                                                       set: { on in track.update { $0.artworkLookup = on } }))
                 Toggle("Recently Played Songs", isOn: Binding(get: { track.preferences.recordSongs },
-                                                              set: { on in track.update { $0.recordSongs = on } }))
+                                                              set: { on in
+                    track.update { $0.recordSongs = on }
+                    KyroRadioPlayer.shared.updateActivityTrack()
+                }))
             } header: {
                 Text("Song Details")
             } footer: {
@@ -987,6 +991,8 @@ struct KyroRadioSettingsForm: View {
             }
             .kyroSettingsRowSurface()
             KyroRadioLibraryLayoutSettingsSection()
+            KyroRadioDiscoverSettingsSection()
+            KyroRadioStatisticsSettingsSection()
             KyroRadioOrganizationSettingsSection()
             KyroRadioRegionPickers(
                 countryCode: binding(\.countryCode), countryName: binding(\.countryName),

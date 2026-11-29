@@ -105,6 +105,26 @@ actor KyroRadioBrowserClient {
         return try Self.decodeStations(data)
     }
 
+    /// The same coalesced directory endpoint; an on-disk cache lets the
+    /// recommendations render before any network request, even offline.
+    func recommendationPool(_ query: KyroRadioQuery, cachedOnly: Bool) async -> [KyroRadioStation] {
+        let path = "/json/stations/search"
+        let items = query.queryItems(offset: 0, limit: 100)
+        let data: Data?
+        if cachedOnly {
+            var components = URLComponents()
+            components.path = path
+            components.queryItems = items
+            let key = components.string ?? path
+            let cached = memory[key] ?? readDisk(key)
+            data = cached.flatMap { now().timeIntervalSince($0.date) <= Self.facetLifetime ? $0.data : nil }
+        } else {
+            data = try? await get(path, items, lifetime: Self.responseLifetime, persistent: true,
+                                  staleLimit: Self.facetLifetime)
+        }
+        return data.flatMap { try? Self.decodeStations($0) } ?? []
+    }
+
     /// Fresh details for saved stations (at most 100 per call).
     func stations(uuids: [String]) async throws -> [KyroRadioStation] {
         let ids = Array(Set(uuids.filter { UUID(uuidString: $0) != nil })).sorted().prefix(100)
@@ -172,7 +192,8 @@ actor KyroRadioBrowserClient {
 
     // MARK: Requests
 
-    private func get(_ path: String, _ items: [URLQueryItem], lifetime: TimeInterval, persistent: Bool = false) async throws -> Data {
+    private func get(_ path: String, _ items: [URLQueryItem], lifetime: TimeInterval,
+                     persistent: Bool = false, staleLimit: TimeInterval = .infinity) async throws -> Data {
         var components = URLComponents()
         components.path = path
         components.queryItems = items.isEmpty ? nil : items
@@ -209,7 +230,7 @@ actor KyroRadioBrowserClient {
             shared.finish()
             if error is CancellationError || Task.isCancelled { throw CancellationError() }
             // Offline or every mirror failed: a stale saved copy still helps.
-            if persistent, let disk = readDisk(key) { return disk.data }
+            if persistent, let disk = readDisk(key), now().timeIntervalSince(disk.date) <= staleLimit { return disk.data }
             throw error
         }
     }

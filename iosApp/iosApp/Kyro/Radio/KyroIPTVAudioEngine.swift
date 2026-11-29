@@ -50,6 +50,8 @@ final class KyroIPTVAudioEngine {
         case playing
         /// Loading, rebuffering or reconnecting inside the engine.
         case waiting
+        /// The engine is paused or idle; do not count elapsed audio.
+        case inactive
         /// The engine gave up (error, or a live stream that ended).
         case failed
     }
@@ -163,7 +165,7 @@ final class KyroIPTVAudioEngine {
         case .playing: .playing
         case .loading, .rebuffering, .seeking, .stalled: .waiting
         case .error, .ended: .failed
-        case .idle, .paused: nil
+        case .idle, .paused: .inactive
         }
         guard let event else { return }
         onEvent?(event, generation)

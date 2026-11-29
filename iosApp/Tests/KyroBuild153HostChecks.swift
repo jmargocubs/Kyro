@@ -305,8 +305,8 @@ enum KyroBuild153AlertChecks {
         check(widgetView.contains("kind != .podcastLauncher") && widgetView.contains("kind == .radio || kind == .podcastLauncher"),
               "launchers do not depend on the shared container")
         let project = source("iosApp/project.yml")
-        check(project.components(separatedBy: "CURRENT_PROJECT_VERSION: 156").count == 5, "four iOS products are Build 156")
-        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.156\"").count == 5, "version 1.0.156")
+        check(project.components(separatedBy: "CURRENT_PROJECT_VERSION: 157").count == 5, "four iOS products are Build 157")
+        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.157\"").count == 5, "version 1.0.157")
 
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try status(.needsProfile).write(to: folder)

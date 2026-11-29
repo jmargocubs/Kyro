@@ -8,6 +8,7 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_PODCAST_HOST_TESTS -parse-as-libra
   iosApp/Tests/KyroBuild133HostChecks.swift \
   "$ROOT"/Podcasts/KyroPodcast{Feed,Network,Library,Backup}.swift \
   "$ROOT"/Radio/KyroRadio{PlayerTheme,Models,BrowserClient,Library,PlaybackMachine,BackupSettings}.swift \
+  "$ROOT"/Radio/KyroRadio{Equalizer,LibraryLayout,TrackMetadata,Collections}.swift \
   "$ROOT"/Radio/KyroIPTVMusicClassifier.swift \
   "$ROOT"/Home/KyroHome{Preferences,Arrangement}.swift \
   "$ROOT"/Shell/KyroGlobalNavigation.swift \
@@ -18,15 +19,11 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_PODCAST_HOST_TESTS -parse-as-libra
   "$ROOT"/Settings/Backup/SettingsBackupRestore.swift
 "$OUTPUT/build133" "$@"
 if [[ ${1:-} == --behavior-only ]]; then exit 0; fi
-git diff --exit-code aa16b77868a1546dc0aaadad50e6d098e4fa58cd -- \
-  "$ROOT"/Radio/KyroRadioPlayer.swift \
+git diff --exit-code 3b8241c4 -- \
+  "$ROOT"/Radio/KyroRadioPlaybackMachine.swift \
   "$ROOT"/Radio/KyroRadioDiscoverModel.swift \
   "$ROOT"/Podcasts/KyroPodcast{Player,Backup,Downloads}.swift \
   "$ROOT"/Podcasts/KyroHomePodcastRail.swift \
   "$ROOT"/Shell \
   iosApp/iosApp/LiveTV \
-  iosApp/iosApp/Screens/Home \
-  ':(exclude)iosApp/iosApp/LiveTV/Guide/LiveTVGuideView.swift' \
-  ':(exclude)iosApp/iosApp/LiveTV/Home/LiveTVHomeContent.swift' \
-  ':(exclude)iosApp/iosApp/LiveTV/LiveTVViews.swift' \
-  ':(exclude)iosApp/iosApp/Screens/Home/HomeView.swift'
+  iosApp/iosApp/Screens/Home

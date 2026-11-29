@@ -221,7 +221,7 @@ enum KyroBuild139HostChecks {
 
         let settings = KyroRadioBackupSettings.make(library: KyroRadioLibrary(defaults: defaults), defaults: defaults,
                                                     appearance: KyroRadioPlayerAppearance(defaults: defaults))
-        check(settings.map(\.id) == ["radio.favorites", "radio.preferences", "radio.homeShelves", "radio.playerTheme",
+        check(Array(settings.prefix(6).map(\.id)) == ["radio.favorites", "radio.preferences", "radio.homeShelves", "radio.playerTheme",
                                      "radio.musicSources", "radio.homeShelfLimits"], "Radio backup entries, earlier ones unchanged")
         let sources = settings.first { $0.id == "radio.musicSources" }!
         let value = sources.read()!
