@@ -30,6 +30,16 @@ final class KyroPodcastRecommendationControls {
 
     func refresh() { revision = (revision + 1) % 10_000 }
 
+    /// Build 153: the last result per region, in memory only, so Discover keeps
+    /// its shelves while switching sections. Never written to disk.
+    @ObservationIgnored private var latestResult: (region: String, result: PodcastRecommendationResult)?
+
+    func latest(for region: String) -> PodcastRecommendationResult? {
+        latestResult.flatMap { $0.region == region ? $0.result : nil }
+    }
+
+    func remember(_ result: PodcastRecommendationResult, region: String) { latestResult = (region, result) }
+
     func dismiss(_ candidate: PodcastRecommendationCandidate) {
         loadIfNeeded()
         guard dismissed.isDisjoint(with: candidate.dismissalKeys) else { return }
@@ -101,7 +111,10 @@ actor PodcastRecommendationService {
             checked = now
             checkedRevision = revision
         }
-        let pool = try await catalog.snapshot(country: country, allowRefresh: Self.needsCandidates(active, input: input, activity: measured))
+        // Build 153: the strongest local genres steer which public charts are sampled.
+        let interests = PodcastRecommendationRanker.interests(input: input, activity: measured, now: now)
+        let pool = try await catalog.snapshot(country: country, allowRefresh: Self.needsCandidates(active, input: input, activity: measured),
+                                              preferred: interests)
         try Task.checkCancellation()
         let key = RankedKey(input: input, activity: measured, visible: active, dismissed: dismissed, pool: pool,
                             day: Int(now.timeIntervalSince1970 / 86400), revision: revision)
@@ -116,6 +129,7 @@ actor PodcastRecommendationService {
         var ranked = PodcastRecommendationRanker.rank(rankedPool, input: input, activity: measured, active: active,
                                                       dismissed: dismissed, now: now, rotation: revision)
         ranked.offline = pool.offline
+        ranked.candidatesUnavailable = pool.candidates.isEmpty
         last = (key, ranked)
         return ranked
     }

@@ -85,7 +85,11 @@ enum KyroPodcastNewEpisodes {
         for show in library.shows {
             let fresh = library.entries(for: show, limit: 20).filter { playlists.isNew($0, progress: library.progress[$0.id]) }
             if KyroPodcastAutomation.shared.autoDownload(for: show.id) { KyroPodcastAutoDownloads.shared.plan(show: show, fresh: fresh) }
-            if KyroPodcastAutomation.shared.notifies(for: show.id), !fresh.isEmpty { announce.append((show, fresh)) }
+            // Build 153: All Shows or Selected Shows, from Settings › Notifications › Podcasts.
+            let automation = KyroPodcastAutomation.shared
+            if KyroNotifications.shared.preferences.podcastNotifies(master: automation.automation.notifications,
+                                                                     show: automation.preferences(for: show.id).notify),
+               !fresh.isEmpty { announce.append((show, fresh)) }
         }
         KyroPodcastAutoDownloads.shared.cleanUp()
         await KyroPodcastNotifications.announce(announce)

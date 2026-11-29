@@ -52,7 +52,7 @@ final class KyroNotifications {
     var pendingGame: KyroAlertGame?
     var pendingStation: KyroReminder?
     /// A station the listener wants a reminder for (root sheet).
-    var stationDraft: KyroRadioStation?
+    var stationDraft: KyroStationDraft?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var rescheduleTask: Task<Void, Never>?
@@ -235,6 +235,40 @@ final class KyroNotifications {
         return true
     }
 
+    /// Build 153: edit a reminder in place (lead time); its identifier stays, so iOS replaces it.
+    func updateReminder(_ id: String, _ change: (inout KyroReminder) -> Void) {
+        guard let index = reminders.firstIndex(where: { $0.id == id }) else { return }
+        change(&reminders[index])
+        saveReminders()
+        scheduleSoon()
+    }
+
+    /// The saved, visible station a listening reminder names, or nil.
+    func station(for reminder: KyroReminder) async -> KyroRadioStation? {
+        guard let id = reminder.stationID else { return nil }
+        if let saved = KyroRadioLibrary.shared.favorites.first(where: { $0.id == id }) { return saved.station }
+        return await KyroIPTVMusicLibrary.shared.favoriteStations().first { $0.id == id && KyroWidgetPublisher.isVisible($0) }
+    }
+
+    /// Build 153: reminders saved with a raw channel name ("US: Music Choice
+    /// Classic Christmas") take the cleaned display name and source. Favorites
+    /// only; identities and streams are untouched.
+    func refreshStationNames() async {
+        let stations = reminders.filter { $0.kind == .station }
+        guard !stations.isEmpty else { return }
+        var changed = false
+        for reminder in stations {
+            guard let station = await station(for: reminder) else { continue }
+            let title = KyroStationNames.title(station), source = KyroStationNames.source(station)
+            guard let index = reminders.firstIndex(where: { $0.id == reminder.id }),
+                  reminders[index].title != title || reminders[index].subtitle != source else { continue }
+            reminders[index].title = title
+            reminders[index].subtitle = source
+            changed = true
+        }
+        if changed { saveReminders(); scheduleSoon() }
+    }
+
     func removeReminder(_ id: String) {
         reminders.removeAll { $0.id == id }
         saveReminders()
@@ -404,6 +438,7 @@ final class KyroNotifications {
     func appBecameActive() {
         Task { @MainActor in
             await refreshAuthorization()
+            await refreshStationNames()
             await removeStaleDelivered()
             await reconcileLiveTV()
             await reschedule()

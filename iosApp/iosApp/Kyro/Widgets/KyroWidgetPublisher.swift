@@ -24,15 +24,68 @@ final class KyroWidgetPublisher {
         return KyroWidgetRoute.token(salt + ":" + id)
     }
 
+    // MARK: Build 153 diagnostics (measured in this app only)
+
+    /// The last time a snapshot was written, and what it held.
+    private(set) var lastWrite: Date?
+    private(set) var lastWriteFailed = false
+    private(set) var lastContents: String?
+    /// The profile may share data (signed in, Automatic profile selection).
+    private(set) var isAuthorized = false
+
     func setEnabled(_ value: Bool) {
         enabled = value
         UserDefaults.standard.set(value, forKey: "kyro.widgets.personal.v1")
+        writeStatus()
         if value { invalidate() } else { revoke() }
     }
 
     func setAuthorized(_ value: Bool) {
         authorized = value
+        isAuthorized = value
+        writeStatus()
         if value { invalidate() } else { revoke() }
+    }
+
+    /// Tells the widget why it may have no data. Holds no personal data.
+    private func writeStatus() {
+        guard let directory = KyroWidgetSnapshot.container else { return }
+        let sharing: KyroWidgetStatus.Sharing = !enabled ? .off : (authorized ? .on : .needsProfile)
+        if KyroWidgetStatus.read(from: directory)?.sharing == sharing { return }
+        try? KyroWidgetStatus(sharing: sharing, date: Date()).write(to: directory)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Settings › Widgets › Refresh Widget Data: publish now, skipping the
+    /// usual one-minute and fifteen-minute spacing, then reload timelines.
+    func refreshNow() async {
+        writeStatus()
+        guard enabled, authorized, let directory = KyroWidgetSnapshot.container else {
+            WidgetCenter.shared.reloadAllTimelines()
+            return
+        }
+        pending?.cancel()
+        pending = nil
+        dirty = false
+        cachedRadio = nil
+        let snapshot = await makeSnapshot()
+        record(snapshot, written: (try? snapshot.write(to: directory)) != nil)
+        lastReload = Date()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private func record(_ snapshot: KyroWidgetSnapshot, written: Bool) {
+        lastPublish = Date()
+        lastWriteFailed = !written
+        guard written else { return }
+        lastWrite = snapshot.date
+        var parts: [String] = []
+        parts.append(snapshot.continuing == nil ? "no unfinished episode" : "1 unfinished episode")
+        parts.append("\(snapshot.releaseCount) new")
+        parts.append("\(snapshot.queue.count) up next")
+        parts.append("\(snapshot.favorites.count) favorite stations")
+        if snapshot.week != nil { parts.append("weekly stats") }
+        lastContents = parts.joined(separator: " · ")
     }
 
     private func revoke() {
@@ -65,8 +118,9 @@ final class KyroWidgetPublisher {
             let snapshot = await self.makeSnapshot()
             guard !Task.isCancelled, self.enabled, self.authorized else { return }
             self.lastPublish = Date()
-            if (try? snapshot.write(to: directory)) != nil,
-               Date().timeIntervalSince(self.lastReload) >= KyroWidgetSnapshot.minimumReloadInterval {
+            let written = (try? snapshot.write(to: directory)) != nil
+            self.record(snapshot, written: written)
+            if written, Date().timeIntervalSince(self.lastReload) >= KyroWidgetSnapshot.minimumReloadInterval {
                 self.lastReload = Date()
                 WidgetCenter.shared.reloadAllTimelines()
             }
@@ -85,14 +139,14 @@ final class KyroWidgetPublisher {
     private static func art(_ url: URL?) -> Data? {
         guard let url else { return nil }
         // Only existing decoded variants in memory. No image or stream requests.
-        let size = CGSize(width: 80, height: 80)
+        let size = CGSize(width: 120, height: 120)
         guard let image = PosterImageCache.cachedVariant(of: url, for: size)?.image else { return nil }
         let config = UIGraphicsImageRendererFormat()
         config.scale = 1
         let data = UIGraphicsImageRenderer(size: size, format: config).jpegData(withCompressionQuality: 0.65) { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        return data.count <= 12_000 ? data : nil
+        return data.count <= 24_000 ? data : nil
     }
 
     private static func episode(_ entry: PodcastEntry, badge: String? = nil, artwork: Bool = true) -> KyroWidgetSnapshot.Item {
@@ -105,8 +159,9 @@ final class KyroWidgetPublisher {
     }
 
     private static func stationItem(_ station: KyroRadioStation) -> KyroWidgetSnapshot.Item {
-        .init(id: token(station.id), title: String(KyroRadioStation.clean(station.name).prefix(100)),
-              subtitle: station.iptv == nil ? "Internet Radio" : "IPTV Music", artwork: art(station.favicon))
+        // Build 153: "Classic Christmas" from "Music Choice", not the raw channel name.
+        .init(id: token(station.id), title: KyroStationNames.title(station),
+              subtitle: KyroStationNames.source(station), artwork: art(station.favicon))
     }
 
     static func radioRows(favoritesPerSource: Int = 6, recentLimit: Int = 8) async -> (favorites: [KyroRadioStation], recent: [KyroRadioStation]) {

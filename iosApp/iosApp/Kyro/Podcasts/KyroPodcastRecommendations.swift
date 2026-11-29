@@ -3,9 +3,37 @@ import Foundation
 
 extension PodcastCategory {
     static func from(_ names: [String]) -> Set<Self> {
-        let labels = Set(names.map(PodcastRecommendationIdentity.fold))
-        return Set(allCases.filter { labels.contains(PodcastRecommendationIdentity.fold($0.title)) })
+        let labels = Set(names.map(normalized))
+        var result = Set(allCases.filter { labels.contains(normalized($0.title)) })
+        // Build 153: feeds that list only an Apple subcategory still count toward its genre.
+        for label in labels { if let parent = subcategories[label] { result.insert(parent) } }
+        return result
     }
+
+    /// Folded, with "and" spelled as "&" so "Society and Culture" matches.
+    static func normalized(_ name: String) -> String {
+        PodcastRecommendationIdentity.fold(name).replacingOccurrences(of: " and ", with: " & ")
+    }
+
+    /// Apple Podcasts subcategories (folded) mapped to the genres Kyro charts.
+    static let subcategories: [String: Self] = {
+        let table: [(Self, [String])] = [
+            (.comedy, ["comedy interviews", "improv", "stand-up"]),
+            (.sports, ["baseball", "basketball", "cricket", "fantasy sports", "football", "golf", "hockey", "rugby",
+                       "running", "soccer", "swimming", "tennis", "volleyball", "wilderness", "wrestling", "sports news"]),
+            (.news, ["business news", "daily news", "entertainment news", "news commentary", "politics", "tech news"]),
+            (.society, ["documentary", "personal journals", "philosophy", "places & travel", "relationships"]),
+            (.tvFilm, ["after shows", "film history", "film interviews", "film reviews", "tv reviews"]),
+            (.business, ["careers", "entrepreneurship", "investing", "management", "marketing", "non-profit"]),
+            (.health, ["alternative health", "fitness", "medicine", "mental health", "nutrition", "sexuality"]),
+            (.music, ["music commentary", "music history", "music interviews"]),
+            (.religion, ["buddhism", "christianity", "hinduism", "islam", "judaism", "religion", "spirituality"]),
+            (.education, ["courses", "how to", "language learning", "self-improvement"]),
+        ]
+        var map: [String: Self] = [:]
+        for (parent, names) in table { for name in names { map[name] = parent } }
+        return map
+    }()
 }
 
 enum PodcastRecommendationIdentity {
@@ -68,9 +96,21 @@ struct PodcastRecommendationResult: Sendable {
     var sourceTitle: String?
     var hasSignals = false
     var offline = false
+    /// Build 153: no public candidates were available (still loading, or the
+    /// catalogue could not be fetched). Never a reason to ask for more follows.
+    var candidatesUnavailable = false
+
+    /// Shelves with at least one show, so empty personalized shelves are hidden.
+    var hasShelves: Bool { shelves.values.contains { !$0.isEmpty } }
 }
 
 enum PodcastRecommendationRanker {
+    /// The listener's genres, strongest first, from local subscriptions and activity only.
+    static func interests(input: PodcastRecommendationInput, activity: [String: PodcastActivityAffinity],
+                          now: Date) -> [PodcastCategory] {
+        rank([], input: input, activity: activity, active: [.favoriteCategories], dismissed: [], now: now).categories
+    }
+
     private struct Seed {
         let id: String
         let title: String

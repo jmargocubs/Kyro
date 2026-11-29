@@ -15,7 +15,7 @@ enum IOSSettingsOverviewGroup: String, CaseIterable {
 /// Presentation and search metadata only. Existing stores and destinations
 /// continue to own every setting and action.
 enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
-    case appearanceNavigation, notifications, playback, liveTV, sports, radio, podcasts, siriShortcuts
+    case appearanceNavigation, notifications, widgets, playback, liveTV, sports, radio, podcasts, siriShortcuts
     case accountConnections
     case backup, downloadsStorage
     case privacy, advancedDiagnostics, aboutKyro
@@ -24,7 +24,7 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
 
     var group: IOSSettingsOverviewGroup {
         switch self {
-        case .appearanceNavigation, .notifications: .appearance
+        case .appearanceNavigation, .notifications, .widgets: .appearance
         case .playback: .media
         case .liveTV: .liveTV
         case .sports: .sports
@@ -44,6 +44,7 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
         case .podcasts: "Podcast Settings"
         case .siriShortcuts: "Siri & Shortcuts"
         case .notifications: "Notifications"
+        case .widgets: "Widgets"
         case .appearanceNavigation: "Appearance & Navigation"
         case .downloadsStorage: "Downloads & Storage"
         case .backup: "Backup & Restore"
@@ -68,6 +69,8 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
             ["podcasts", "rss", "cassette", "sleep timer", "skip intervals", "downloads", "offline", "refresh"]
         case .siriShortcuts:
             ["siri", "shortcuts", "voice", "automation", "station shortcuts", "audio controls"]
+        case .widgets:
+            ["widgets", "widget", "home screen", "lock screen", "launcher", "widget data", "app group"]
         case .notifications:
             ["notifications", "alerts", "reminders", "quiet hours", "push", "remind me", "new episodes", "game reminders", "final scores", "program reminders"]
         case .appearanceNavigation:
@@ -281,6 +284,10 @@ struct IOSSettingsOverview: View {
         case .notifications:
             NavigationLink { KyroNotificationSettings() } label: {
                 SettingsOverviewRow(title: category.title, subtitle: "Alerts, reminders, quiet hours, and delivery status", systemImage: "bell.badge")
+            }
+        case .widgets:
+            NavigationLink { KyroWidgetSettings() } label: {
+                SettingsOverviewRow(title: category.title, subtitle: "Home Screen and Lock Screen widgets and their data", systemImage: "square.grid.2x2")
             }
         case .playback:
             NavigationLink { IOSPlaybackSettingsGroupView(viewModel: viewModel) } label: {

@@ -1097,6 +1097,7 @@ struct ContentView: View {
                 // Never replay a playback instruction after a profile challenge.
                 if case .open = route { pendingDeepLink = url }
                 if case .collection = route { pendingDeepLink = url }
+                if case .podcasts = route { pendingDeepLink = url }
                 return
             }
             handleWidgetRoute(route, revision: revision)
@@ -1375,6 +1376,8 @@ struct ContentView: View {
             if let contentId = alerts.seriesContent(token: token) { router.navigate(to: .itemDetail(contentId: contentId)) }
         case .request(let token):
             if let contentId = alerts.requestContent(token: token) { router.navigate(to: .itemDetail(contentId: contentId)) }
+        case .guide:
+            openShortcutDestination(.guide, revision: revision)
         case .update, .settings:
             router.navigate(to: .settings)
         }
@@ -1399,7 +1402,20 @@ struct ContentView: View {
                 radio.section = kind == .favorites ? .library : (kind == .recentRadio ? .history : .discover)
                 radio.libraryText = ""
                 KyroAudioDestination.radio.open(router: router)
+            case .podcastLauncher:
+                handleWidgetRoute(.podcasts(.discover), revision: revision)
             }
+        case .podcasts(let section):
+            // Build 153: Podcast Launcher. Navigation only; nothing plays.
+            podcasts.widgetEpisode = nil
+            switch section {
+            case .discover: podcasts.section = .discover
+            case .library:
+                podcasts.section = .library
+                podcasts.libraryShelf = .shows
+            case .upNext: podcasts.section = .upNext
+            }
+            KyroAudioDestination.podcasts.open(router: router)
         case .collection(let id):
             guard let collection = KyroMusicCollection(rawValue: id) else { return }
             radio.section = .discover

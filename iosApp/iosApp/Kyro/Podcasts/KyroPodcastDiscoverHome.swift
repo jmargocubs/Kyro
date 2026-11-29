@@ -300,16 +300,26 @@ struct KyroPodcastDiscoverHome: View {
         let region: String
         let sections: Set<PodcastDiscoverSection>
         let shows: [String]
+        /// Build 153: re-rank once restored subscriptions gain their categories.
+        let categorized: Int
         let revision: Int
         let dismissed: Set<String>
         let active: Bool
+    }
+
+    /// Build 153: the last ranked result survives switching between Discover,
+    /// Library and Up Next, so shelves do not blank and rebuild.
+    private var shownRecommendations: PodcastRecommendationResult? {
+        recommendations ?? recommendationControls.latest(for: region.storefront)
     }
 
     private var recommendationLoad: RecommendationLoad {
         .init(region: region.storefront,
               sections: PodcastRecommendationService.sections(enabled: automation.personalizedDiscover && !discovery.isShowingResults,
                                                                visible: automation.discover.visible),
-              shows: library.shows.map(\.id), revision: recommendationControls.revision,
+              shows: library.shows.map(\.id),
+              categorized: library.shows.reduce(0) { $0 + (($1.categories ?? []).isEmpty ? 0 : 1) },
+              revision: recommendationControls.revision,
               dismissed: recommendationControls.dismissed, active: scenePhase == .active)
     }
 
@@ -363,22 +373,28 @@ struct KyroPodcastDiscoverHome: View {
             guard !load.sections.isEmpty else { recommendations = nil; return }
             guard load.active else { return }
             recommendationControls.loadIfNeeded()
+            // Cached feeds only (no network): fills in subscription categories.
+            await library.restoreAll()
+            guard !Task.isCancelled else { return }
             let input = PodcastRecommendationInput(shows: library.shows, history: library.history)
             do {
                 let result = try await PodcastRecommendationService.shared.recommendations(
                     country: load.region, input: input, active: load.sections,
                     dismissed: recommendationControls.dismissed, revision: load.revision)
-                if !Task.isCancelled { recommendations = result }
+                if !Task.isCancelled {
+                    recommendations = result
+                    recommendationControls.remember(result, region: load.region)
+                }
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { recommendations = .init(offline: true) }
+                if !Task.isCancelled, shownRecommendations == nil { recommendations = .init(offline: true) }
             }
         }
         .onChange(of: region.storefront) { _, _ in recommendations = nil }
         .navigationDestination(item: $recommendationShelf) { section in
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 18) {
-                    ForEach(recommendations?.shelves[section] ?? []) { recommendationTile($0) }
+                    ForEach(shownRecommendations?.shelves[section] ?? []) { recommendationTile($0) }
                 }
                 .padding(20)
             }
@@ -590,6 +606,7 @@ struct KyroPodcastDiscoverHome: View {
 
     @ViewBuilder
     private func personalizedShelf(_ section: PodcastDiscoverSection) -> some View {
+        let recommendations = shownRecommendations
         let entries = recommendations?.shelves[section] ?? []
         let categories = recommendations?.categories ?? []
         if section == .favoriteCategories, !categories.isEmpty {
@@ -617,17 +634,12 @@ struct KyroPodcastDiscoverHome: View {
                     .padding(.horizontal, 20)
                 }.scrollIndicators(.hidden)
             }
-        } else if section == automation.discover.visible.first(where: \.personalized),
-                  recommendations?.shelves.values.allSatisfy(\.isEmpty) != false, categories.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                KyroPodcastShelfHeader(title: section.title)
-                Group {
-                    if recommendations == nil { ProgressView("Finding podcasts…") }
-                    else if recommendations?.offline == true { Text("Personalized discovery is offline. Try again later.") }
-                    else { Text("No matches yet. Follow shows you enjoy to help Kyro find more podcasts for you.") }
-                }
-                .font(.subheadline).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20)
-            }
+        } else if section == automation.discover.visible.first(where: \.personalized), library.shows.isEmpty,
+                  library.history.isEmpty, recommendations != nil {
+            // Build 153: empty personalized shelves are hidden. Only a listener
+            // with no subscriptions or history gets a one-line hint.
+            Text("Subscribe to a few shows and Kyro will suggest more like them.")
+                .font(.footnote).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20)
         }
     }
 
