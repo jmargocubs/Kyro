@@ -6,6 +6,13 @@ import WidgetKit
 /// widgets and see why a widget has no data. Every status is measured in the
 /// app; nothing here claims the widget extension can read the shared
 /// container, because the app cannot observe that.
+@MainActor @Observable
+final class KyroWidgetNavigation {
+    static let shared = KyroWidgetNavigation()
+    var showSettings = false
+    func requestSettings() { showSettings = true }
+}
+
 struct KyroWidgetSettings: View {
     @State private var installed: [String] = []
     @State private var stored: Date?
@@ -32,8 +39,8 @@ struct KyroWidgetSettings: View {
             .kyroSettingsRowSurface()
 
             Section("Status") {
-                LabeledContent("Widget Data", value: diagnosis.title)
-                if diagnosis != .ready { Text(diagnosis.message).font(.footnote).foregroundStyle(.secondary) }
+                LabeledContent("Widget Data", value: diagnosis.label)
+                if diagnosis != .ready { Text(diagnosis.actionTitle).font(.footnote).foregroundStyle(.secondary) }
                 LabeledContent("Personal Data Sharing", value: publisher.enabled ? "On" : "Off")
                 LabeledContent("Profile", value: publisher.isAuthorized ? "Allowed" : "Choose Automatic profile selection")
                 LabeledContent("App Group (in Kyro)", value: containerAvailable ? "Available" : "Unavailable")
@@ -59,7 +66,9 @@ struct KyroWidgetSettings: View {
             .kyroSettingsRowSurface()
 
             Section("About Sharing") {
-                Text("Widgets read a small file in Kyro's App Group. If your signing tool doesn't give the widget the same App Group as Kyro, the widget can't read it even when Kyro shows the App Group as available. Launcher widgets work either way.")
+                Text(containerAvailable
+                     ? "Widgets read one small file in the App Group this install was signed for. The widget extension needs that same group. Launcher widgets work either way."
+                     : "This install's signing profile does not authorize a Kyro App Group, so personal widgets cannot share data. Launcher widgets still open Kyro. A profile that grants the same App Group to Kyro and the widget extension is required.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .kyroSettingsRowSurface()

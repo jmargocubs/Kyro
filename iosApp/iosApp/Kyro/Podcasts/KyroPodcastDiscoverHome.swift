@@ -370,18 +370,29 @@ struct KyroPodcastDiscoverHome: View {
         .padding(.bottom, 24)
         .task(id: recommendationLoad) {
             let load = recommendationLoad
-            guard !load.sections.isEmpty else { recommendations = nil; return }
-            guard load.active else { return }
+            guard !load.sections.isEmpty, load.active else { return }
             recommendationControls.loadIfNeeded()
-            // Cached feeds only (no network): fills in subscription categories.
+            if recommendations == nil { recommendations = recommendationControls.latest(for: load.region) }
+            var input = PodcastRecommendationInput(shows: library.shows, history: library.history)
+            if let ranked = try? await PodcastRecommendationService.shared.recommendations(
+                country: load.region, input: input, active: load.sections,
+                dismissed: recommendationControls.dismissed, revision: load.revision,
+                allowCatalogueRefresh: false), !Task.isCancelled,
+               ranked.hasShelves || recommendations == nil {
+                recommendations = ranked
+                recommendationControls.remember(ranked, region: load.region)
+            }
+            // Cached feeds only. Categories can arrive after the first shelves.
             await library.restoreAll()
             guard !Task.isCancelled else { return }
-            let input = PodcastRecommendationInput(shows: library.shows, history: library.history)
+            input = PodcastRecommendationInput(shows: library.shows, history: library.history)
             do {
                 let result = try await PodcastRecommendationService.shared.recommendations(
                     country: load.region, input: input, active: load.sections,
-                    dismissed: recommendationControls.dismissed, revision: load.revision)
-                if !Task.isCancelled {
+                    dismissed: recommendationControls.dismissed, revision: load.revision,
+                    allowCatalogueRefresh: true)
+                let missing = result.offline || result.candidatesUnavailable
+                if !Task.isCancelled, result.hasShelves || recommendations == nil || !missing {
                     recommendations = result
                     recommendationControls.remember(result, region: load.region)
                 }
@@ -390,7 +401,9 @@ struct KyroPodcastDiscoverHome: View {
                 if !Task.isCancelled, shownRecommendations == nil { recommendations = .init(offline: true) }
             }
         }
-        .onChange(of: region.storefront) { _, _ in recommendations = nil }
+        .onChange(of: region.storefront) { _, storefront in
+            recommendations = recommendationControls.latest(for: storefront)
+        }
         .navigationDestination(item: $recommendationShelf) { section in
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 18) {

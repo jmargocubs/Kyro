@@ -41,6 +41,8 @@ enum KyroWidgetRoute: Equatable {
     case open(KyroWidgetKind), episode(String), resume(String), station(String), collection(String)
     /// Build 153: Podcast Launcher sections.
     case podcasts(KyroWidgetPodcastSection)
+    /// Build 154: Widget Settings. Carries no personal data.
+    case settings
 
     static func token(_ id: String) -> String {
         SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -55,6 +57,7 @@ enum KyroWidgetRoute: Equatable {
         case .station(let id): path = "station/" + id
         case .collection(let value): path = "collection/" + value
         case .podcasts(let section): path = "podcasts/" + section.rawValue
+        case .settings: path = "settings/widgets"
         }
         return URL(string: "kyro://widget/v1/" + path)!
     }
@@ -68,6 +71,7 @@ enum KyroWidgetRoute: Equatable {
         let value = String(path[3])
         if path[2] == "open", let kind = KyroWidgetKind(rawValue: value) { self = .open(kind); return }
         if path[2] == "podcasts", let section = KyroWidgetPodcastSection(rawValue: value) { self = .podcasts(section); return }
+        if path[2] == "settings", value == "widgets" { self = .settings; return }
         if path[2] == "collection", (1...40).contains(value.count),
            value.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) {
             self = .collection(value); return
@@ -137,26 +141,262 @@ enum KyroWidgetDiagnosis: Equatable {
         }
     }
 
-    var message: String {
+    /// One line, sized for a small widget.
+    var label: String {
         switch self {
-        case .containerUnavailable: "Shared widget storage isn't available with this installation's signing."
-        case .sharingOff: "Turn on Widget Data in Kyro Settings › Widgets."
-        case .needsProfile: "Open Kyro and choose a profile to show listening data."
-        case .waiting: "Open Kyro to update listening data."
-        case .stale: "Listening data is out of date. Open Kyro to refresh it."
-        case .ready: ""
+        case .containerUnavailable: "Sharing Unavailable"
+        case .sharingOff: "Sharing Disabled"
+        case .needsProfile: "Sign In Required"
+        case .waiting: "Waiting for Data"
+        case .stale: "Data Out of Date"
+        case .ready: "Personal Data Available"
         }
     }
 
-    var title: String {
+    var message: String { label }
+    var title: String { label }
+
+    var symbol: String {
         switch self {
-        case .containerUnavailable: "App Group Unavailable"
-        case .sharingOff: "Personal Data Sharing Off"
-        case .needsProfile: "Profile Selection Needed"
-        case .waiting: "Waiting for Update"
-        case .stale: "Stale Snapshot"
-        case .ready: "Personal Data Available"
+        case .containerUnavailable: "externaldrive.badge.xmark"
+        case .sharingOff: "lock"
+        case .needsProfile: "person.crop.circle.badge.questionmark"
+        case .waiting: "hourglass"
+        case .stale: "clock.arrow.circlepath"
+        case .ready: "checkmark.circle"
         }
+    }
+
+    /// Sharing problems open Widget Settings. Every other empty state opens Kyro.
+    var opensSettings: Bool { self == .containerUnavailable || self == .sharingOff }
+    var actionTitle: String { opensSettings ? "Widget Settings" : "Open Kyro" }
+}
+
+/// Build 154: the shared container follows the group this process was actually
+/// signed for. Feather and other re-signers replace the unsigned binary's
+/// entitlements with the provisioning profile's. A remapped Kyro group still
+/// works; a profile that authorizes no Kyro group cannot be repaired in the app.
+enum KyroWidgetContainer {
+    static let canonical = "group.com.cubbiestream.kyro"
+    static let entitlementKey = "com.apple.security.application-groups"
+
+    static func isKyroGroup(_ value: String) -> Bool {
+        guard value == canonical || value.contains("com.cubbiestream.kyro") else { return false }
+        guard value.hasPrefix("group."), (12...160).contains(value.count), !value.contains("..") else { return false }
+        return value.unicodeScalars.allSatisfy { groupID.contains($0) }
+    }
+
+    /// Groups to try, canonical first. `signature` is nil when the binary has
+    /// no code signature to read; an empty array means it was signed without
+    /// a Kyro App Group.
+    static func candidateGroups(profile: [String], signature: [String]?) -> [String] {
+        let profileGroups = unique(profile.filter(isKyroGroup))
+        let alternates: [String]
+        if let signature {
+            let signed = unique(signature.filter(isKyroGroup))
+            if signed.isEmpty { alternates = [] }
+            else if profileGroups.isEmpty { alternates = signed }
+            else { alternates = signed.filter { profileGroups.contains($0) } }
+        } else {
+            alternates = profileGroups
+        }
+        return unique([canonical] + alternates)
+    }
+
+    static func groups(inProvisioningProfile data: Data) -> [String] {
+        guard let plist = plistDictionary(in: data),
+              let entitlements = plist["Entitlements"] as? [String: Any] else { return [] }
+        return groupValues(entitlements[entitlementKey]).filter(isKyroGroup)
+    }
+
+    static func groups(inEntitlementsBlob data: Data) -> [String] {
+        if let plist = plistDictionary(in: data), !plist.isEmpty {
+            let values = groupValues(plist[entitlementKey])
+            if !values.isEmpty || plist[entitlementKey] != nil { return values.filter(isKyroGroup) }
+        }
+        return utf8Groups(in: data).filter(isKyroGroup)
+    }
+
+    /// Nil when the executable has no code signature. Empty when it is signed
+    /// without a Kyro App Group.
+    static func signedEntitlementGroups(at url: URL) -> [String]? {
+        guard let blob = entitlementsBlob(at: url) else { return nil }
+        return groups(inEntitlementsBlob: blob)
+    }
+
+    static func entitlementsBlob(inExecutable data: Data) -> Data? {
+        guard let range = entitlementsRange(in: data) else { return nil }
+        return data.subdata(in: range)
+    }
+
+    private static let groupID = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+
+    private static func unique(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0).inserted }
+    }
+
+    private static func groupValues(_ raw: Any?) -> [String] {
+        if let list = raw as? [String] { return list }
+        if let list = raw as? [Any] { return list.compactMap { $0 as? String } }
+        if let one = raw as? String { return [one] }
+        return []
+    }
+
+    private static func plistDictionary(in data: Data) -> [String: Any]? {
+        guard let start = data.range(of: Data("<plist".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex) else { return nil }
+        let slice = data.subdata(in: start.lowerBound..<end.upperBound)
+        return try? PropertyListSerialization.propertyList(from: slice, options: [], format: nil) as? [String: Any]
+    }
+
+    private static func utf8Groups(in data: Data) -> [String] {
+        let bytes = [UInt8](data)
+        let prefix = Array("group.".utf8)
+        var found: [String] = []
+        var index = 0
+        while index + prefix.count < bytes.count {
+            if Array(bytes[index..<index + prefix.count]) == prefix {
+                var end = index + prefix.count
+                while end < bytes.count, let scalar = UnicodeScalar(UInt32(bytes[end])), groupID.contains(scalar) { end += 1 }
+                if end - index <= 160, let text = String(bytes: bytes[index..<end], encoding: .utf8) { found.append(text) }
+                index = max(end, index + 1)
+            } else { index += 1 }
+        }
+        return found
+    }
+
+    private static func entitlementsBlob(at url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let magicData = try? handle.read(upToCount: 4), magicData.count == 4, let magic = u32(magicData, 0) else { return nil }
+        let slice: UInt64
+        if magic == 0xBEBAFECA {
+            guard let countData = try? handle.read(upToCount: 4), countData.count == 4,
+                  let count = u32BE(countData, 0), count > 0, count < 8,
+                  let fat = try? handle.read(upToCount: Int(count) * 20), fat.count == Int(count) * 20 else { return nil }
+            var chosen: UInt32?
+            for index in 0..<Int(count) {
+                let cpu = u32BE(fat, index * 20) ?? 0
+                let offset = u32BE(fat, index * 20 + 8) ?? 0
+                if cpu == 0x0100000C { chosen = offset; break }
+                if chosen == nil { chosen = offset }
+            }
+            guard let chosen else { return nil }
+            slice = UInt64(chosen)
+        } else if magic == 0xFEEDFACF {
+            slice = 0
+        } else { return nil }
+        try? handle.seek(toOffset: slice)
+        guard let mach = try? handle.read(upToCount: 32), mach.count == 32, u32(mach, 0) == 0xFEEDFACF,
+              let ncmds = u32(mach, 16), let sizeofcmds = u32(mach, 20),
+              ncmds < 512, sizeofcmds < 262_144, sizeofcmds >= 8,
+              let commands = try? handle.read(upToCount: Int(sizeofcmds)), commands.count == Int(sizeofcmds) else { return nil }
+        var cursor = 0
+        var dataoff: UInt32?
+        var datasize: UInt32?
+        for _ in 0..<ncmds {
+            guard let cmd = u32(commands, cursor), let cmdsize = u32(commands, cursor + 4), cmdsize >= 8,
+                  cursor + Int(cmdsize) <= commands.count else { return nil }
+            if cmd == 0x1D, cmdsize >= 16 {
+                dataoff = u32(commands, cursor + 8)
+                datasize = u32(commands, cursor + 12)
+                break
+            }
+            cursor += Int(cmdsize)
+        }
+        guard let dataoff, let datasize, datasize >= 12, datasize < 8_000_000 else { return nil }
+        try? handle.seek(toOffset: slice + UInt64(dataoff))
+        guard let superHeader = try? handle.read(upToCount: 12), superHeader.count == 12,
+              u32BE(superHeader, 0) == 0xFADE0CC0, let count = u32BE(superHeader, 8), count > 0, count < 32,
+              let index = try? handle.read(upToCount: Int(count) * 8), index.count == Int(count) * 8 else { return nil }
+        var blobOffset: UInt32?
+        for slot in [5, 7] {
+            for entry in 0..<Int(count) {
+                if u32BE(index, entry * 8) == UInt32(slot) {
+                    blobOffset = u32BE(index, entry * 8 + 4)
+                    break
+                }
+            }
+            if blobOffset != nil { break }
+        }
+        guard let blobOffset, blobOffset >= 12, blobOffset < datasize else { return nil }
+        try? handle.seek(toOffset: slice + UInt64(dataoff) + UInt64(blobOffset))
+        guard let blobHeader = try? handle.read(upToCount: 8), blobHeader.count == 8,
+              let length = u32BE(blobHeader, 4), length >= 8, length <= 65_536, length <= datasize - blobOffset else { return nil }
+        let rest = Int(length) - 8
+        let payload = rest > 0 ? ((try? handle.read(upToCount: rest)) ?? Data()) : Data()
+        guard payload.count == rest else { return nil }
+        return blobHeader + payload
+    }
+
+    private static func entitlementsRange(in data: Data) -> Range<Int>? {
+        guard let blob = signedBlobRange(in: data) else { return nil }
+        return blob
+    }
+
+    private static func signedBlobRange(in data: Data) -> Range<Int>? {
+        let slice: Int
+        if u32(data, 0) == 0xBEBAFECA {
+            guard let count = u32BE(data, 4), count > 0, count < 8 else { return nil }
+            var chosen: Int?
+            for index in 0..<Int(count) {
+                let base = 8 + index * 20
+                let cpu = u32BE(data, base) ?? 0
+                let offset = Int(u32BE(data, base + 8) ?? 0)
+                if cpu == 0x0100000C { chosen = offset; break }
+                if chosen == nil { chosen = offset }
+            }
+            guard let chosen else { return nil }
+            slice = chosen
+        } else if u32(data, 0) == 0xFEEDFACF {
+            slice = 0
+        } else { return nil }
+        guard u32(data, slice) == 0xFEEDFACF, let ncmds = u32(data, slice + 16), let sizeofcmds = u32(data, slice + 20),
+              ncmds < 512, sizeofcmds < 262_144 else { return nil }
+        var cursor = slice + 32
+        let end = cursor + Int(sizeofcmds)
+        guard end <= data.count else { return nil }
+        var dataoff: Int?
+        var datasize: Int?
+        for _ in 0..<ncmds {
+            guard let cmd = u32(data, cursor), let cmdsize = u32(data, cursor + 4), cmdsize >= 8,
+                  cursor + Int(cmdsize) <= end else { return nil }
+            if cmd == 0x1D, cmdsize >= 16 {
+                dataoff = Int(u32(data, cursor + 8) ?? 0)
+                datasize = Int(u32(data, cursor + 12) ?? 0)
+                break
+            }
+            cursor += Int(cmdsize)
+        }
+        guard let dataoff, let datasize, datasize >= 12, slice + dataoff + datasize <= data.count else { return nil }
+        let start = slice + dataoff
+        guard u32BE(data, start) == 0xFADE0CC0, let count = u32BE(data, start + 8), count > 0, count < 32,
+              start + 12 + Int(count) * 8 <= data.count else { return nil }
+        var blobOffset: Int?
+        for slot in [5, 7] {
+            for entry in 0..<Int(count) {
+                if u32BE(data, start + 12 + entry * 8) == UInt32(slot) {
+                    blobOffset = Int(u32BE(data, start + 12 + entry * 8 + 4) ?? 0)
+                    break
+                }
+            }
+            if blobOffset != nil { break }
+        }
+        guard let blobOffset, blobOffset >= 12, blobOffset < datasize else { return nil }
+        let blob = start + blobOffset
+        guard let length = u32BE(data, blob + 4), length >= 8, blob + Int(length) <= start + datasize else { return nil }
+        return blob..<blob + Int(length)
+    }
+
+    private static func u32(_ data: Data, _ offset: Int) -> UInt32? {
+        guard offset >= 0, offset + 4 <= data.count else { return nil }
+        return data.subdata(in: offset..<offset + 4).reversed().reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    }
+
+    private static func u32BE(_ data: Data, _ offset: Int) -> UInt32? {
+        guard offset >= 0, offset + 4 <= data.count else { return nil }
+        return data.subdata(in: offset..<offset + 4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
     }
 }
 
@@ -186,7 +426,7 @@ struct KyroWidgetSnapshot: Codable, Equatable {
     var recent: [Item] = []
     var week: Week?
 
-    static let group = "group.com.cubbiestream.kyro"
+    static let group = KyroWidgetContainer.canonical
     static let life: TimeInterval = 6 * 3600
     static let minimumPublishInterval: TimeInterval = 60
     static let minimumReloadInterval: TimeInterval = 15 * 60
@@ -228,7 +468,20 @@ struct KyroWidgetSnapshot: Codable, Equatable {
     }
 
     #if os(iOS)
-    static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) }
+    /// The first Kyro App Group this process can actually open. Nil when
+    /// signing removed the entitlement; that is not treated as success.
+    static var container: URL? = {
+        let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision")
+            .flatMap { try? Data(contentsOf: $0, options: [.mappedIfSafe]) }
+        let profileGroups = profile.map(KyroWidgetContainer.groups(inProvisioningProfile:)) ?? []
+        let signature = Bundle.main.executableURL.flatMap(KyroWidgetContainer.signedEntitlementGroups(at:))
+        for group in KyroWidgetContainer.candidateGroups(profile: profileGroups, signature: signature) {
+            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
+                return url
+            }
+        }
+        return nil
+    }()
     #endif
 }
 #endif
