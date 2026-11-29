@@ -234,7 +234,7 @@ enum KyroBuild135HostChecks {
         let hub = try source("Podcasts/KyroPodcastSettingsHub.swift")
         check(hub.contains("PodcastOPML.write(library.shows)") && hub.contains("library.importFeeds(feeds)"),
               "OPML import and export stay")
-        check(browser.contains("case discover = \"Discover\", library = \"Library\", upNext = \"Up Next\"") && browser.contains("KyroPodcastSectionBar(selection: $browsing.section)"),
+        check(browser.contains("case library = \"Library\", discover = \"Discover\", upNext = \"Up Next\"") && browser.contains("KyroPodcastSectionBar(selection: $browsing.section)"),
               "the dedicated Podcasts page has Discover and Library")
         check(browser.contains("KyroRadioPageNowPlayingBar()"), "the pushed page keeps the mini-player")
     }

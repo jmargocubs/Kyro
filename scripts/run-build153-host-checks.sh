@@ -5,7 +5,7 @@ output=$(mktemp -d /private/tmp/kyro-build153-checks.XXXXXX)
 root=iosApp/iosApp/Kyro
 xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_PODCAST_HOST_TESTS -D KYRO_BUILD153_PODCAST -parse-as-library \
   -o "$output/discover" iosApp/Tests/KyroBuild153HostChecks.swift \
-  "$root"/Podcasts/KyroPodcast{Activity,History,Feed,Network,Library,Charts,Catalog,Playlists,EpisodeText,Automation,AudioDSP,AudioTap,Skipping,Recommendations,RecommendationCatalog,RecommendationService}.swift \
+  "$root"/Podcasts/KyroPodcast{Activity,History,Feed,Network,Library,Charts,Catalog,Playlists,EpisodeText,Automation,AudioDSP,AudioTap,Skipping,Recommendations,RecommendationCatalog,RecommendationService,LibraryLayout}.swift \
   "$root"/Radio/KyroRadio{PlayerTheme,Models,PlaybackMachine}.swift \
   "$root"/Radio/KyroIPTVMusicClassifier.swift "$root"/Settings/Backup/SettingsBackupCore.swift
 "$output/discover" "$output"

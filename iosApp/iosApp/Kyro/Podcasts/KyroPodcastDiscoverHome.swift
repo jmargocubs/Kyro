@@ -1104,6 +1104,8 @@ struct KyroPodcastLibraryHome: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 18) {
+            // Build 153: Recently Listened and Most Listened Shows, customizable.
+            KyroPodcastLibraryPersonalSections()
             shortcuts
             if library.isRefreshing { ProgressView("Refreshing feeds…").tint(.white).padding(.horizontal, 20) }
             if let message { Text(message).font(.footnote).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20) }
@@ -1385,7 +1387,7 @@ struct KyroPodcastLibraryPage: View {
 }
 
 /// Grid artwork that fills its column at any width.
-private struct KyroPodcastGridArtwork: View {
+struct KyroPodcastGridArtwork: View {
     let url: URL?
     @Environment(\.displayScale) private var scale
 

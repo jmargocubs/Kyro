@@ -394,6 +394,7 @@ struct KyroPodcastAppearanceSettingsSections: View {
     var body: some View {
         KyroAudioThemeSection(selection: library.preferences.theme, kind: .cassette,
                               identifierPrefix: "kyroPodcastTheme", select: library.selectTheme)
+        KyroPodcastLibraryLayoutSettingsSection()
         Section("Discover") {
             NavigationLink("Customize Discover") { KyroPodcastCustomizeDiscover() }
             NavigationLink { KyroPodcastRegionPicker() } label: {

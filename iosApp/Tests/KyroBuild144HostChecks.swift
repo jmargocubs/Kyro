@@ -335,7 +335,7 @@ enum KyroBuild144HostChecks {
         let actions = browser.components(separatedBy: "private var actions: some View").last?.components(separatedBy: "\n    }\n").first ?? ""
         check(!actions.contains("magnifyingglass") && actions.contains("showSettings = true"),  // Build 145: Customize Discover lives in Podcast Settings
               "one podcast search (Discover's field); the header keeps settings only")
-        check(browser.contains("case discover = \"Discover\", library = \"Library\", upNext = \"Up Next\""), "three sections unchanged")
+        check(browser.contains("case library = \"Library\", discover = \"Discover\", upNext = \"Up Next\""), "three sections unchanged")
         let discover = try source("Kyro/Podcasts/KyroPodcastDiscoverHome.swift")
         check(discover.contains("ForEach(automation.discover.visible)") && discover.contains("if needsTopChart { await charts.loadTop() }"),
               "hidden Discover sections are never built or loaded")

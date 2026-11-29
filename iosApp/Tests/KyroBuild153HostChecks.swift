@@ -99,6 +99,78 @@ enum KyroBuild153PodcastChecks {
         let catalogSource = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastRecommendationCatalog.swift")
         check(!catalogSource.contains("subscription") || catalogSource.contains("never shows"), "catalogue receives only genres")
 
+        // MARK: Library-first Podcasts
+
+        func entry(_ showID: String, _ n: Int) -> PodcastEntry {
+            let episode = PodcastEpisode(id: "\(showID):\(n)", showID: showID, guid: nil, title: "E\(n)", summary: "",
+                                         media: URL(string: "https://example.com/\(showID)/\(n).mp3")!, published: nil,
+                                         duration: 600, artwork: nil, season: nil, number: nil, explicit: false)
+            return PodcastEntry(episode, show: show(showID, ["Comedy"]))
+        }
+        // History is newest first.
+        let history = [entry("a", 9), entry("b", 8), entry("a", 7), entry("c", 6), entry("gone", 5), entry("d", 4),
+                       entry("e", 3), entry("f", 2), entry("g", 1), entry("h", 0), entry("i", 0)]
+        let available: Set<String> = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "never"]
+        let recent = PodcastLibraryShelves.recent(history: history, available: available)
+        check(recent == ["a", "b", "c", "d", "e", "f", "g", "h"], "recent: newest first, deduplicated, up to eight")
+        check(!recent.contains("gone") && !recent.contains("never"), "only listened shows Kyro can open; nothing invented")
+        check(PodcastLibraryShelves.recent(history: Array(history.prefix(2)), available: available) == ["a", "b"],
+              "fewer than eight: only what was listened")
+        let measured = [(id: "c", seconds: 9_000.0), (id: "a", seconds: 3_000.0), (id: "never", seconds: 30.0), (id: "gone", seconds: 99_000.0)]
+        let most = PodcastLibraryShelves.mostListened(measured: measured, history: history, available: available)
+        check(most.prefix(2) == ["c", "a"], "measured listening time ranks first")
+        check(most.count == 5 && !most.contains("never") && !most.contains("gone"), "under a minute or unavailable is excluded")
+        check(most[2] == "b", "history fills remaining places, most recent first on ties")
+        check(PodcastLibraryShelves.mostListened(measured: [], history: [], available: available).isEmpty,
+              "no listening means no Most Listened shows, never arbitrary subscriptions")
+        let counts = PodcastLibraryShelves.newCounts([entry("a", 1), entry("a", 2), entry("b", 1)])
+        check(counts == ["a": 2, "b": 1], "new-episode counts per show")
+        check(PodcastLibraryShelves.headline(categories: ["Comedy", "Comedy Interviews"], episodes: 695) == "Comedy · 695 Episodes"
+              && PodcastLibraryShelves.headline(categories: nil, episodes: 1) == "1 Episode", "show headline")
+
+        var layout = PodcastLibraryLayout()
+        check(layout.visible == [.recent, .mostListened], "default layout")
+        layout.move(.mostListened, by: -1); layout.hidden = [.recent]
+        check(layout.order == [.mostListened, .recent] && layout.visible == [.mostListened], "reorder and hide")
+        let restoredLayout = PodcastLibraryLayout(backup: layout.backupValue)
+        check(restoredLayout == layout && !SettingsBackupSafety.isSuspiciousValue(layout.backupValue), "layout backup round-trip")
+        check(PodcastLibraryLayout(backup: .record(["order": .string("recent,bogus")])) == nil, "unknown section rejected")
+        let tolerant = try JSONDecoder().decode(PodcastLibraryLayout.self, from: Data(#"{"order":["mostListened","mostListened"]}"#.utf8))
+        check(tolerant.order == [.mostListened, .recent], "stored order normalized")
+        check(!SettingsBackupSafety.isSensitiveName("podcasts.libraryLayout"), "backup id allowed")
+
+        let mine = show("mine", ["Comedy"])
+        let relatedPool = [candidate("r1", .comedy), candidate("r2", .news), candidate("r1", .comedy),
+                           PodcastRecommendationCandidate(id: "self", title: "Mine mine", publisher: "", provider: nil, feed: mine.feed,
+                                                          artwork: nil, categories: [.comedy], latest: nil)]
+        let related = PodcastLibraryShelves.related(pool: relatedPool, show: mine, subscribed: [], dismissed: [])
+        check(related.map(\.id) == ["r1"], "More Like This: shared genre, unique, never the same show")
+        check(PodcastLibraryShelves.related(pool: relatedPool, show: show("x", nil), subscribed: [], dismissed: []).isEmpty,
+              "no genre, no tab")
+
+        // Episode artwork from the feed.
+        let rss = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:media="http://search.yahoo.com/mrss/" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+        <channel><title>Show</title><itunes:image href="https://cdn.example.com/show.jpg"/>
+        <item><title>A</title><guid>a</guid><enclosure url="https://cdn.example.com/a.mp3" type="audio/mpeg"/>
+          <media:thumbnail url="https://cdn.example.com/a-thumb.jpg"/><itunes:image href="https://cdn.example.com/a.jpg"/></item>
+        <item><title>B</title><guid>b</guid><enclosure url="https://cdn.example.com/b.mp3" type="audio/mpeg"/>
+          <podcast:images srcset="https://cdn.example.com/b-300.jpg 300w, https://cdn.example.com/b-1500.jpg 1500w"/></item>
+        <item><title>C</title><guid>c</guid><enclosure url="https://cdn.example.com/c.mp3" type="audio/mpeg"/>
+          <media:group><media:content url="https://cdn.example.com/c.mp4" type="video/mp4"/><media:content url="https://cdn.example.com/c.jpg" medium="image"/></media:group></item>
+        <item><title>D</title><guid>d</guid><enclosure url="https://cdn.example.com/d.mp3" type="audio/mpeg"/>
+          <media:thumbnail url="javascript:alert(1)"/></item>
+        </channel></rss>
+        """
+        let parsed = try PodcastFeed.parse(Data(rss.utf8), at: URL(string: "https://feeds.example.com/s.xml")!, showID: "s")
+        let art = parsed.episodes.map { $0.artwork?.absoluteString }
+        check(art == ["https://cdn.example.com/a.jpg", "https://cdn.example.com/b-1500.jpg", "https://cdn.example.com/c.jpg", nil],
+              "itunes:image wins, podcast:images largest, media:group image, unsafe scheme ignored")
+        let reparsed = try PodcastFeed.parse(Data(rss.utf8), at: URL(string: "https://feeds.example.com/s.xml")!, showID: "s")
+        check(parsed.episodes.map(\.id) == reparsed.episodes.map(\.id), "episode IDs are stable")
+        check(PodcastFeedCache.notesFormat == 3, "older caches refetch once to pick up episode artwork")
+
         print("Build 153 Discover: \(passed) recommendation, catalogue and stability checks passed.")
     }
 }

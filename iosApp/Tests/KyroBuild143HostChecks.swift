@@ -210,7 +210,7 @@ enum KyroBuild143HostChecks {
         let modern = try source("Podcasts/KyroModernPlayers.swift")
         let turntable = try source("Radio/KyroRadioTurntable.swift")
 
-        check(browser.contains("case discover = \"Discover\", library = \"Library\", upNext = \"Up Next\"")
+        check(browser.contains("case library = \"Library\", discover = \"Discover\", upNext = \"Up Next\"")
               && !browser.contains("playlists = \"Playlists\""), "exactly three Podcast sections")
         check(discover.contains("case .playlists: KyroPodcastPlaylistsHome()")
               && discover.contains("static let shortcuts: [Shelf] = [.latest, .continueListening, .downloads, .saved, .playlists, .history, .statistics]"),

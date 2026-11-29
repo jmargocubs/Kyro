@@ -166,6 +166,8 @@ private final class PodcastXML: NSObject, XMLParserDelegate {
     private var fields: [String: String] = [:]
     private var media: URL?
     private var episodeArtwork: URL?
+    /// Build 153: the best episode image so far; lower rank wins.
+    private var episodeArtworkRank = Int.max
     private var chapters: URL?
     private let date = DateFormatter()
     private let isoDate = ISO8601DateFormatter()
@@ -203,7 +205,7 @@ private final class PodcastXML: NSObject, XMLParserDelegate {
         }
         if name == "channel", stack.count == 2 { foundChannel = true }
         if name == "item", stack.count == 3 {
-            fields = [:]; media = nil; episodeArtwork = nil; chapters = nil
+            fields = [:]; media = nil; episodeArtwork = nil; episodeArtworkRank = .max; chapters = nil
         }
         let parent = stack.dropLast().last?.name
         if stack.count == 4, parent == "item" {
@@ -212,9 +214,17 @@ private final class PodcastXML: NSObject, XMLParserDelegate {
                    $0 == "application/ogg" || $0 == "video/mp4" }) != false {
                 media = PodcastAddress.url(attributes["url"], relativeTo: base)
             }
-            if name == "itunes:image" { episodeArtwork = PodcastAddress.url(attributes["href"], relativeTo: base) }
+            if name == "itunes:image" { offerArtwork(attributes["href"], rank: 0) }
+            if name == "podcast:images" { offerArtwork(Self.largestSource(attributes["srcset"]), rank: 1) }
             if name == "podcast:chapters", attributes["type"] == nil || attributes["type"] == "application/json+chapters" {
                 chapters = PodcastAddress.url(attributes["url"], relativeTo: base)
+            }
+        }
+        // Build 153: Media RSS images, directly in the item or in a media:group.
+        if let item = stack.lastIndex(where: { $0.name == "item" }), item == 2, stack.count == 4 || (stack.count == 5 && parent == "media:group") {
+            if name == "media:thumbnail" { offerArtwork(attributes["url"], rank: 2) }
+            if name == "media:content", attributes["medium"] == "image" || attributes["type"]?.hasPrefix("image/") == true {
+                offerArtwork(attributes["url"], rank: 3)
             }
         }
         if stack.count == 3, parent == "channel", name == "itunes:image" {
@@ -257,6 +267,27 @@ private final class PodcastXML: NSObject, XMLParserDelegate {
         } else if stack.count > 3, !text.isEmpty {
             append(" " + text)
         }
+    }
+
+    /// Keeps the highest-priority valid web image for the current episode:
+    /// itunes:image, then podcast:images, media:thumbnail, image media:content.
+    private func offerArtwork(_ raw: String?, rank: Int) {
+        guard rank < episodeArtworkRank, let url = PodcastAddress.url(raw, relativeTo: base),
+              url.scheme == "https" || url.scheme == "http" else { return }
+        episodeArtwork = url
+        episodeArtworkRank = rank
+    }
+
+    /// The widest image in a Podcasting 2.0 `srcset` ("a.jpg 1500w, b.jpg 300w").
+    static func largestSource(_ srcset: String?) -> String? {
+        guard let srcset else { return nil }
+        let candidates = srcset.split(separator: ",").compactMap { part -> (String, Int)? in
+            let pieces = part.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard let url = pieces.first, !url.isEmpty else { return nil }
+            let width = pieces.dropFirst().first.flatMap { Int($0.dropLast()) } ?? 0
+            return (url, width)
+        }
+        return candidates.max { $0.1 < $1.1 }?.0
     }
 
     private func addCategory(_ value: String?) {
