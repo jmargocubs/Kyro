@@ -36,6 +36,8 @@ enum KyroRadioStationPresentation {
     /// A display title without provider prefixes, region tags or quality tags.
     static func title(_ station: KyroRadioStation?) -> String {
         guard let station else { return "" }
+        // Build 159: custom sources show the station's name without the call sign and frequency tail.
+        if station.customSourceID != nil { return KyroRadioStationName(station.name).title }
         return cleanName(station.name, collection: station.iptv?.collection)
     }
 

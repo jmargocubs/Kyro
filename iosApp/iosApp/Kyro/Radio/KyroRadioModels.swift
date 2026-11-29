@@ -45,6 +45,8 @@ struct KyroRadioStation: Codable, Hashable, Identifiable, Sendable {
     var customSourceName: String? = nil
     var customGuideID: String? = nil
     var customGroup: String? = nil
+    /// Build 159: city from the provider's own directory (iHeartRadio), when matched by station ID.
+    var customCity: String? = nil
     var streamHeaders: [String: String]? = nil
 
     /// Longest name, tag or place Kyro keeps from a directory row.
@@ -115,7 +117,13 @@ struct KyroRadioStation: Codable, Hashable, Identifiable, Sendable {
     }
 
     var location: String {
-        if let customSourceName { return customSourceName }
+        if let customSourceName {
+            // Build 159: call sign and frequency once, then the provider's market.
+            let name = KyroRadioStationName(self.name)
+            let place = [customCity, state.isEmpty ? nil : state].compactMap { $0 }.joined(separator: ", ")
+            let parts = [name.detail, place.isEmpty ? nil : place].compactMap { $0 }
+            return parts.isEmpty ? customSourceName : parts.joined(separator: " · ")
+        }
         if let iptv { return [iptv.collection.title, iptv.providerName].filter { !$0.isEmpty }.joined(separator: " · ") }
         let parts = [state, country.isEmpty ? countryCode : country].filter { !$0.isEmpty }
         return parts.joined(separator: ", ")
@@ -358,12 +366,19 @@ struct KyroRadioTrack: Equatable, Sendable {
         case timedMetadata
         /// The provider's programme guide naming one song for a few minutes.
         case guide
+        /// Build 159: the station provider's own now-playing service
+        /// (iHeartRadio live metadata, Gracenote-matched).
+        case provider
+        /// Build 159: opt-in audio recognition (ShazamKit) on the playing audio.
+        case recognized
 
         var title: String {
             switch self {
             case .icy: "Stream metadata (ICY)"
             case .timedMetadata: "Stream metadata (ID3)"
             case .guide: "Programme guide"
+            case .provider: "Station’s now-playing service"
+            case .recognized: "Identified by Shazam"
             }
         }
     }
@@ -372,6 +387,10 @@ struct KyroRadioTrack: Equatable, Sendable {
     let artist: String?
     var album: String? = nil
     var source: Source = .icy
+    /// Build 159: artwork the source itself supplied (provider or Shazam).
+    var artworkURL: URL? = nil
+    /// Build 159: the value as received, before provider branding was removed (diagnostics only).
+    var raw: String? = nil
 
     init(title: String, artist: String?, album: String? = nil, source: Source = .icy) {
         self.title = title
@@ -409,8 +428,14 @@ enum KyroRadioTrackParser {
     /// their fields; one marked as a spot other than music (`song_spot` not
     /// "M") is not a song.
     static func icy(_ raw: String?, stationName: String) -> KyroRadioTrack? {
-        let value = clean(raw)
-        guard !value.isEmpty else { return nil }
+        let original = clean(raw)
+        guard !original.isEmpty else { return nil }
+        var parsed = icyValue(KyroRadioTitleCleanup.clean(original, stationCodes: true), stationName: stationName)
+        if parsed?.title != nil, KyroRadioTitleCleanup.clean(original, stationCodes: true) != original { parsed?.raw = original }
+        return parsed
+    }
+
+    private static func icyValue(_ value: String, stationName: String) -> KyroRadioTrack? {
         switch tagged(value, stationName: stationName) {
         case .song(let track): return track
         case .notSong: return nil
@@ -465,7 +490,8 @@ enum KyroRadioTrackParser {
     /// "Artist - Title" on its own is split like ICY.
     static func timed(title: String?, artist: String?, album: String?, stationName: String) -> KyroRadioTrack? {
         let names = [stationName]
-        let title = clean(title)
+        // Build 159: a trailing web address is provider branding, not part of the title.
+        let title = KyroRadioTitleCleanup.clean(clean(title))
         guard acceptable(title, names: names) else { return nil }
         let artist = clean(artist)
         let album = clean(album)
@@ -550,4 +576,104 @@ enum KyroRadioTrackParser {
             .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
     }
 }
+// MARK: - Song title cleanup
+
+/// Removes provider branding appended to a song title, keeping the raw value
+/// for diagnostics: "The Christmas Song | stupidpotato.com" → "The Christmas
+/// Song"; "Jason Aldean - Anytime Soon - GIX" → "Jason Aldean - Anytime Soon".
+/// Only a trailing web address is removed anywhere. A short all-capitals code
+/// that isn't a musical term is removed only from a full "Artist - Title - CODE"
+/// line, so "AC/DC - TNT" and "ABBA - SOS" keep their titles.
+enum KyroRadioTitleCleanup {
+    static let keepCodes: Set<String> = ["LIVE", "EDIT", "MIX", "REMIX", "DEMO", "RADIO", "VIP", "OST", "UK", "US", "USA",
+                                         "II", "III", "IV", "XL", "DJ", "MC", "EP", "LP", "BBC", "ABC", "TLC", "SOS",
+                                         "AC", "DC", "OK", "NYC", "LA", "RMX", "INTRO", "OUTRO", "CLEAN", "TNT", "YMCA", "MMMBOP"]
+    private static let domain = try! NSRegularExpression(
+        pattern: #"\s*(?:[|•–—-]|\()\s*(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|fm|am|radio|live|music|info|co|us|uk|ca|de|nl|io|tv|stream)(?:/\S*)?\)?\s*$"#,
+        options: [.caseInsensitive])
+    private static let code = try! NSRegularExpression(pattern: #"\s+-\s+([A-Z0-9]{2,5})\s*$"#)
+
+    static func clean(_ title: String, stationCodes: Bool = false) -> String {
+        var text = title
+        for _ in 0..<2 {
+            let range = NSRange(text.startIndex..., in: text)
+            if let match = domain.firstMatch(in: text, range: range), let whole = Range(match.range, in: text) {
+                let rest = String(text[..<whole.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if rest.count >= 2 { text = rest; continue }
+            }
+            if stationCodes, let match = code.firstMatch(in: text, range: range), let token = Range(match.range(at: 1), in: text),
+               let whole = Range(match.range, in: text), !keepCodes.contains(String(text[token])),
+               text[token].contains(where: \.isLetter) {
+                let rest = String(text[..<whole.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if rest.contains(" - ") || rest.contains(" – ") { text = rest; continue }
+            }
+            break
+        }
+        return text
+    }
+}
+
+// MARK: - Station names
+
+/// A provider station name split into what Radio shows once each:
+/// "100 FM The Pike (WWFX-FM) · 100.1 FM" → title "100 FM The Pike",
+/// call sign "WWFX-FM", frequency "100.1 FM". Only the trailing "(CALL)" and
+/// "· frequency" parts that iHeart-style playlists write are removed; anything
+/// else stays in the title.
+struct KyroRadioStationName: Equatable, Sendable {
+    let title: String
+    let callSign: String?
+    /// "100.1 FM", "1020 AM", "100.3 HD2".
+    let frequency: String?
+
+    private static let frequencyTail = try! NSRegularExpression(
+        pattern: #"\s*·\s*(\d{2,4}(?:\.\d)?)\s*(FM|AM|HD\d)\s*$"#, options: [.caseInsensitive])
+    private static let callTail = try! NSRegularExpression(
+        pattern: #"\s*\(([A-Z][A-Z0-9]{2,6}(?:-(?:FM|AM|HD\d|LP|FL|DB|TV))?)\)\s*$"#)
+    private static let inlineCall = try! NSRegularExpression(
+        pattern: #"\b([KW][A-Z]{2,3}-(?:FM|AM))\b"#)
+
+    init(_ raw: String) {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var frequency: String?
+        if let match = Self.frequencyTail.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let number = Range(match.range(at: 1), in: text), let band = Range(match.range(at: 2), in: text),
+           let whole = Range(match.range, in: text) {
+            frequency = "\(text[number]) \(text[band].uppercased())"
+            text.removeSubrange(whole)
+        }
+        var callSign: String?
+        if let match = Self.callTail.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let sign = Range(match.range(at: 1), in: text), let whole = Range(match.range, in: text) {
+            callSign = String(text[sign])
+            text.removeSubrange(whole)
+        } else if let match = Self.inlineCall.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let sign = Range(match.range(at: 1), in: text) {
+            // "100.1 KGBA-FM": the call sign is the name; keep it in the title, show it once.
+            callSign = String(text[sign])
+        }
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        title = cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+        self.callSign = callSign
+        self.frequency = frequency
+    }
+
+    /// Call sign and frequency once each, leaving out what the title already says.
+    var detail: String? {
+        var parts: [String] = []
+        if let callSign, !title.localizedCaseInsensitiveContains(callSign) { parts.append(callSign) }
+        if let frequency {
+            let number = frequency.split(separator: " ").first.map(String.init) ?? frequency
+            if !title.contains(number) { parts.append(frequency) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Frequency in kHz-comparable form for sorting: FM before AM, low to high.
+    var sortKey: Double? {
+        guard let frequency, let number = Double(frequency.split(separator: " ").first ?? "") else { return nil }
+        return frequency.uppercased().hasSuffix("AM") ? 10_000 + number : number
+    }
+}
+
 #endif

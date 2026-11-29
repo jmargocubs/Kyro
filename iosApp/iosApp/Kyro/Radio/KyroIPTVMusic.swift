@@ -405,23 +405,6 @@ final class KyroIPTVMusicSearch {
     }
 }
 
-/// Where Radio's search looks.
-enum KyroRadioSearchScope: Hashable {
-    case all, internetRadio, collection(KyroMusicCollection)
-
-    var title: String {
-        switch self {
-        case .all: "All Sources"
-        case .internetRadio: "Internet Radio"
-        case .collection(let collection): collection.title
-        }
-    }
-
-    var includesInternetRadio: Bool { self == .all || self == .internetRadio }
-    var includesIPTV: Bool { self != .internetRadio }
-    var collection: KyroMusicCollection? { if case .collection(let collection) = self { collection } else { nil } }
-}
-
 // MARK: - Artwork
 
 /// One artwork container for every Radio source: logos of any shape are
@@ -478,11 +461,15 @@ struct KyroRadioSourceArtwork: View {
 struct KyroRadioSourcesShelf: View {
     let openInternetRadio: () -> Void
     let openCollection: (KyroMusicCollection) -> Void
+    /// Build 159: custom M3U sources (iHeartRadio and others) are cards here too.
+    var openCustom: (UUID) -> Void = { _ in }
     private let library = KyroIPTVMusicLibrary.shared
+    private let custom = KyroRadioCustomSources.shared
 
     var body: some View {
         let collections = library.availableCollections
-        if collections.isEmpty, library.isBuilding {
+        let sources = custom.sources.filter(\.enabled)
+        if collections.isEmpty, sources.isEmpty, library.isBuilding {
             // Build 140: the first classification of a large catalog takes a moment.
             HStack(spacing: 10) {
                 ProgressView()
@@ -492,17 +479,23 @@ struct KyroRadioSourcesShelf: View {
             .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
-        } else if !collections.isEmpty {
+        } else if !collections.isEmpty || !sources.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                KyroAudioShelfHeader(title: "Music Sources", caption: "Internet Radio and your IPTV providers")
+                KyroAudioShelfHeader(title: "Music Sources", caption: collections.isEmpty ? "Internet Radio and your Radio sources"
+                                     : "Internet Radio, your Radio sources and IPTV providers")
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 12) {
-                        tile(title: "Internet Radio", subtitle: "Radio Browser", collection: nil, action: openInternetRadio)
+                        tile(title: "Internet Radio", subtitle: "Radio Browser", brand: .internetRadio, action: openInternetRadio)
+                        ForEach(sources) { source in
+                            let count = custom.stationsBySource[source.id]?.count ?? 0
+                            tile(title: source.name, subtitle: count > 0 ? "\(count.formatted()) stations" : "Not loaded yet",
+                                 brand: source.brand) { openCustom(source.id) }
+                        }
                         ForEach(collections) { collection in
                             let count = library.count(collection)
                             tile(title: collection.title,
                                  subtitle: "\(KyroIPTVMusicCounts.label(count)) · \(library.providerNames(collection).joined(separator: ", "))",
-                                 collection: collection) { openCollection(collection) }
+                                 brand: .music(collection)) { openCollection(collection) }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -515,10 +508,10 @@ struct KyroRadioSourcesShelf: View {
         }
     }
 
-    private func tile(title: String, subtitle: String, collection: KyroMusicCollection?, action: @escaping () -> Void) -> some View {
+    private func tile(title: String, subtitle: String, brand: KyroRadioSourceBrand, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             KyroAudioArtworkTile(title: title, subtitle: subtitle, size: 132) {
-                KyroMusicSourceCover(style: .style(for: collection))
+                KyroRadioSourceCover(brand: brand)
             }
         }
         .buttonStyle(.plain)

@@ -1,0 +1,172 @@
+{
+ "total": 5,
+ "hits": [
+  {
+   "id": 185,
+   "name": "102.7 KIIS FM Los Angeles",
+   "band": "FM",
+   "callLetters": "KIIS-FM",
+   "freq": "102.7",
+   "genres": [
+    {
+     "type": "LiveGenreResponse",
+     "id": 16,
+     "name": "Top 40 & Pop",
+     "sortIndex": 26,
+     "primary": true
+    }
+   ],
+   "markets": [
+    {
+     "type": "LiveMarketResponse",
+     "name": "LOSANGELES-CA",
+     "marketId": "21",
+     "sortIndex": 3,
+     "city": "Los Angeles",
+     "stateId": 6,
+     "stateAbbreviation": "CA",
+     "cityId": 21,
+     "country": "US",
+     "countryId": 1,
+     "primary": true,
+     "origin": true
+    }
+   ]
+  },
+  {
+   "id": 1153,
+   "name": "100.3 WNIC",
+   "band": "FM",
+   "callLetters": "WNIC-FM",
+   "freq": "100.3",
+   "genres": [
+    {
+     "type": "LiveGenreResponse",
+     "id": 97,
+     "name": "Holiday",
+     "sortIndex": 19,
+     "primary": false
+    },
+    {
+     "type": "LiveGenreResponse",
+     "id": 13,
+     "name": "Mix",
+     "sortIndex": 37,
+     "primary": true
+    }
+   ],
+   "markets": [
+    {
+     "type": "LiveMarketResponse",
+     "name": "DETROIT-MI",
+     "marketId": "111",
+     "sortIndex": 1,
+     "city": "Detroit",
+     "stateId": 27,
+     "stateAbbreviation": "MI",
+     "cityId": 111,
+     "country": "US",
+     "countryId": 1,
+     "primary": true,
+     "origin": true
+    }
+   ]
+  },
+  {
+   "id": 5901,
+   "name": "102.3 WBAB",
+   "band": "FM",
+   "callLetters": "WBAB-FM",
+   "freq": "102.3",
+   "genres": [
+    {
+     "type": "LiveGenreResponse",
+     "id": 3,
+     "name": "Classic Rock",
+     "sortIndex": 38,
+     "primary": true
+    }
+   ],
+   "markets": [
+    {
+     "type": "LiveMarketResponse",
+     "name": "LONGISLAND-NY",
+     "marketId": "322",
+     "sortIndex": 1,
+     "city": "Long Island",
+     "stateId": 37,
+     "stateAbbreviation": "NY",
+     "cityId": 322,
+     "country": "US",
+     "countryId": 1,
+     "primary": true,
+     "origin": true
+    }
+   ]
+  },
+  {
+   "id": 5509,
+   "name": "100 FM The Pike",
+   "band": "FM",
+   "callLetters": "WWFX-FM",
+   "freq": "100.1",
+   "genres": [
+    {
+     "type": "LiveGenreResponse",
+     "id": 3,
+     "name": "Classic Rock",
+     "sortIndex": 121,
+     "primary": true
+    }
+   ],
+   "markets": [
+    {
+     "type": "LiveMarketResponse",
+     "name": "WORCESTER-MA",
+     "marketId": "101",
+     "sortIndex": 4,
+     "city": "Worcester",
+     "stateId": 26,
+     "stateAbbreviation": "MA",
+     "cityId": 101,
+     "country": "US",
+     "countryId": 1,
+     "primary": true,
+     "origin": true
+    }
+   ]
+  },
+  {
+   "id": 11257,
+   "name": "100.1 / 103.5 / 104.9 WAKY",
+   "band": "FM",
+   "callLetters": "WAKY-FM",
+   "freq": "103.5",
+   "genres": [
+    {
+     "type": "LiveGenreResponse",
+     "id": 10,
+     "name": "Oldies",
+     "sortIndex": 111,
+     "primary": true
+    }
+   ],
+   "markets": [
+    {
+     "type": "LiveMarketResponse",
+     "name": "LOUISVILLE-KY",
+     "marketId": "92",
+     "sortIndex": 10,
+     "city": "Louisville",
+     "stateId": 21,
+     "stateAbbreviation": "KY",
+     "cityId": 92,
+     "country": "US",
+     "countryId": 1,
+     "primary": true,
+     "origin": true
+    }
+   ]
+  }
+ ]
+}

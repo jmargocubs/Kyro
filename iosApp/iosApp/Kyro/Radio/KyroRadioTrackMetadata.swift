@@ -395,6 +395,18 @@ struct KyroRadioTrackPreferences: Codable, Equatable, Sendable {
     var artworkLookup = true
     /// Keep Recently Played Songs.
     var recordSongs = true
+    /// Build 159: identify songs on IPTV music channels with ShazamKit. Off by default.
+    var recognizeSongs = false
+
+    private enum CodingKeys: String, CodingKey { case artworkLookup, recordSongs, recognizeSongs }
+
+    /// Settings saved before Build 159 have no recognition field; they keep their values.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        artworkLookup = try c.decodeIfPresent(Bool.self, forKey: .artworkLookup) ?? true
+        recordSongs = try c.decodeIfPresent(Bool.self, forKey: .recordSongs) ?? true
+        recognizeSongs = try c.decodeIfPresent(Bool.self, forKey: .recognizeSongs) ?? false
+    }
 
     static func load(from defaults: UserDefaults) -> Self {
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self()
@@ -404,15 +416,23 @@ struct KyroRadioTrackPreferences: Codable, Equatable, Sendable {
         defaults.set(try? JSONEncoder().encode(self), forKey: Self.key)
     }
 
-    var backupValue: BackupValue { .record(["artwork": .bool(artworkLookup), "songs": .bool(recordSongs)]) }
+    var backupValue: BackupValue {
+        .record(["artwork": .bool(artworkLookup), "songs": .bool(recordSongs), "recognize": .bool(recognizeSongs)])
+    }
 
     init() {}
 
+    /// Accepts Build 155–158 backups (no "recognize" field) and Build 159 ones.
     init?(backup value: BackupValue) {
-        guard case .record(let fields) = value, Set(fields.keys) == ["artwork", "songs"],
+        guard case .record(let fields) = value, Set(fields.keys).isSubset(of: ["artwork", "songs", "recognize"]),
+              Set(["artwork", "songs"]).isSubset(of: fields.keys),
               case .bool(let artwork) = fields["artwork"], case .bool(let songs) = fields["songs"] else { return nil }
         artworkLookup = artwork
         recordSongs = songs
+        if let field = fields["recognize"] {
+            guard case .bool(let recognize) = field else { return nil }
+            recognizeSongs = recognize
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 #if os(iOS) || KYRO_STANDALONE_TESTS
-/// Local identities, not official logos. No logo license or external art
-/// service is required. nil is the existing Internet Radio card.
+/// Card colours per source. Build 159: official logos are drawn on top of
+/// these by `KyroRadioSourceCover`; the symbol is the fallback for sources
+/// without a bundled logo. nil is the existing Internet Radio card.
 struct KyroMusicSourceArtwork: Equatable {
     let highlight: UInt32
     let shadow: UInt32
@@ -25,9 +26,12 @@ import SwiftUI
 
 struct KyroMusicSourceCover: View {
     let style: KyroMusicSourceArtwork
+    var showsSymbol = true
+    var size: CGFloat = 132
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let scale = size / 132
+        let shape = RoundedRectangle(cornerRadius: 22 * scale, style: .continuous)
         let accent = color(style.accent)
         shape
             .fill(LinearGradient(colors: [color(style.highlight), color(style.shadow)],
@@ -35,20 +39,22 @@ struct KyroMusicSourceCover: View {
             .overlay(alignment: .bottomTrailing) {
                 ForEach(0..<3) { ring in
                     Circle().strokeBorder(accent.opacity(0.25 - 0.05 * Double(ring)), lineWidth: 1)
-                        .frame(width: 78 + 25 * CGFloat(ring), height: 78 + 25 * CGFloat(ring))
-                        .offset(x: 40, y: 42)
+                        .frame(width: (78 + 25 * CGFloat(ring)) * scale, height: (78 + 25 * CGFloat(ring)) * scale)
+                        .offset(x: 40 * scale, y: 42 * scale)
                 }
             }
             .overlay {
-                Image(systemName: style.symbol)
-                    .font(.system(size: 42, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 78, height: 78)
-                    .background(.black.opacity(0.19), in: .circle)
+                if showsSymbol {
+                    Image(systemName: style.symbol)
+                        .font(.system(size: 42 * scale, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 78 * scale, height: 78 * scale)
+                        .background(.black.opacity(0.19), in: .circle)
+                }
             }
             .clipShape(shape)
             .overlay(shape.strokeBorder(KyroSignature.border))
-            .frame(width: 132, height: 132)
+            .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 

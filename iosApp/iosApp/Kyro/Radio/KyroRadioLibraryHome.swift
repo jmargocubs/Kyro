@@ -350,7 +350,8 @@ struct KyroRadioLibraryDestinations: View {
 
     var body: some View {
         KyroRadioSourcesShelf(openInternetRadio: { open(.directory(title: "Internet Radio", query: .worldwide())) },
-                              openCollection: { open(.collection($0)) })
+                              openCollection: { open(.collection($0)) },
+                                      openCustom: { open(.customSource($0)) })
         VStack(spacing: 0) {
             link("All Favorite Stations", "heart") { open(.favoriteStations) }
             divider
