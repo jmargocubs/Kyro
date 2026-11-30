@@ -287,7 +287,7 @@ enum KyroBuild159HostChecks {
         check(KyroRadioRecognitionStatus.noTap.message != KyroRadioRecognitionStatus.serviceError.message
               && KyroRadioRecognitionStatus.noResponse.message != KyroRadioRecognitionStatus.noMatch.message,
               "Station Info distinguishes no audio input, service failure, timeout, and a returned non-match")
-        check(KyroRadioRecognitionPolicy.windowSeconds <= 12, "each window listens 12 s at most")
+        check(KyroRadioRecognitionPolicy.windowSeconds == 10, "each signature window leaves headroom below ShazamKit's 12-second limit")
     }
 
     private static func preferences() throws {

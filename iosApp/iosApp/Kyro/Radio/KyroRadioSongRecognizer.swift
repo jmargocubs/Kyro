@@ -1,9 +1,73 @@
-#if os(iOS)
-import AetherEngine
+#if os(iOS) || KYRO_STANDALONE_TESTS
 import AVFAudio
 import Foundation
-import OSLog
 import ShazamKit
+
+/// Builds a signature from one uninterrupted interval of the playing programme.
+/// The tap supplies mono Float32 PCM. A seek, source reset or tap overflow starts a new interval
+/// rather than making Shazam treat separated audio as a contiguous sample.
+struct KyroRadioSignatureWindow {
+    enum Failure: Error { case incompatiblePCM }
+
+    private var generator = SHSignatureGenerator()
+    private var frames = 0
+    private let limit: Double
+    private(set) var sampleRate = 0
+    var duration: Double { sampleRate == 0 ? 0 : Double(frames) / Double(sampleRate) }
+    var isReady: Bool { sampleRate > 0 && frames >= Int(limit * Double(sampleRate)) }
+
+    init(limit: Double) { self.limit = limit }
+
+    mutating func append(_ buffer: AVAudioPCMBuffer, discontinuity: Bool) throws {
+        guard buffer.frameLength > 0 else { return }
+        let rate = buffer.format.sampleRate
+        guard buffer.format.channelCount == 1, buffer.format.commonFormat == .pcmFormatFloat32,
+              [48_000.0, 44_100, 32_000, 16_000].contains(rate) else { throw Failure.incompatiblePCM }
+        if frames > 0, discontinuity || sampleRate != Int(rate) {
+            generator = SHSignatureGenerator()
+            frames = 0
+        }
+        sampleRate = Int(rate)
+        let count = min(Int(buffer.frameLength), Int(limit * rate) - frames)
+        guard count > 0 else { return }
+        if count == Int(buffer.frameLength) {
+            try generator.append(buffer, at: nil)
+        } else {
+            guard let last = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(count)),
+                  let source = buffer.floatChannelData?[0], let destination = last.floatChannelData?[0] else {
+                throw Failure.incompatiblePCM
+            }
+            last.frameLength = AVAudioFrameCount(count)
+            destination.update(from: source, count: count)
+            try generator.append(last, at: nil)
+        }
+        frames += count
+    }
+
+    func signature() -> SHSignature { generator.signature() }
+}
+
+struct KyroRadioRecognitionItem: Sendable {
+    let title: String?
+    let artist: String?
+    let artworkURL: URL?
+
+    static func usableTrack(_ items: [Self], stationName: String) -> KyroRadioTrack? {
+        for item in items {
+            guard var track = KyroRadioTrackParser.timed(title: item.title, artist: item.artist,
+                                                         album: nil, stationName: stationName),
+                  track.artist != nil else { continue }
+            track.source = .recognized
+            track.artworkURL = item.artworkURL.flatMap { $0.scheme == "https" ? $0 : nil }
+            return track
+        }
+        return nil
+    }
+}
+#endif
+
+#if os(iOS)
+import AetherEngine
 
 /// Optional recognition using only decoded audio from the active connection.
 @MainActor
@@ -58,20 +122,13 @@ final class KyroRadioSongRecognizer {
                 guard !Task.isCancelled, self.run == run else { break }
                 let outcome: KyroRadioRecognitionPolicy.Outcome
                 switch result {
-                case .match(let item):
+                case .match(let items):
                     failures = 0
-                    guard var track = item.lazy.compactMap({ match in
-                        KyroRadioTrackParser.timed(title: match.title, artist: match.artist, album: nil, stationName: stationName)
-                            .flatMap { $0.artist != nil ? $0 : nil }
-                    }).first else {
+                    guard let track = KyroRadioRecognitionItem.usableTrack(items, stationName: stationName) else {
                         KyroLifecycleJournal.record("radio", "recognition", "source=\(source) result=match_rejected")
                         outcome = .noMatch
                         break
                     }
-                    track.source = .recognized
-                    track.artworkURL = item.first {
-                        KyroRadioTrackParser.timed(title: $0.title, artist: $0.artist, album: nil, stationName: stationName)?.identity == track.identity
-                    }?.artworkURL.flatMap { $0.scheme == "https" ? $0 : nil }
                     outcome = .match(track.identity)
                     delay = policy.record(outcome) ?? 300
                     self.onEvent?(.match(track, confirmed: policy.isConfirmed))
@@ -108,14 +165,8 @@ final class KyroRadioSongRecognizer {
 
     // MARK: One window
 
-    struct Item: Sendable {
-        let title: String?
-        let artist: String?
-        let artworkURL: URL?
-    }
-
     enum WindowResult: Sendable {
-        case match([Item])
+        case match([KyroRadioRecognitionItem])
         case noMatch
         case failed(KyroRadioRecognitionStatus, String)
     }
@@ -128,24 +179,17 @@ final class KyroRadioSongRecognizer {
     nonisolated private static func capture(_ stream: AsyncStream<AudioTapBuffer>) async -> Capture {
         await withTaskGroup(of: Capture.self) { group in
             group.addTask {
-                let generator = SHSignatureGenerator()
-                var fed = 0.0
+                var window = KyroRadioSignatureWindow(limit: KyroRadioRecognitionPolicy.windowSeconds)
                 for await sample in stream {
-                    let buffer = sample.buffer
                     guard !Task.isCancelled else { break }
-                    guard buffer.frameLength > 0 else { continue }
-                    let rate = buffer.format.sampleRate
-                    guard buffer.format.channelCount == 1, [48_000.0, 44_100, 32_000, 16_000].contains(rate) else {
-                        return .failed(.invalidAudio, "pcm_format")
-                    }
-                    do { try generator.append(buffer, at: nil) }
+                    do { try window.append(sample.buffer, discontinuity: sample.discontinuity) }
+                    catch KyroRadioSignatureWindow.Failure.incompatiblePCM { return .failed(.invalidAudio, "pcm_format") }
                     catch { return .failed(.invalidAudio, errorCode(error)) }
-                    fed += Double(buffer.frameLength) / rate
-                    if fed >= KyroRadioRecognitionPolicy.windowSeconds {
-                        return .signature(generator.signature(), Int(rate))
+                    if window.isReady {
+                        return .signature(window.signature(), window.sampleRate)
                     }
                 }
-                return .failed(.noSamples, fed > 0 ? "short_pcm" : "no_pcm")
+                return .failed(.noSamples, window.duration > 0 ? "short_pcm" : "no_pcm")
             }
             group.addTask {
                 try? await Task.sleep(for: .seconds(18))
@@ -162,11 +206,14 @@ final class KyroRadioSongRecognizer {
             group.addTask {
                 guard !Task.isCancelled else { return .failed(.noResponse, "cancelled") }
                 let session = SHSession()
+                defer { withExtendedLifetime(session) {} }
                 var answers = session.results.makeAsyncIterator()
                 session.match(signature)
                 switch await answers.next() {
                 case .match(let match):
-                    return .match(match.mediaItems.map { Item(title: $0.title, artist: $0.artist, artworkURL: $0.artworkURL) })
+                    return .match(match.mediaItems.map {
+                        KyroRadioRecognitionItem(title: $0.title, artist: $0.artist, artworkURL: $0.artworkURL)
+                    })
                 case .noMatch: return .noMatch
                 case .error(let error, _): return .failed(.serviceError, errorCode(error))
                 case nil: return .failed(.noResponse, "no_callback")

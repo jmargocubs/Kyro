@@ -9,6 +9,7 @@ options:
   # Source language of the generated string catalogs (silo-translations).
   developmentLanguage: en
   generateEmptyDirectories: true
+  preGenCommand: bash ../scripts/prepare-aether-audio-engine.sh
 
 settings:
   configs:
@@ -67,11 +68,11 @@ targetTemplates:
         SILO_SOURCE_URL: ""
 
 packages:
-  # The only media engine in the replacement player. Keep this at an exact
-  # reviewed revision; Package.resolved also freezes its binary dependencies.
+  # Built from the same upstream revision: f470d8dc610537929c83ef31877287e9d2ad9d28.
+  # The pre-generation helper applies only the checked-in PCM tap patch.
+  # Package.resolved still freezes its binary dependencies.
   AetherEngine:
-    url: https://github.com/Silo-Server/AetherEngine
-    revision: f470d8dc610537929c83ef31877287e9d2ad9d28
+    path: ../Packages/AetherEngine
   SwiftAssRenderer:
     url: https://github.com/mihai8804858/swift-ass-renderer
     exactVersion: 1.3.1
