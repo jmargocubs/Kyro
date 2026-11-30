@@ -1,0 +1,384 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 448d2df6e057af3f4cb423a1676afac9fe7cff34..dfa4ca5bc9c778e86800f953eeeb720212660db2 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,9 @@ the public-API contract.
+ 
+ Changes this fork carries on top of upstream.
+ 
++- **Opt-in metadata stills reuse the decoded audio-only session on iOS and macOS.**
++  Bounded keyframe-led video bursts run off the audio worker, without another source connection.
++
+ - **Decoded audio-only playback can feed the existing PCM tap on iOS and macOS.**
+   The tap mirrors accepted PCM from the active renderer without a second reader or audio session.
+ 
+diff --git a/Sources/AetherEngine/Audio/AudioPlaybackHost.swift b/Sources/AetherEngine/Audio/AudioPlaybackHost.swift
+index a73eaaa90f4c78771742a7efe949166cf8016992..aa5d27dae3fa88907b9882e49967036b7f1909ad 100644
+--- a/Sources/AetherEngine/Audio/AudioPlaybackHost.swift
++++ b/Sources/AetherEngine/Audio/AudioPlaybackHost.swift
+@@ -29,6 +29,20 @@ final class AudioPlaybackHost {
+     private var audioOutput: AudioOutput?
+     private var demuxer: Demuxer?
+     let decodedAudioTap = AudioOnlyTapSlot()
++    #if os(iOS) || os(macOS)
++    let metadataVideoTap = MetadataVideoTapSlot()
++    private var metadataVideoDescription: MetadataVideoDescription?
++
++    func installMetadataVideoTap() -> AsyncStream<MetadataVideoFrame>? {
++        metadataVideoTap.install(nil)
++        guard let description = metadataVideoDescription else { return nil }
++        let (frames, continuation) = AsyncStream<MetadataVideoFrame>.makeStream(bufferingPolicy: .bufferingNewest(1))
++        let reader = MetadataVideoTapReader(description: description, continuation: continuation)
++        continuation.onTermination = { [weak reader] _ in reader?.stop() }
++        metadataVideoTap.install(reader)
++        return frames
++    }
++    #endif
+ 
+     /// One demux queue per host so rapid load() calls don't fight over the same execution context.
+     private let demuxQueue = DispatchQueue(label: "engine.audio.demux", qos: .userInitiated)
+@@ -184,6 +198,9 @@ final class AudioPlaybackHost {
+         self.audioStreamIndex = resolvedAudioIdx
+         self.audioOutput = AudioOutput()
+         self.audioOutput?.volume = volume
++        #if os(iOS) || os(macOS)
++        metadataVideoDescription = dem.stream(at: dem.videoStreamIndex).flatMap(MetadataVideoDescription.init(copying:))
++        #endif
+ 
+         if let start = startPosition, start.isFinite, start > 0 {
+             // #254: same off-main, deadline-bounded reposition the transport seek uses. Also load()'s
+@@ -352,6 +369,10 @@ final class AudioPlaybackHost {
+     }
+ 
+     func stop() {
++        #if os(iOS) || os(macOS)
++        metadataVideoTap.install(nil)
++        metadataVideoDescription = nil
++        #endif
+         stopRequested = true
+         isPlaying = false
+         seekInFlight = false
+@@ -384,6 +405,15 @@ final class AudioPlaybackHost {
+         let aOut = audioOutput
+         let aIdx = audioStreamIndex
+         let tap = decodedAudioTap
++        #if os(iOS) || os(macOS)
++        let videoTap = metadataVideoTap
++        let videoIndex = dem.videoStreamIndex
++        let onVideoPacket: (@Sendable (UnsafeMutablePointer<AVPacket>, Double) -> Void)? = { packet, clock in
++            if packet.pointee.stream_index == videoIndex { videoTap.offer(packet, audioClock: clock) }
++        }
++        #else
++        let onVideoPacket: (@Sendable (UnsafeMutablePointer<AVPacket>, Double) -> Void)? = nil
++        #endif
+         let condition = demuxCondition
+         let initialClock = initialClockTime
+         let initialRate = lastRate
+@@ -414,6 +444,7 @@ final class AudioPlaybackHost {
+                 audioOutput: aOut,
+                 audioStreamIndex: aIdx,
+                 decodedAudioTap: tap,
++                onVideoPacket: onVideoPacket,
+                 condition: condition,
+                 initialClockTime: initialClock,
+                 initialRate: initialRate,
+@@ -437,6 +468,7 @@ final class AudioPlaybackHost {
+         audioOutput: AudioOutput?,
+         audioStreamIndex: Int32,
+         decodedAudioTap: AudioOnlyTapSlot,
++        onVideoPacket: (@Sendable (UnsafeMutablePointer<AVPacket>, Double) -> Void)?,
+         condition: NSCondition,
+         initialClockTime: CMTime,
+         initialRate: Float,
+@@ -612,6 +644,9 @@ final class AudioPlaybackHost {
+                 }
+             }
+ 
++            #if os(iOS) || os(macOS)
++            onVideoPacket?(packet, audioOutput?.currentTimeSeconds ?? .nan)
++            #endif
+             av_packet_unref(packet)
+             av_packet_free_safe(packet)
+             return true
+diff --git a/Sources/AetherEngine/Audio/MetadataVideoTap.swift b/Sources/AetherEngine/Audio/MetadataVideoTap.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..3159dad431f6b5074eb1af3063a83ffe0213f278
+--- /dev/null
++++ b/Sources/AetherEngine/Audio/MetadataVideoTap.swift
+@@ -0,0 +1,158 @@
++#if os(iOS) || os(macOS)
++import Foundation
++import CoreMedia
++import CoreVideo
++import AetherLibavformat
++import AetherLibavcodec
++import AetherLibavutil
++
++/// An optional still from the decoded audio-only session's existing demuxer.
++public struct MetadataVideoFrame: @unchecked Sendable {
++    public let pixelBuffer: CVPixelBuffer
++    public let sourceTime: Double
++    public let secondsAheadOfAudio: Double
++    public let capturedUptime: Double
++    public let decodeMilliseconds: Double
++    public let packetCount: Int
++}
++
++final class MetadataVideoTapSlot: @unchecked Sendable {
++    private let lock = NSLock()
++    private var reader: MetadataVideoTapReader?
++    func install(_ next: MetadataVideoTapReader?) {
++        let old = lock.withLock { let old = reader; reader = next; return old }
++        old?.stop()
++    }
++    func offer(_ packet: UnsafeMutablePointer<AVPacket>, audioClock: Double) {
++        lock.withLock { reader }?.offer(packet, audioClock: audioClock)
++    }
++}
++
++/// Private owned stream parameters: never retain a pointer into the active demuxer off its worker.
++final class MetadataVideoDescription: @unchecked Sendable {
++    let context: UnsafeMutablePointer<AVFormatContext>
++    let stream: UnsafeMutablePointer<AVStream>
++    init?(copying source: UnsafeMutablePointer<AVStream>) {
++        guard let parameters = source.pointee.codecpar,
++              [AV_CODEC_ID_H264, AV_CODEC_ID_HEVC, AV_CODEC_ID_MPEG2VIDEO].contains(parameters.pointee.codec_id),
++              parameters.pointee.width > 0, parameters.pointee.height > 0,
++              parameters.pointee.width <= 1920, parameters.pointee.height <= 1080,
++              let context = avformat_alloc_context() else { return nil }
++        guard let stream = avformat_new_stream(context, nil),
++              avcodec_parameters_copy(stream.pointee.codecpar, parameters) >= 0 else {
++            avformat_free_context(context); return nil
++        }
++        self.context = context
++        self.stream = stream
++        stream.pointee.time_base = source.pointee.time_base
++        stream.pointee.sample_aspect_ratio = source.pointee.sample_aspect_ratio
++        stream.pointee.avg_frame_rate = source.pointee.avg_frame_rate
++    }
++    deinit { avformat_free_context(context) }
++}
++
++private final class MetadataVideoPacket: @unchecked Sendable {
++    var pointer: UnsafeMutablePointer<AVPacket>?
++    init?(_ source: UnsafeMutablePointer<AVPacket>) {
++        guard let copy = av_packet_clone(source) else { return nil }
++        pointer = copy
++    }
++    deinit { av_packet_free(&pointer) }
++}
++
++final class MetadataVideoTapReader: @unchecked Sendable {
++    private let queue = DispatchQueue(label: "engine.metadata-video", qos: .utility)
++    private let lock = NSLock()
++    private let description: MetadataVideoDescription
++    private let continuation: AsyncStream<MetadataVideoFrame>.Continuation
++    private var stopped = false
++    private var nextAllowed = 0.0
++    private var queuedBytes = 0
++    private var queuedPackets = 0
++    private var generation = 0
++    // Queue-confined decoder state. Every burst starts on a key packet and ends at its first image.
++    private var decoder: SoftwareVideoDecoder?
++    private var epoch = 0
++    private var started = 0.0
++    private var count = 0
++    private var image: (CVPixelBuffer, Double)?
++
++    init(description: MetadataVideoDescription, continuation: AsyncStream<MetadataVideoFrame>.Continuation) {
++        self.description = description
++        self.continuation = continuation
++    }
++
++    func offer(_ packet: UnsafeMutablePointer<AVPacket>, audioClock: Double) {
++        let size = Int(packet.pointee.size)
++        let now = ProcessInfo.processInfo.systemUptime
++        let token: Int? = lock.withLock {
++            guard !stopped, now >= nextAllowed else { return nil }
++            guard size > 0, size <= 524_288, queuedPackets < 16, queuedBytes + size <= 2_097_152 else {
++                generation &+= 1; return nil
++            }
++            queuedPackets += 1; queuedBytes += size
++            return generation
++        }
++        guard let token else { return }
++        guard let boxed = MetadataVideoPacket(packet) else {
++            lock.withLock { queuedPackets -= 1; queuedBytes -= size; generation &+= 1 }
++            return
++        }
++        queue.async { [self] in
++            defer { lock.withLock { queuedPackets -= 1; queuedBytes -= size } }
++            // A dropped tail invalidates the NEXT admitted group, not an already queued
++            // contiguous prefix which may still contain enough references for its first image.
++            let allowed = lock.withLock { !stopped && ProcessInfo.processInfo.systemUptime >= nextAllowed }
++            guard allowed, let packet = boxed.pointer else { reset(); return }
++            if epoch != token { reset(); epoch = token }
++            if decoder == nil {
++                guard packet.pointee.flags & AV_PKT_FLAG_KEY != 0 else { return }
++                let next = SoftwareVideoDecoder()
++                next.decodesSingleThreaded = true
++                started = ProcessInfo.processInfo.systemUptime
++                do {
++                    try next.open(stream: description.stream) { [weak self] buffer, time, _ in
++                        guard CVPixelBufferGetWidth(buffer) <= 1920, CVPixelBufferGetHeight(buffer) <= 1080 else { return }
++                        if self?.image == nil { self?.image = (buffer, CMTimeGetSeconds(time)) }
++                    }
++                } catch { next.close(); coolDown(); return }
++                decoder = next
++                count = 0
++            }
++            count += 1
++            guard count <= 90, ProcessInfo.processInfo.systemUptime - started <= 3 else { coolDown(); return }
++            decoder?.decode(packet: packet, epoch: nil)
++            if let (buffer, pts) = image, pts.isFinite {
++                let finished = ProcessInfo.processInfo.systemUptime
++                let lead = pts - (audioClock + finished - now)
++                if (-2...15).contains(lead), !lock.withLock({ stopped }) {
++                    continuation.yield(.init(pixelBuffer: buffer, sourceTime: pts, secondsAheadOfAudio: max(0, lead),
++                                             capturedUptime: finished,
++                                             decodeMilliseconds: (finished - started) * 1000, packetCount: count))
++                }
++                coolDown()
++            }
++        }
++    }
++
++    private func reset() { decoder?.close(); decoder = nil; image = nil; count = 0 }
++    private func coolDown() {
++        reset()
++        lock.withLock { nextAllowed = ProcessInfo.processInfo.systemUptime + 15; generation &+= 1 }
++    }
++    func stop() {
++        let finish = lock.withLock { let was = stopped; stopped = true; generation &+= 1; return !was }
++        if finish { continuation.finish(); queue.async { [self] in reset() } }
++    }
++    deinit { decoder?.close() }
++}
++
++extension AetherEngine {
++    /// Opt-in, iOS/macOS decoded audio-only stills, at most one per 15 seconds. Nil on other routes.
++    /// The host must remove this tap on background/pause. No reader or audio renderer is replaced.
++    @MainActor public func installMetadataVideoTap() -> AsyncStream<MetadataVideoFrame>? {
++        audioHost?.installMetadataVideoTap()
++    }
++    @MainActor public func removeMetadataVideoTap() { audioHost?.metadataVideoTap.install(nil) }
++}
++#endif
+diff --git a/Tests/AetherEngineTests/MetadataVideoTapTests.swift b/Tests/AetherEngineTests/MetadataVideoTapTests.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ce84a0f17aaef3bdc644fa067cabc3b0fa8f864
+--- /dev/null
++++ b/Tests/AetherEngineTests/MetadataVideoTapTests.swift
+@@ -0,0 +1,80 @@
++#if os(macOS)
++import Foundation
++import Testing
++import AetherLibavformat
++import AetherLibavcodec
++import VideoToolbox
++import ImageIO
++import Darwin
++@testable import AetherEngine
++
++@Suite("Metadata video tap") struct MetadataVideoTapTests {
++    @Test func rejectsUnsupportedOrOversizeVideo() throws {
++        let context = try #require(avformat_alloc_context())
++        defer { avformat_free_context(context) }
++        let stream = try #require(avformat_new_stream(context, nil))
++        stream.pointee.codecpar.pointee.codec_id = AV_CODEC_ID_H264
++        stream.pointee.codecpar.pointee.width = 3840
++        stream.pointee.codecpar.pointee.height = 2160
++        #expect(MetadataVideoDescription(copying: stream) == nil)
++        stream.pointee.codecpar.pointee.width = 960
++        stream.pointee.codecpar.pointee.height = 640
++        #expect(MetadataVideoDescription(copying: stream) != nil)
++        stream.pointee.codecpar.pointee.codec_id = AV_CODEC_ID_VP9
++        #expect(MetadataVideoDescription(copying: stream) == nil)
++    }
++
++    @Test(.timeLimit(.minutes(1))) @MainActor func realAudioOnlySessionDeliversPCMAndBoundedStills() async throws {
++        guard let path = ProcessInfo.processInfo.environment["KYRO_METADATA_VIDEO_FIXTURE"] else { return }
++        let engine = try AetherEngine()
++        var before = rusage()
++        getrusage(RUSAGE_SELF, &before)
++        let began = ProcessInfo.processInfo.systemUptime
++        #expect(engine.installMetadataVideoTap() == nil)
++        try await engine.load(url: URL(fileURLWithPath: path), options: LoadOptions(audioOnly: true, autoplay: false, preferredDecodePath: .software))
++        defer { engine.stop() }
++        #expect(engine.playbackBackend == .audio)
++        let frames = try #require(engine.installMetadataVideoTap())
++        let audio = engine.installAudioTap()
++        var stills = 0, samples = 0
++        var peak: Float = 0
++        let videoTask = Task { @MainActor in
++            for await frame in frames {
++                stills += 1
++                #expect(frame.packetCount <= 90)
++                #expect((0...15).contains(frame.secondsAheadOfAudio))
++                print("METADATA_FRAME index=\(stills) source=\(frame.sourceTime) lead=\(frame.secondsAheadOfAudio) decode_ms=\(frame.decodeMilliseconds) packets=\(frame.packetCount)")
++                if stills == 1, let destination = ProcessInfo.processInfo.environment["KYRO_METADATA_FRAME_OUT"] {
++                    var converted: CGImage?
++                    #expect(VTCreateCGImageFromCVPixelBuffer(frame.pixelBuffer, options: nil, imageOut: &converted) == noErr)
++                    let image = try #require(converted)
++                    let output = try #require(CGImageDestinationCreateWithURL(URL(fileURLWithPath: destination) as CFURL, "public.png" as CFString, 1, nil))
++                    CGImageDestinationAddImage(output, image, nil)
++                    #expect(CGImageDestinationFinalize(output))
++                }
++            }
++        }
++        let audioTask = Task { @MainActor in
++            for await sample in audio {
++                samples += Int(sample.buffer.frameLength)
++                if let data = sample.buffer.floatChannelData?[0] {
++                    for index in 0..<Int(sample.buffer.frameLength) { peak = max(peak, abs(data[index])) }
++                }
++            }
++        }
++        engine.play()
++        try await waitFor { stills >= 2 && samples >= 480_000 }
++        engine.removeMetadataVideoTap(); engine.removeAudioTap()
++        try await videoTask.value; await audioTask.value
++        #expect(peak > 0.01)
++        #expect(stills <= 3)
++        print("METADATA_AUDIO samples=\(samples) peak=\(peak) backend=audio")
++        var after = rusage()
++        getrusage(RUSAGE_SELF, &after)
++        func cpu(_ usage: rusage) -> Double {
++            Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
++        }
++        print("METADATA_RESOURCES wall_s=\(ProcessInfo.processInfo.systemUptime - began) process_cpu_s=\(cpu(after) - cpu(before)) process_peak_rss=\(after.ru_maxrss)")
++    }
++}
++#endif
+diff --git a/docs/architecture.md b/docs/architecture.md
+index a452a5e75579c029475a12356ce3c1f241dab381..c63007ca2accc6272081b217012f6b5c1280e6f2 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -1,5 +1,27 @@
+ # Architecture
+ 
++## Optional audio-session metadata stills (iOS/macOS only)
++
++`installMetadataVideoTap()` returns a bounded stream of `MetadataVideoFrame` on a decoded
++audio-only host, or nil on other routes. `removeMetadataVideoTap()` stops it. No second
++reader, playback renderer, audio decode path or PCM tap is used or replaced. Hosts must
++remove it on pause, background, seek or when their consumer no longer needs images.
++Stopping/loading the audio host finishes the stream. This is not enabled for tvOS.
++
++`pixelBuffer` is a retained decoded still, `sourceTime` its source PTS in seconds,
++`secondsAheadOfAudio` the estimated wait until that frame reaches the active audio clock,
++`capturedUptime` its monotonic delivery time for rejecting delayed consumer work,
++`decodeMilliseconds` the burst wall time, and `packetCount` its decoded packet count.
++Only H.264, HEVC and MPEG-2 up to 1920x1080 are admitted. Parameters are snapshotted before
++the playback worker starts. Each utility-queue burst waits for a flagged key packet and
++feeds reference packets in order until the first output image; at most 90 packets / three
++seconds between decode calls are allowed. A decoder call already running cannot be preempted.
++The decoder runs single-threaded and is closed after a still or failure. Cooldown is 15 seconds.
++Input retention is bounded by 16 cloned packet references / 2 MiB, with a 512 KiB individual
++packet limit; overflow invalidates the burst and requires a fresh key packet. Output capacity
++is one frame. Audio never waits for decode or a consumer; only short admission/reader locks
++are shared. Unsupported configurations fail closed. These are work limits, not battery claims.
++
+ How AetherEngine is put together: the three playback pipelines, the source-file map, and the dependency surface. For the public API and integration, see the [README](../README.md); for format and codec depth, [docs/formats.md](formats.md).
+ 
+ ## Playback pipelines
