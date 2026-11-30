@@ -1,0 +1,430 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 721cfe7e4795f94b8a1ca209871664173323c007..448d2df6e057af3f4cb423a1676afac9fe7cff34 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,9 @@ the public-API contract.
+ 
+ Changes this fork carries on top of upstream.
+ 
++- **Decoded audio-only playback can feed the existing PCM tap on iOS and macOS.**
++  The tap mirrors accepted PCM from the active renderer without a second reader or audio session.
++
+ - **A relayed remote HLS load now reports what its media took to arrive, without the origin's wait.**
+   A host that judged the link from `networkThroughputMbps` on this route read AVPlayer's access log
+   on the loopback hop, which times a segment request from when it was sent. A transcode server
+diff --git a/Sources/AetherEngine/AetherEngine+AudioTap.swift b/Sources/AetherEngine/AetherEngine+AudioTap.swift
+index 1d275b2b94ed8250721e7d8f02720203df8793eb..5e3c57c5aef9cab166bc51919bae5730886b5651 100644
+--- a/Sources/AetherEngine/AetherEngine+AudioTap.swift
++++ b/Sources/AetherEngine/AetherEngine+AudioTap.swift
+@@ -36,11 +36,17 @@ extension AetherEngine {
+         audioTapController = controller
+ 
+         let stream: AsyncStream<AudioTapBuffer>
++        #if os(iOS) || os(macOS)
++        let decodedAudioHost = audioHost
++        #else
++        let decodedAudioHost: AudioPlaybackHost? = nil
++        #endif
+         let kind = AudioTapReaderSelection.kind(
+             backend: playbackBackend,
+             hasLoopbackSession: nativeVideoSession != nil,
+             nativeRemoteHLS: loadedOptions.nativeRemoteHLS,
+-            hasLoadedURL: loadedURL != nil)
++            hasLoadedURL: loadedURL != nil,
++            hasDecodedAudioHost: decodedAudioHost != nil)
+         switch kind {
+         case .loopback:
+             stream = controller.makeStream { onStop in
+@@ -60,6 +66,13 @@ extension AetherEngine {
+                 installSoftwareTapSink(controller: controller, channels: channels)
+                 onStop { [weak self] in self?.softwareHost?.audioTapSink = nil }
+             }
++        case .decodedAudioOnly:
++            stream = controller.makeStream { onStop in
++                guard let host = decodedAudioHost, let yield = controller.makeYield() else { return }
++                let reader = AudioOnlyTapReader(channels: channels, yield: yield)
++                host.decodedAudioTap.install(reader)
++                onStop { [weak host] in host?.decodedAudioTap.install(nil) }
++            }
+         case .none:
+             stream = controller.makeStream { _ in }
+         }
+diff --git a/Sources/AetherEngine/Audio/AudioPlaybackHost.swift b/Sources/AetherEngine/Audio/AudioPlaybackHost.swift
+index c5730df06508eb79d3c8fdaff885f30808a5e749..a73eaaa90f4c78771742a7efe949166cf8016992 100644
+--- a/Sources/AetherEngine/Audio/AudioPlaybackHost.swift
++++ b/Sources/AetherEngine/Audio/AudioPlaybackHost.swift
+@@ -28,6 +28,7 @@ final class AudioPlaybackHost {
+     private var audioDecoder: AudioDecoder?
+     private var audioOutput: AudioOutput?
+     private var demuxer: Demuxer?
++    let decodedAudioTap = AudioOnlyTapSlot()
+ 
+     /// One demux queue per host so rapid load() calls don't fight over the same execution context.
+     private let demuxQueue = DispatchQueue(label: "engine.audio.demux", qos: .userInitiated)
+@@ -382,6 +383,7 @@ final class AudioPlaybackHost {
+         let aDec = audioDecoder
+         let aOut = audioOutput
+         let aIdx = audioStreamIndex
++        let tap = decodedAudioTap
+         let condition = demuxCondition
+         let initialClock = initialClockTime
+         let initialRate = lastRate
+@@ -411,6 +413,7 @@ final class AudioPlaybackHost {
+                 audioDecoder: aDec,
+                 audioOutput: aOut,
+                 audioStreamIndex: aIdx,
++                decodedAudioTap: tap,
+                 condition: condition,
+                 initialClockTime: initialClock,
+                 initialRate: initialRate,
+@@ -433,6 +436,7 @@ final class AudioPlaybackHost {
+         audioDecoder: AudioDecoder?,
+         audioOutput: AudioOutput?,
+         audioStreamIndex: Int32,
++        decodedAudioTap: AudioOnlyTapSlot,
+         condition: NSCondition,
+         initialClockTime: CMTime,
+         initialRate: Float,
+@@ -522,6 +526,9 @@ final class AudioPlaybackHost {
+                             tailAccepted = false
+                             break
+                         }
++                        #if os(iOS) || os(macOS)
++                        decodedAudioTap.offer(buf)
++                        #endif
+                     }
+                     if tailAccepted, let last = tail.last {
+                         let end = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(last))
+@@ -576,6 +583,9 @@ final class AudioPlaybackHost {
+                         av_packet_free_safe(packet)
+                         return true
+                     }
++                    #if os(iOS) || os(macOS)
++                    decodedAudioTap.offer(buf)
++                    #endif
+                 }
+                 if let last = buffers.last {
+                     let end = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(last))
+diff --git a/Sources/AetherEngine/Audio/Tap/AudioOnlyTapReader.swift b/Sources/AetherEngine/Audio/Tap/AudioOnlyTapReader.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..ddffc005abcc9454189a617226d67a3bda8a9793
+--- /dev/null
++++ b/Sources/AetherEngine/Audio/Tap/AudioOnlyTapReader.swift
+@@ -0,0 +1,114 @@
++import Foundation
++import AVFAudio
++import CoreMedia
++
++/// The demux worker borrows the current reader, if any. Conversion and delivery never hold this lock.
++final class AudioOnlyTapSlot: @unchecked Sendable {
++    private let lock = NSLock()
++    private var reader: AudioOnlyTapReader?
++
++    func install(_ next: AudioOnlyTapReader?) {
++        let old = lock.withLock {
++            let old = reader
++            reader = next
++            return old
++        }
++        old?.stop()
++    }
++
++    func offer(_ sample: CMSampleBuffer) {
++        let current = lock.withLock { reader }
++        current?.offer(sample)
++    }
++}
++
++/// The sample and its storage belong to the decoder's immutable output. Retaining it
++/// here does not extend the lifetime of the decoder, renderer or input connection.
++private struct AudioOnlyTapSample: @unchecked Sendable {
++    let sample: CMSampleBuffer
++}
++
++/// Mirror accepted renderer input on a separate serial queue. Never wait for conversion
++/// or for the tap consumer on the playback worker. Backpressure only drops tap samples.
++final class AudioOnlyTapReader: @unchecked Sendable {
++    private let queue = DispatchQueue(label: "engine.audio.tap", qos: .utility)
++    // Allow the renderer's short refill bursts without making the worker wait.
++    private let capacity = DispatchSemaphore(value: 32)
++    private let lock = NSLock()
++    private let converter: AudioTapPCMConverter
++    private let yield: @Sendable (AudioTapBuffer) -> Void
++    private var stopped = false
++    private var gap = false
++    // Queue-confined. Match the native tap's 100 ms chunk size so the bounded
++    // AsyncStream covers comparable time for frame-sized MP3/AAC input.
++    private var pending: AVAudioPCMBuffer?
++    private var firstPTS = 0.0
++    private var firstDiscontinuity = false
++    private var pendingChannels: AudioTapChannels = .downmix
++
++    init(channels: AudioTapChannels, yield: @escaping @Sendable (AudioTapBuffer) -> Void) {
++        converter = AudioTapPCMConverter(channels: channels)
++        self.yield = yield
++    }
++
++    func offer(_ sample: CMSampleBuffer) {
++        guard capacity.wait(timeout: .now()) == .success else {
++            lock.withLock { gap = true }
++            return
++        }
++        let flags = lock.withLock {
++            let flags = (stopped, gap)
++            gap = false
++            return flags
++        }
++        if flags.0 { capacity.signal(); return }
++        let boxed = AudioOnlyTapSample(sample: sample)
++        queue.async { [self] in
++            defer { capacity.signal() }
++            guard !lock.withLock({ stopped }) else { return }
++            let buffers = converter.convert(boxed.sample)
++            for (index, pcm) in buffers.enumerated() {
++                guard !lock.withLock({ stopped }) else { return }
++                batch(pcm, droppedBefore: flags.1 && index == 0)
++            }
++        }
++    }
++
++    private func batch(_ pcm: AudioTapBuffer, droppedBefore: Bool) {
++        guard let input = pcm.buffer.floatChannelData?[0] else { return }
++        let capacity = AVAudioFrameCount(AudioTapDefaults.minSamplesPerChunk)
++        let rate = AudioTapDefaults.sampleRate
++        var discontinuity = droppedBefore || pcm.discontinuity
++        if let pending, discontinuity || pendingChannels != pcm.channels
++            || abs(firstPTS + Double(pending.frameLength) / rate - pcm.sourceTime) > 0.01 {
++            flush()
++            discontinuity = true
++        }
++        var offset: AVAudioFrameCount = 0
++        while offset < pcm.buffer.frameLength {
++            if pending == nil {
++                pending = AVAudioPCMBuffer(pcmFormat: pcm.buffer.format, frameCapacity: capacity)
++                firstPTS = pcm.sourceTime + Double(offset) / rate
++                firstDiscontinuity = discontinuity
++                pendingChannels = pcm.channels
++                discontinuity = false
++            }
++            guard let pending, let output = pending.floatChannelData?[0] else { return }
++            let count = min(capacity - pending.frameLength, pcm.buffer.frameLength - offset)
++            output.advanced(by: Int(pending.frameLength)).update(from: input.advanced(by: Int(offset)), count: Int(count))
++            pending.frameLength += count
++            offset += count
++            if pending.frameLength == capacity { flush() }
++        }
++    }
++
++    private func flush() {
++        guard let pending else { return }
++        self.pending = nil
++        guard !lock.withLock({ stopped }) else { return }
++        yield(AudioTapBuffer(buffer: pending, sourceTime: firstPTS,
++                             discontinuity: firstDiscontinuity, channels: pendingChannels))
++    }
++
++    func stop() { lock.withLock { stopped = true } }
++}
+diff --git a/Sources/AetherEngine/Audio/Tap/AudioTapReaderSelection.swift b/Sources/AetherEngine/Audio/Tap/AudioTapReaderSelection.swift
+index 839c23005bf7cb493981dc39eb7caa7cad7ece16..87f34580753766621c8545c85ec8a8b25d381052 100644
+--- a/Sources/AetherEngine/Audio/Tap/AudioTapReaderSelection.swift
++++ b/Sources/AetherEngine/Audio/Tap/AudioTapReaderSelection.swift
+@@ -2,14 +2,16 @@ import Foundation
+ 
+ /// #95 follow-up: which tap delivery source fits the current playback path. Pure so the
+ /// installAudioTap wiring stays a thin dispatch and the branch logic is unit-tested.
+-enum AudioTapReaderKind: Equatable { case loopback, software, remoteHLS, none }
++enum AudioTapReaderKind: Equatable { case loopback, software, decodedAudioOnly, remoteHLS, none }
+ 
+ enum AudioTapReaderSelection {
+     static func kind(backend: PlaybackBackend, hasLoopbackSession: Bool,
+-                     nativeRemoteHLS: Bool, hasLoadedURL: Bool) -> AudioTapReaderKind {
++                     nativeRemoteHLS: Bool, hasLoadedURL: Bool, hasDecodedAudioHost: Bool = false) -> AudioTapReaderKind {
+         switch backend {
+         case .software:
+             return .software
++        case .audio:
++            return hasDecodedAudioHost ? .decodedAudioOnly : .none
+         case .native:
+             if hasLoopbackSession { return .loopback }
+             if nativeRemoteHLS && hasLoadedURL { return .remoteHLS }
+diff --git a/Sources/AetherEngine/Diagnostics/AudioTapProbe.swift b/Sources/AetherEngine/Diagnostics/AudioTapProbe.swift
+index a56d6dfe82a6cd75effacbf8b4b25afb45d1ab50..5f3f1ea9687dd69e18dfb4a09dd0d00083d57b4d 100644
+--- a/Sources/AetherEngine/Diagnostics/AudioTapProbe.swift
++++ b/Sources/AetherEngine/Diagnostics/AudioTapProbe.swift
+@@ -143,19 +143,31 @@ public enum AudioTapProbe {
+     @MainActor
+     public static func runSoftware(url: URL, durationSeconds: Double,
+                                    outPath: String,
+-                                   channels: AudioTapChannels = .downmix) async throws -> SoftwareTapReport {
++                                   channels: AudioTapChannels = .downmix,
++                                   audioOnly: Bool = false) async throws -> SoftwareTapReport {
+         let engine = try AetherEngine()
+-        try await engine.load(url: url)
+-        guard engine.playbackBackend == .software else {
++        if audioOnly {
++            try await engine.load(url: url, options: LoadOptions(isLive: !url.isFileURL, audioOnly: true,
++                                                                autoplay: false, preferredDecodePath: .software))
++        } else {
++            try await engine.load(url: url)
++        }
++        guard engine.playbackBackend == (audioOnly ? .audio : .software) else {
+             throw ProbeError.notSoftwareRouted(engine.playbackBackend.rawValue)
+         }
++        if audioOnly {
++            // Kyro activates recognition after the output has started, not during priming.
++            engine.play()
++            try? await Task.sleep(for: .seconds(4))
++        }
+         let stream = engine.installAudioTap(channels: channels)
+-        engine.play()
++        if !audioOnly { engine.play() }
+ 
+         // The stream only ends when the tap is removed, so nothing else would bound a source
+         // that never yields. removeAudioTap() finishes it, which is what releases the loop.
+         let deadline = Task { @MainActor in
+-            try? await Task.sleep(nanoseconds: UInt64(durationSeconds * 3 * 1_000_000_000))
++            let seconds = audioOnly ? max(18, durationSeconds + 4) : durationSeconds * 3
++            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+             engine.removeAudioTap()
+         }
+         defer {
+@@ -173,7 +185,16 @@ public enum AudioTapProbe {
+         var peak: Float = 0
+         for await buf in stream {
+             buffers += 1
+-            if buf.discontinuity { discontinuities += 1 }
++            if buf.discontinuity {
++                discontinuities += 1
++                if audioOnly {
++                    // Match the recognition client: collect one contiguous interval, not a WAV
++                    // that hides tap losses from renderer priming or an origin stall.
++                    samples.removeAll(keepingCapacity: true)
++                    firstSource = nil
++                    peak = 0
++                }
++            }
+             if buf.channels == .dialogue { dialogueBuffers += 1 }
+             if firstSource == nil { firstSource = buf.sourceTime }
+             lastSource = buf.sourceTime
+diff --git a/Sources/aetherctl/AudioTapCmd.swift b/Sources/aetherctl/AudioTapCmd.swift
+index 8575d0b93e375439cd21fca081c040d34e7fa885..0385e75cf300ad32b7f93c1b70b38cda476c32b9 100644
+--- a/Sources/aetherctl/AudioTapCmd.swift
++++ b/Sources/aetherctl/AudioTapCmd.swift
+@@ -4,10 +4,10 @@ import AetherEngine
+ // MARK: - audiotap (#95): decode the loopback audio track to a WAV, print continuity stats.
+ 
+ func runAudioTap(url: URL, duration: Double, outPath: String,
+-                 remote: Bool = false, software: Bool = false,
++                 remote: Bool = false, software: Bool = false, audioOnly: Bool = false,
+                  channels: AudioTapChannels = .downmix) -> Int32 {
+-    if software {
+-        return runSoftwareAudioTap(url: url, duration: duration, outPath: outPath, channels: channels)
++    if software || audioOnly {
++        return runSoftwareAudioTap(url: url, duration: duration, outPath: outPath, channels: channels, audioOnly: audioOnly)
+     }
+     EngineLog.handler = { print($0) }
+     let mode = remote ? "remote-HLS" : "loopback"
+@@ -30,14 +30,14 @@ func runAudioTap(url: URL, duration: Double, outPath: String,
+ /// a reader. CFRunLoopRun rather than a blocking wait: AetherEngine is @MainActor and parking the
+ /// main thread would deadlock its executor (same shape as `bgaudio`).
+ private func runSoftwareAudioTap(url: URL, duration: Double, outPath: String,
+-                                 channels: AudioTapChannels) -> Int32 {
++                                 channels: AudioTapChannels, audioOnly: Bool) -> Int32 {
+     EngineLog.handler = { print($0) }
+-    print(EngineLog.redacted("aetherctl audiotap (software): \(url.absoluteString) duration=\(duration)s channels=\(channels) out=\(outPath)"))
++    print(EngineLog.redacted("aetherctl audiotap (\(audioOnly ? "audio-only" : "software")): \(url.absoluteString) duration=\(duration)s channels=\(channels) out=\(outPath)"))
+     let box = UncheckedBox<Int32?>(nil)
+     Task { @MainActor in
+         do {
+             let report = try await AudioTapProbe.runSoftware(
+-                url: url, durationSeconds: duration, outPath: outPath, channels: channels)
++                url: url, durationSeconds: duration, outPath: outPath, channels: channels, audioOnly: audioOnly)
+             print(report)
+             // A tap that yields nothing, and one that yields silence, both look like a working
+             // run in a report nobody reads to the end. Make them their own exit code.
+diff --git a/Sources/aetherctl/main.swift b/Sources/aetherctl/main.swift
+index bb66d1cb51f91dbecf54a1ee851c0047250d02c6..e4d46f0c3786432ce4166fe31d9e70ff8f430f24 100644
+--- a/Sources/aetherctl/main.swift
++++ b/Sources/aetherctl/main.swift
+@@ -122,7 +122,7 @@ func printUsage() {
+       aetherctl elframe --at SECONDS --out DIR <url>   (DualLayerDolbyVision trait)
+       aetherctl extract [--at <sec>] [--preview|--snapshot] [--width <px>] [--loops <n>] <url>
+       aetherctl audio [--seconds N] <url>
+-      aetherctl audiotap [--duration S] [--out PATH.wav] [--remote | --software] [--dialogue] <url>
++      aetherctl audiotap [--duration S] [--out PATH.wav] [--remote | --software | --audio-only] [--dialogue] <url>
+                          (#95: decode the loopback audio track to mono 48k WAV, print continuity stats;
+                           --software runs a real session through the SW sink, exit 3 if it yields no audible PCM)
+       aetherctl customio [--memory] [--forward-only] [--audio-only] [--reload] [--switch-audio] [--select-subs] [--extract] [--audio-index N] [--reload-decode-path automatic|software] <file>
+@@ -655,15 +655,20 @@ if first == "audiotap" {
+     let software = rest.contains("--software")
+     rest.removeAll { $0 == "--software" }
+     let dialogue = takeFlag("--dialogue", from: &rest)
++    let audioOnly = takeFlag("--audio-only", from: &rest)
++    if [remote, software, audioOnly].filter({ $0 }).count > 1 {
++        print("ERROR: choose one audiotap route")
++        exit(64)
++    }
+     guard let urlArg = rest.first(where: { !$0.hasPrefix("--") }) else {
+         print("ERROR: audiotap requires a <url> argument")
+-        print("Usage: aetherctl audiotap [--duration S] [--out PATH.wav] [--remote | --software] [--dialogue] <url>")
++        print("Usage: aetherctl audiotap [--duration S] [--out PATH.wav] [--remote | --software | --audio-only] [--dialogue] <url>")
+         exit(64)
+     }
+     rest.removeAll { $0 == urlArg }
+     rejectStrayFlags(rest, subcommand: "audiotap")
+     exit(runAudioTap(url: parseSourceURL(urlArg), duration: duration, outPath: outPath,
+-                 remote: remote, software: software, channels: dialogue ? .dialogue : .downmix))
++                 remote: remote, software: software, audioOnly: audioOnly, channels: dialogue ? .dialogue : .downmix))
+ }
+ 
+ if first == "hlsfixture" {
+diff --git a/Tests/AetherEngineTests/AudioTapReaderSelectionTests.swift b/Tests/AetherEngineTests/AudioTapReaderSelectionTests.swift
+index d30efd6ee2c628fe5daea6831620e58a64d9b476..cb945b6586e330d61e5c321674bcf5fae65ef9be 100644
+--- a/Tests/AetherEngineTests/AudioTapReaderSelectionTests.swift
++++ b/Tests/AetherEngineTests/AudioTapReaderSelectionTests.swift
+@@ -18,6 +18,12 @@ final class AudioTapReaderSelectionTests: XCTestCase {
+         XCTAssertEqual(AudioTapReaderSelection.kind(backend: .software, hasLoopbackSession: false,
+             nativeRemoteHLS: false, hasLoadedURL: true), .software)
+     }
++    func testAudioOnlyNeedsTheDecodedHostRatherThanTheAVPlayerHost() {
++        XCTAssertEqual(AudioTapReaderSelection.kind(backend: .audio, hasLoopbackSession: false,
++            nativeRemoteHLS: false, hasLoadedURL: true, hasDecodedAudioHost: true), .decodedAudioOnly)
++        XCTAssertEqual(AudioTapReaderSelection.kind(backend: .audio, hasLoopbackSession: false,
++            nativeRemoteHLS: false, hasLoadedURL: true, hasDecodedAudioHost: false), .none)
++    }
+     func testNoneWhenPlainNativeNoLoopback() {
+         XCTAssertEqual(AudioTapReaderSelection.kind(backend: .native, hasLoopbackSession: false,
+             nativeRemoteHLS: false, hasLoadedURL: true), .none)
+diff --git a/docs/architecture.md b/docs/architecture.md
+index e89cfc1b6e9097e69742186c5394f346f6a22b82..a452a5e75579c029475a12356ce3c1f241dab381 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -177,6 +177,13 @@ The native VIDEO host can own the same kind of session, but only on request (`ow
+ 
+ ### Audio tap (#95)
+ 
++On iOS and macOS the decoded audio-only host also mirrors accepted renderer input. It uses
++the same PCM converter, off the playback worker, with 32 in-flight buffers at most.
++It coalesces short codec frames into the same 100 ms chunks as the native readers
++so the existing bounded stream queue covers realistic decode bursts.
++Drops are tap discontinuities, not playback stalls. The direct audio-only AVPlayer host
++does not expose samples through this path.
++
+ `installAudioTap()` returns an `AsyncStream<AudioTapBuffer>` of decoded playback audio: mono Float32 48 kHz (`AetherEngine.audioTapFormat`), stamped with source-PTS seconds (`sourceTime`, same axis as `engine.sourceTime`), with a `discontinuity` flag on any gap (seek, eviction, track switch, drops under pressure). Intended for host-side speech features (live transcription via SpeechAnalyzer) and audio recognition (ShazamKit signatures).
+ 
+ Native path: a loopback reader (`LoopbackAudioReader`) pulls the engine's own muxed fMP4 segments from the segment cache near the playhead and decodes their audio track out-of-band (libavcodec + libswresample, fresh per-segment demux context that reads the init and fragment in place and discards every stream but the audio one, #910). Because it reads the mux, it follows the active audio track for free (the mux contains exactly the selected track, post-bridge), adds zero network load, and cannot stall playback by construction. Remote-HLS path (direct AVPlayer ingest, no loopback, VOD and live): `AudioTapHLSVariantResolver` picks the active audio rendition / muxed variant, `AudioTapHLSFetcher` fetches and decrypts (AES-128 clear-key) self-contained TS / fMP4 segments (sending `LoadOptions.httpHeaders`, same as the player's asset, #119), and a playhead-follow reader (`AudioTapHLSReader`) decodes them near the playhead; `AudioTapReaderSelection` makes the per-session reader choice, and `audioTapHasDeliverySource` tells the host whether the current session can deliver at all (fail-loud). Software path: the existing `AudioDecoder` PCM output is mirrored through an `AVAudioConverter` sink on `SoftwarePlaybackHost`. That decoder emits the source channel layout up to 7.1 without downmixing, so the sink takes its input format from the sample buffer's own channel layout (the channel-count-only `AVAudioFormat` initializer returns nil for every count above 2) and verifies once per format that the converter really mixes it down: any discrete layout converts to digital silence without reporting an error, and those are folded to mono inside the tap instead (#400). The converter runs with `downmix` on: without it AVAudioConverter does not mix but maps by channel label, which delivered a stereo track as its left channel, 2.1 as silence and 4.0 to 7.1 as the centre alone (#908). A `.dialogue` install (`installAudioTap(channels:)`) takes the front-centre channel alone instead of the downmix: the native and remote-HLS decoders set a one-row swresample matrix with the centre at unity, the software sink copies that channel out before the converter. Without a centre it falls back to the downmix, and each buffer's `channels` says which it carries. One tap per engine; re-install replaces the previous stream, and `load()` / `stop()` finish it (opt-in is per load; with no session or a video-only source the stream finishes immediately). A session-preserving reload finishes it too (audio / subtitle / disc-title switch, `reloadAtCurrentPosition`): every delivery path is bound to the session it was installed against, and each install gets a fresh `AudioTapMonotonicFilter`, so a host re-installs on stream end and starts the new session on a clean timeline rather than one stitched across a reload that resumes slightly behind the old position (#356). Both readers decode whole segments but release the decoded buffers along the playhead: a buffer goes out once it starts before playhead + lead (10 s), and the head of the segment an anchor lands in that already ended behind the playhead is dropped, so the stream is handed at most tolerance + lead (12 s) however long a segment runs. That bounds the release window, not retention: the decoded rest of the current segment is held on top of it (a reader parked at 95 s on 15 s segments has released 12.1 s and still holds 14.9 s), so the held tail grows with the segment length, and whatever the consumer keeps is its own. A backward seek is read off the playhead's own movement, never off how far the decode runs ahead of it (#864). Delivery is best-effort and lossy only for a consumer that falls behind: the stream queues 256 buffers (`bufferingOldest`, about twice the release window at the 100 ms chunk floor), a buffer that arrives while it is full is dropped, and the first one taken after that carries `discontinuity`, so a host never reads contiguous PCM across an overflow. There is no non-evicting mode; a stalled consumer would turn it into unbounded memory. Live sources are best-effort.
+diff --git a/docs/cli.md b/docs/cli.md
+index cc182c40ca31cbe933bd76a3df2c022831e29e69..212d7f1ef0a61e1caf0877e399cc01a7af9ad24c 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -602,6 +602,9 @@ Plays a source through the audio-only pipeline (default ten seconds, `--seconds
+ 
+ ## audiotap
+ 
++`--audio-only` exercises the real decoded audio-only host on the same route as iOS Radio.
++It exits 3 if the session produces no audible tap samples.
++
+     aetherctl audiotap [--duration S] [--out PATH.wav] [--remote | --software] [--dialogue] <url>
+ 
+ Brings up the loopback session headless, decodes the audio tap (#95) as fast as segments are produced, writes mono Float32 48 kHz WAV (default `audiotap.wav` in aetherctl's private per-user temporary directory; `--out` sets the path), and prints buffer count, PCM seconds, discontinuity count, and the covered `sourceTime` span. A clean run reports exactly one discontinuity (the install itself). `--remote` drives the remote-HLS delivery path instead (direct AVPlayer ingest of an HLS url, no loopback): rendition/variant resolution, segment fetch + decrypt, playhead-follow decode. Verification tool for the PCM audio tap across the stream-copy and bridge audio paths.
