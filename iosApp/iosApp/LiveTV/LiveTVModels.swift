@@ -183,6 +183,16 @@ struct LiveTVChannel: Hashable, Identifiable, Sendable {
     let logoURL: URL?
     let category: String
     var streamID: Int? = nil
+    var musicPlayback: LiveTVMusicPlayback = .standard
+}
+
+enum LiveTVMusicPlayback: Hashable, Sendable {
+    case standard, videoWithAudioFallback, audioOnly
+
+    func canFallBack(after failure: LiveTVPlaybackFailure, detail: String?) -> Bool {
+        self == .videoWithAudioFallback && failure == .audioUnavailable
+            && detail?.split(separator: " ").first == "audioBridgeProducedNoOutput"
+    }
 }
 
 /// The list blocks only when there are no channels to browse; refresh failures become banners
@@ -210,8 +220,33 @@ struct LiveTVProgram: Hashable, Identifiable, Sendable {
     let startsAt: Date
     let endsAt: Date
     var summary: String? = nil
+    var host: String? = nil
 
     func isCurrent(at date: Date = .now) -> Bool { startsAt <= date && date < endsAt }
+
+    func progress(at date: Date) -> Double {
+        let duration = endsAt.timeIntervalSince(startsAt)
+        return duration > 0 ? min(1, max(0, date.timeIntervalSince(startsAt) / duration)) : 0
+    }
+}
+
+struct LiveTVProgrammeSchedule {
+    let current: LiveTVProgram?
+    let upcoming: [LiveTVProgram]
+
+    init(current: LiveTVProgram?, candidates: [LiveTVProgram], at date: Date) {
+        self.current = current.flatMap { $0.isCurrent(at: date) ? $0 : nil }
+        let earliest = self.current?.endsAt ?? date
+        var seen = Set<String>()
+        let ordered = candidates.filter { $0.startsAt > date && $0.startsAt >= earliest && $0.endsAt > $0.startsAt }
+            .sorted { $0.startsAt < $1.startsAt }
+        var next: [LiveTVProgram] = []
+        for program in ordered where seen.insert(program.id).inserted {
+            next.append(program)
+            if next.count == 3 { break }
+        }
+        upcoming = next
+    }
 }
 
 extension LiveTVProgram {
@@ -594,6 +629,7 @@ enum LiveTVStreamRoute: Equatable, Sendable {
     case transportStream
     /// An HLS playlist: the engine's live HLS route, with its live-ingest fallback.
     case hls
+    case audioOnly
 
     init(url: URL) {
         self = url.pathExtension.lowercased() == "m3u8" ? .hls : .transportStream
@@ -735,6 +771,8 @@ final class LiveTVPlaybackController {
     /// replacing its stream or overriding a manual pause.
     @ObservationIgnored private var systemPauseAwaitingResume = false
     @ObservationIgnored private var interruptionMayResumeAutomatically = false
+    @ObservationIgnored private var requestedMusicPlayback: LiveTVMusicPlayback = .standard
+    @ObservationIgnored private(set) var playsAudioOnly = false
     /// True while Live TV's own Picture in Picture window holds the stream. AVKit's Play and
     /// Pause there drive the engine directly, never through this controller, so motion over a
     /// pause is the viewer pressing Play in the window rather than an engine resuming itself.
@@ -769,8 +807,10 @@ final class LiveTVPlaybackController {
 
     /// Replaying the channel that is already active is a no-op, so a restarted SwiftUI task
     /// cannot throw away a healthy stream.
-    func play(channelID: String, url: URL) {
+    func play(channelID: String, url: URL, musicPlayback: LiveTVMusicPlayback = .standard) {
         guard activeChannelID != channelID || !holdsAudio else { return }
+        requestedMusicPlayback = musicPlayback
+        playsAudioOnly = musicPlayback == .audioOnly
         start(channelID: channelID, url: url)
     }
 
@@ -780,9 +820,13 @@ final class LiveTVPlaybackController {
     }
 
     /// Shows a failure for a channel without loading it, keeping Retry available.
-    func refuse(channelID: String, url: URL, failure: LiveTVPlaybackFailure) {
+    func refuse(channelID: String, url: URL, failure: LiveTVPlaybackFailure, musicPlayback: LiveTVMusicPlayback? = nil) {
         invalidateCurrentStream()
         output?.clear(final: false)
+        if let musicPlayback {
+            requestedMusicPlayback = musicPlayback
+            playsAudioOnly = musicPlayback == .audioOnly
+        }
         activeChannelID = channelID
         activeURL = url
         hasStartedPlayback = false
@@ -1018,7 +1062,18 @@ final class LiveTVPlaybackController {
     }
 
     private func fail(_ failure: LiveTVPlaybackFailure, detail: String?) {
+        #if os(iOS) || KYRO_STANDALONE_TESTS
+        KyroLifecycleJournal.record("livetv", "session_failed", "\(failure) detail=\(detail ?? "none")")
+        if !playsAudioOnly, requestedMusicPlayback.canFallBack(after: failure, detail: detail),
+           let channelID = activeChannelID, let url = activeURL {
+            playsAudioOnly = true
+            KyroLifecycleJournal.record("livetv", "music_audio_fallback", "reason=audio_bridge")
+            start(channelID: channelID, url: url)
+            return
+        }
+        #else
         KyroLifecycleJournal.record("livetv", "session_failed", "\(failure)")
+        #endif
         invalidateCurrentStream()
         output?.clear(final: false)
         state = .failed
@@ -1094,11 +1149,12 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         // Only one video engine plays at a time: a Silo movie in Picture in Picture keeps its own.
         guard !isOtherVideoActive() else {
             startupTrace?.record("player_request_rejected_other_video_active")
-            controller.refuse(channelID: channel.id, url: channel.streamURL, failure: .otherVideoActive)
+            controller.refuse(channelID: channel.id, url: channel.streamURL, failure: .otherVideoActive,
+                              musicPlayback: channel.musicPlayback)
             return
         }
         self.startupTrace = startupTrace
-        controller.play(channelID: channel.id, url: channel.streamURL)
+        controller.play(channelID: channel.id, url: channel.streamURL, musicPlayback: channel.musicPlayback)
     }
 
     func retry() {
@@ -1133,24 +1189,29 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         // Stop the outgoing stream first so nothing it publishes while the load task is being
         // scheduled is tagged with the new generation.
         engine.stop(final: false, releaseAudioSession: false)
-        let route = LiveTVStreamRoute(url: url)
+        let route: LiveTVStreamRoute = controller.playsAudioOnly ? .audioOnly : LiveTVStreamRoute(url: url)
         if let liveTVEngine = engine as? AetherLiveTVEngine {
             liveTVEngine.prepareRuntimeDiagnostics(sessionID: startupTrace?.id ?? UUID(), generation: generation, route: route)
         }
         loadTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled, self?.controller.generation == generation else { return }
             do {
                 try await engine.load(url, route: route)
                 self?.controller.loadReturned(generation: generation)
             } catch is CancellationError {
                 // A newer load or a stop superseded this one; the successor owns the session.
             } catch let error as LiveTVEngineLoadError {
-                self?.controller.loadFailed(error, generation: generation)
-                self?.startupTrace?.record("playback_failed")
-                self?.startupTrace = nil
+                guard let self, controller.generation == generation else { return }
+                controller.loadFailed(error, generation: generation)
+                if controller.state == .failed {
+                    startupTrace?.record("playback_failed")
+                    startupTrace = nil
+                }
             } catch {
-                self?.controller.loadFailed(LiveTVEngineLoadError(failure: .unknown, detail: nil), generation: generation)
-                self?.startupTrace?.record("playback_failed")
-                self?.startupTrace = nil
+                guard let self, controller.generation == generation else { return }
+                controller.loadFailed(LiveTVEngineLoadError(failure: .unknown, detail: nil), generation: generation)
+                startupTrace?.record("playback_failed")
+                startupTrace = nil
             }
         }
     }

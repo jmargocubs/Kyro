@@ -40,11 +40,34 @@ private final class IdleLiveTVScheduler: LiveTVScheduling {
 @MainActor
 private final class RecordingLiveTVOutput: LiveTVPlaybackOutput {
     var pauses = 0
-    func load(_ url: URL, generation: Int) {}
+    var events: [String] = []
+    func load(_ url: URL, generation: Int) { events.append("load") }
     func pause() { pauses += 1 }
     func resume() {}
-    func clear(final: Bool) {}
+    func clear(final: Bool) { events.append("clear") }
     func recoverLiveSource(_ url: URL, generation: Int) -> Bool { true }
+}
+
+@MainActor
+private final class RecordingMusicEngine: LiveTVEngineDriving {
+    var onPhase: ((LiveTVEnginePhase) -> Void)?
+    var onLiveSourceReset: (() -> Void)?
+    var onSystemInterruption: (() -> Void)?
+    var onSystemInterruptionEnded: (() -> Void)?
+    var onAudioRouteLost: (() -> Void)?
+    private(set) var stops = 0
+    private(set) var loads: [LiveTVStreamRoute] = []
+    private let events = AsyncStream<LiveTVStreamRoute>.makeStream()
+    var loadedRoutes: AsyncStream<LiveTVStreamRoute> { events.stream }
+
+    func load(_ url: URL, route: LiveTVStreamRoute) async throws {
+        loads.append(route)
+        events.continuation.yield(route)
+    }
+    func recoverLiveSource() -> Bool { false }
+    func play() {}
+    func pause() {}
+    func stop(final: Bool, releaseAudioSession: Bool) { stops += 1 }
 }
 
 private struct MoreMenuEnvKey: EnvironmentKey {
@@ -76,13 +99,79 @@ enum KyroBuild129HostChecks {
         count += 1
     }
 
-    static func main() throws {
+    static func main() async throws {
         moreMenuOverlayPropagation()
         fourthTabRadioAndPersistence()
         radioRouteAndHomeNavigationPolicies()
         liveTVPiPResumeYieldsRadio()
+        liveTVMusicFallback()
+        await liveTVMusicSessionTeardown()
+        programmeSchedule()
         try sourceContracts()
         print("Build 129: \(count) navigation, reachability and PiP checks passed.")
+    }
+
+    static func liveTVMusicSessionTeardown() async {
+        let engine = RecordingMusicEngine()
+        let session = LiveTVPlayerSession(scheduler: IdleLiveTVScheduler(), makeEngine: { engine }, isOtherVideoActive: { false })
+        func channel(_ id: String, mode: LiveTVMusicPlayback = .standard) -> LiveTVChannel {
+            LiveTVChannel(id: id, guideID: id, name: id, streamURL: URL(string: "https://tv.example/\(id).ts")!,
+                          logoURL: nil, category: "Music", musicPlayback: mode)
+        }
+        session.play(channel("superseded"))
+        session.play(channel("music", mode: .audioOnly))
+        check(engine.stops == 2 && session.enginesCreated == 1, "the same engine is stopped before each replacement load")
+        var routes = engine.loadedRoutes.makeAsyncIterator()
+        let route = await routes.next()
+        check(route == .audioOnly && engine.loads == [.audioOnly], "the cancelled tune never reaches the engine")
+        session.stop()
+        check(engine.stops == 3 && session.state == .stopped, "closing Live TV stops the audio engine")
+    }
+
+    static func liveTVMusicFallback() {
+        let output = RecordingLiveTVOutput()
+        let controller = LiveTVPlaybackController(scheduler: IdleLiveTVScheduler())
+        controller.output = output
+        let url = URL(string: "https://tv.example/live.ts")!
+        controller.play(channelID: "music", url: url, musicPlayback: .videoWithAudioFallback)
+        let first = controller.generation
+        let failure = LiveTVEnginePhase.failed(.audioUnavailable, detail: "audioBridgeProducedNoOutput")
+        controller.phaseChanged(failure, generation: first)
+        check(controller.playsAudioOnly && controller.state == .connecting && controller.generation != first,
+              "a music handoff retries the bridge failure on the audio route")
+        check(output.events == ["load", "load"], "fallback requests one replacement load")
+        controller.phaseChanged(failure, generation: first)
+        check(controller.state == .connecting, "a stale bridge failure cannot fail the replacement")
+        controller.phaseChanged(.playing, generation: controller.generation)
+        check(controller.state == .playing, "the audio route becomes ready on audio motion")
+        controller.phaseChanged(failure, generation: controller.generation)
+        check(controller.state == .failed && output.events == ["load", "load", "clear"], "no second fallback")
+
+        controller.play(channelID: "video", url: url)
+        controller.phaseChanged(failure, generation: controller.generation)
+        check(!controller.playsAudioOnly && controller.state == .failed, "ordinary video never falls back")
+        controller.play(channelID: "other-music", url: url, musicPlayback: .videoWithAudioFallback)
+        controller.phaseChanged(.failed(.audioUnavailable, detail: "audioSessionFailed"), generation: controller.generation)
+        check(!controller.playsAudioOnly && controller.state == .failed, "a system audio-session failure does not force audio-only")
+        controller.play(channelID: "listen", url: url, musicPlayback: .audioOnly)
+        check(controller.playsAudioOnly, "explicit Listen starts directly in audio-only mode")
+    }
+
+    static func programmeSchedule() {
+        let now = Date(timeIntervalSince1970: 1000)
+        func show(_ title: String, _ start: Double, _ end: Double, summary: String? = nil) -> LiveTVProgram {
+            LiveTVProgram(id: title, channelID: "example", title: title,
+                          startsAt: now.addingTimeInterval(start), endsAt: now.addingTimeInterval(end), summary: summary)
+        }
+        let current = show("Hits 1 with Alex D.", -60, 60, summary: "Full provider description.")
+        let next = show("The Weekend Countdown", 60, 120)
+        let later = show("Verified with Davis Burleson", 120, 180)
+        let schedule = LiveTVProgrammeSchedule(current: current, candidates: [later, next, current, next], at: now)
+        check(schedule.current?.summary == "Full provider description." && current.progress(at: now) == 0.5,
+              "description and progress come from the current EPG entry")
+        check(schedule.upcoming == [next, later], "upcoming entries are ordered, deduplicated and exclude the current item")
+        check(LiveTVProgrammeSchedule(current: current, candidates: [next], at: current.endsAt).current == nil,
+              "a programme is not current at its end boundary")
     }
 
     /// Confirms the SwiftUI rule that caused Build 128's regression: `.environment`

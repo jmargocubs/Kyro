@@ -187,10 +187,15 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
 
     /// The Live TV player for the same channel: the video, or a stream the
     /// audio player can't read. Radio stops first, so only one session plays.
-    func watchInLiveTV(_ station: KyroRadioStation) async {
+    func watchInLiveTV(_ station: KyroRadioStation, audioOnly: Bool = false) async {
+        let player = KyroRadioPlayer.shared
+        let generation = player.machine.generation
         guard let source = station.iptv,
-              let channel = await service.musicChannels(providerID: source.providerID, ids: [source.channelID]).first else { return }
-        KyroRadioPlayer.shared.stop()
+              var channel = await service.musicChannels(providerID: source.providerID, ids: [source.channelID]).first,
+              !Task.isCancelled, generation == player.machine.generation else { return }
+        channel.musicPlayback = audioOnly ? .audioOnly : .videoWithAudioFallback
+        player.stop()
+        KyroLifecycleJournal.record("radio", "live_tv_handoff", "radio_stopped=1 audio_only=\(audioOnly ? 1 : 0)")
         service.choose(channel, from: .shell)
     }
 
@@ -735,8 +740,86 @@ struct KyroIPTVHistoryRow: View {
 
 // MARK: - Now Playing additions
 
-/// For an IPTV station: the guide's current programme, and the Live TV player
-/// when the audio player can't read the stream (or to watch the video).
+/// Programming from the existing guides, not from now-playing song metadata.
+struct KyroRadioProgrammeSection: View {
+    let station: KyroRadioStation
+    var card = false
+    @State private var expanded = false
+    @State private var fullDescription = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let schedule = schedule(at: context.date)
+            if schedule.current != nil || !schedule.upcoming.isEmpty {
+                DisclosureGroup(isExpanded: $expanded) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let current = schedule.current {
+                            Text(current.title).font(.headline)
+                            Text("\(current.startsAt.formatted(date: .omitted, time: .shortened)) – \(current.endsAt.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption).foregroundStyle(.secondary)
+                            ProgressView(value: current.progress(at: context.date))
+                                .accessibilityLabel("Programme progress")
+                            if let host = current.host { Text("Host: \(host)").font(.subheadline) }
+                            if let summary = current.summary, !summary.isEmpty {
+                                Text(summary).font(.subheadline).lineLimit(fullDescription || summary.count <= 100 ? nil : 3)
+                                if summary.count > 100 {
+                                    Button(fullDescription ? "Show Less" : "Read Full Description") { fullDescription.toggle() }
+                                        .font(.footnote.weight(.semibold)).buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                        if !schedule.upcoming.isEmpty {
+                            Text("Up Next").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                            ForEach(schedule.upcoming) { program in
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(program.title).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(program.startsAt, format: .dateTime.hour().minute())
+                                        .monospacedDigit().foregroundStyle(.secondary)
+                                }
+                                .font(.subheadline)
+                            }
+                        }
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("On Now & Up Next", systemImage: "calendar").font(.headline)
+                        if !expanded, let current = schedule.current {
+                            Text(current.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                .padding(card ? 16 : 0)
+                .background {
+                    if card { RoundedRectangle(cornerRadius: 16).fill(.primary.opacity(0.07)) }
+                }
+                .onChange(of: schedule.current?.id) { fullDescription = false }
+            }
+        }
+    }
+
+    private func schedule(at date: Date) -> LiveTVProgrammeSchedule {
+        if let channel = KyroIPTVMusicLibrary.shared.liveChannel(for: station) {
+            let service = LiveTVService.shared
+            _ = service.guideRevision
+            _ = service.guideChannelRevision(for: channel)
+            let pair = service.programPair(for: channel, at: date)
+            let listings = service.guidePrograms(for: channel, overlapping: DateInterval(start: date, duration: 12 * 3_600))
+            return .init(current: pair.current, candidates: listings.map(LiveTVProgram.init) + [pair.next].compactMap { $0 }, at: date)
+        }
+        guard let sourceID = station.customSourceID,
+              let listings = KyroRadioCustomSources.shared.snapshots[sourceID]?.programmes[station.id] else {
+            return .init(current: nil, candidates: [], at: date)
+        }
+        let programs = listings.filter { KyroRadioProgrammeFilter.informative($0, stationName: station.name) }.map {
+            LiveTVProgram(id: EPGProgram.id(channelID: $0.channel, start: $0.start), channelID: $0.channel,
+                          title: $0.title, startsAt: $0.start, endsAt: $0.end, summary: $0.summary, host: $0.host)
+        }
+        return .init(current: programs.first(where: { $0.isCurrent(at: date) }), candidates: programs, at: date)
+    }
+}
+
+/// Opens the same IPTV channel in Live TV after releasing Radio's stream.
 struct KyroIPTVNowPlayingExtras: View {
     let station: KyroRadioStation?
     let failed: Bool
@@ -744,12 +827,8 @@ struct KyroIPTVNowPlayingExtras: View {
     private let library = KyroIPTVMusicLibrary.shared
 
     var body: some View {
-        if let station, let channel = library.liveChannel(for: station) {
+        if let station, station.iptv != nil {
             VStack(alignment: .leading, spacing: 8) {
-                if let program = LiveTVService.shared.programPair(for: channel).current {
-                    Label("On now: \(program.title)", systemImage: "list.bullet.rectangle")
-                        .font(.footnote).lineLimit(2)
-                }
                 Button {
                     Task { await library.watchInLiveTV(station) }
                 } label: {
@@ -759,6 +838,13 @@ struct KyroIPTVNowPlayingExtras: View {
                 .buttonStyle(.bordered)
                 .tint(tint)
                 .accessibilityHint("Stops Radio and opens this channel in the Live TV player")
+                Button {
+                    Task { await library.watchInLiveTV(station, audioOnly: true) }
+                } label: {
+                    Label("Listen in Live TV", systemImage: "headphones").font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .tint(tint)
             }
         }
     }

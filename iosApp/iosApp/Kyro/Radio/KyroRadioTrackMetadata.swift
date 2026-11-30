@@ -441,6 +441,9 @@ final class KyroRadioTrackSettings {
     static let shared = KyroRadioTrackSettings()
     private(set) var preferences: KyroRadioTrackPreferences
     @ObservationIgnored private let defaults: UserDefaults
+    #if os(iOS)
+    @ObservationIgnored var onRecognitionChanged: (() -> Void)?
+    #endif
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -451,10 +454,20 @@ final class KyroRadioTrackSettings {
         var next = preferences
         change(&next)
         guard next != preferences else { return }
+        let previous = preferences.recognizeSongs
         preferences = next
         next.save(to: defaults)
+        #if os(iOS)
+        if previous != next.recognizeSongs { onRecognitionChanged?() }
+        #endif
     }
 
-    func reload() { preferences = .load(from: defaults) }
+    func reload() {
+        let previous = preferences.recognizeSongs
+        preferences = .load(from: defaults)
+        #if os(iOS)
+        if previous != preferences.recognizeSongs { onRecognitionChanged?() }
+        #endif
+    }
 }
 #endif

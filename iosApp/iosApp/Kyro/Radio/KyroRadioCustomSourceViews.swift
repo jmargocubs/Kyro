@@ -199,7 +199,9 @@ struct KyroRadioCustomSourcePage: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .siloPageBackground()
-        .searchable(text: $search, prompt: "Search \(source?.name ?? "stations")")
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Search \(source?.name ?? "stations")")
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(source?.name ?? "Radio Source")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -268,9 +270,11 @@ struct KyroRadioCustomSourcePage: View {
                             }
                         }
                         if !index.states.isEmpty {
-                            filterMenu("State", value: page.state) {
+                            filterMenu("State", value: page.state.map(KyroRadioGeography.regionName)) {
                                 Button("All States") { page.state = nil }
-                                ForEach(index.states, id: \.self) { state in Button(state) { page.state = state } }
+                                ForEach(index.states, id: \.self) { state in
+                                    Button(KyroRadioGeography.regionName(state)) { page.state = state }
+                                }
                             }
                         }
                         if !index.groups.isEmpty {

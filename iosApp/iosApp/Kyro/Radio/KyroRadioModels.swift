@@ -120,12 +120,14 @@ struct KyroRadioStation: Codable, Hashable, Identifiable, Sendable {
         if let customSourceName {
             // Build 159: call sign and frequency once, then the provider's market.
             let name = KyroRadioStationName(self.name)
-            let place = [customCity, state.isEmpty ? nil : state].compactMap { $0 }.joined(separator: ", ")
+            let place = KyroRadioGeography.location(city: customCity, region: state)
             let parts = [name.detail, place.isEmpty ? nil : place].compactMap { $0 }
             return parts.isEmpty ? customSourceName : parts.joined(separator: " · ")
         }
         if let iptv { return [iptv.collection.title, iptv.providerName].filter { !$0.isEmpty }.joined(separator: " · ") }
-        let parts = [state, country.isEmpty ? countryCode : country].filter { !$0.isEmpty }
+        let parts = [countryCode == "US" ? KyroRadioGeography.regionName(state) : state,
+                     country.isEmpty ? Locale.current.localizedString(forRegionCode: countryCode) ?? countryCode : country]
+            .filter { !$0.isEmpty }
         return parts.joined(separator: ", ")
     }
 
@@ -620,6 +622,40 @@ enum KyroRadioTitleCleanup {
 /// call sign "WWFX-FM", frequency "100.1 FM". Only the trailing "(CALL)" and
 /// "· frequency" parts that iHeart-style playlists write are removed; anything
 /// else stays in the title.
+enum KyroRadioGeography {
+    private static let regions = Dictionary(uniqueKeysWithValues: [
+        "AL:Alabama", "AK:Alaska", "AZ:Arizona", "AR:Arkansas", "CA:California", "CO:Colorado", "CT:Connecticut",
+        "DE:Delaware", "DC:District of Columbia", "FL:Florida", "GA:Georgia", "HI:Hawaii", "ID:Idaho", "IL:Illinois",
+        "IN:Indiana", "IA:Iowa", "KS:Kansas", "KY:Kentucky", "LA:Louisiana", "ME:Maine", "MD:Maryland",
+        "MA:Massachusetts", "MI:Michigan", "MN:Minnesota", "MS:Mississippi", "MO:Missouri", "MT:Montana",
+        "NE:Nebraska", "NV:Nevada", "NH:New Hampshire", "NJ:New Jersey", "NM:New Mexico", "NY:New York",
+        "NC:North Carolina", "ND:North Dakota", "OH:Ohio", "OK:Oklahoma", "OR:Oregon", "PA:Pennsylvania",
+        "RI:Rhode Island", "SC:South Carolina", "SD:South Dakota", "TN:Tennessee", "TX:Texas", "UT:Utah",
+        "VT:Vermont", "VA:Virginia", "WA:Washington", "WV:West Virginia", "WI:Wisconsin", "WY:Wyoming",
+        "AS:American Samoa", "GU:Guam", "MP:Northern Mariana Islands", "PR:Puerto Rico", "VI:U.S. Virgin Islands"
+    ].map { entry in
+        let pair = entry.split(separator: ":", maxSplits: 1)
+        return (String(pair[0]), String(pair[1]))
+    })
+
+    static func regionName(_ raw: String) -> String {
+        let region = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = region.uppercased()
+        return regions[key.hasPrefix("US-") ? String(key.dropFirst(3)) : key] ?? region
+    }
+
+    static func location(city: String?, region: String) -> String {
+        var city = (city ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let regionName = regionName(region)
+        if let comma = city.lastIndex(of: ","), !regionName.isEmpty,
+           Self.regionName(String(city[city.index(after: comma)...])).caseInsensitiveCompare(regionName) == .orderedSame {
+            city = city[..<comma].trimmingCharacters(in: .whitespaces)
+        }
+        if city.caseInsensitiveCompare(regionName) == .orderedSame { return regionName }
+        return [city, regionName].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
 struct KyroRadioStationName: Equatable, Sendable {
     let title: String
     let callSign: String?

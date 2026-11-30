@@ -190,6 +190,7 @@ struct LiveTVWatchView: View {
             ZStack {
                 AetherPlayerSurface(engine: aether)
                 LiveTVSubtitleLayer(engine: aether)
+                LiveTVAudioArtwork(engine: aether, channel: channel)
             }
                 .task {
                     service.attachPictureInPicture()

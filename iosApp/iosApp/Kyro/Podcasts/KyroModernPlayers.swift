@@ -581,6 +581,9 @@ struct KyroRadioModernPlayer: View {
                     KyroRadioPlayerActionBar(tint: .white, accent: KyroModernStyle.crimson, showsFavorite: false)
                         .background(KyroModernStyle.card(cornerRadius: 16))
                     volume
+                    if let station = player.station {
+                        KyroRadioProgrammeSection(station: station, card: true).id(station.id)
+                    }
                 }
                 .frame(maxWidth: 560)
                 .padding(.horizontal, 24)

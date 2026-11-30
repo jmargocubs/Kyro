@@ -27,6 +27,7 @@ enum KyroBuild159HostChecks {
         names(stations)
         try programmes(stations, xml: xml)
         try browsing(stations, fixtures: fixtures)
+        stationStreamOverride(stations)
         group = "recorded-responses"
         try nowPlaying(fixtures: fixtures)
         try directory(stations, fixtures: fixtures)
@@ -40,6 +41,35 @@ enum KyroBuild159HostChecks {
         try contracts(root: root)
         let total = counts.values.reduce(0, +)
         print("Build 159: \(total) checks passed — real feed \(counts["real-feed"] ?? 0), recorded responses \(counts["recorded-responses"] ?? 0), synthetic logic \(counts["synthetic-logic"] ?? 0), source contracts \(counts["source-contract"] ?? 0).")
+    }
+
+    private static func stationStreamOverride(_ stations: [KyroRadioStation]) {
+        let original = stations.first { $0.customGuideID == "15286" }!
+        let wnij = stations.first { $0.customGuideID == "15168" }!
+        let wnur = KyroIHeartStreamOverride.playbackStation(original, usesIHeartServices: true)
+        check(wnur.id == original.id && wnur.playbackCandidates.map(\.absoluteString) == [
+            "https://stream.rcs.revma.com/w4pmmfkdx4zuv", "https://stream.rcs.revma.com/w4pmmfkdx4zuv/hls.m3u8"
+        ] && !wnur.isHLS, "WNUR uses its official progressive stream before the feed's HLS candidate")
+        check(KyroIHeartStreamOverride.playbackStation(wnij, usesIHeartServices: true) == wnij
+              && KyroIHeartStreamOverride.playbackStation(original, usesIHeartServices: false) == original,
+              "the override leaves WNIJ and other sources alone")
+        var changed = original
+        changed.streamURL = URL(string: "https://example.com/new")
+        check(KyroIHeartStreamOverride.playbackStation(changed, usesIHeartServices: true) == changed,
+              "a changed WNUR feed address is not overwritten")
+        var machine = KyroRadioPlaybackMachine()
+        _ = machine.play(wnur)
+        _ = machine.playerFailed(generation: machine.generation, reason: .streamMissing)
+        check(machine.candidate == 1 && machine.state == .connecting, "candidate failure tries HLS before reconnecting")
+        for attempt in 1...KyroRadioPlaybackMachine.maxReconnectAttempts {
+            _ = machine.playerFailed(generation: machine.generation, reason: .streamMissing)
+            check(machine.state == .reconnecting(attempt: attempt), "each attempt stays in the bounded retry budget")
+            _ = machine.reconnectDue(generation: machine.generation)
+        }
+        _ = machine.playerFailed(generation: machine.generation, reason: .streamMissing)
+        check(machine.state == .failed(.streamMissing), "the existing retry budget ends in an actionable missing-stream error")
+        _ = machine.resume()
+        check(machine.state == .connecting, "manual Retry remains available")
     }
 
     // MARK: Real feed
@@ -89,6 +119,15 @@ enum KyroBuild159HostChecks {
         let pair = KyroRadioProgrammeFilter.current([show, show, next], stationName: "Power 105.1 (WWPR-FM) · 105.1 FM",
                                                     now: start.addingTimeInterval(60))
         check(pair.now == show && pair.next == next, "a real show title is shown once, with the next one")
+        let sample = Data("""
+        <tv><channel id="42"><display-name>Local Station</display-name></channel>
+        <programme channel="42" start="20261129180000 +0000" stop="20261129190000 +0000">
+        <title>Drive Time</title><desc>Interviews &amp; music with Alex.</desc><credits><presenter>Alex</presenter></credits>
+        </programme></tv>
+        """.utf8)
+        let customGuide = try KyroRadioXMLTV.parse(sample)
+        check(customGuide.programmes.first?.summary == "Interviews & music with Alex."
+              && customGuide.programmes.first?.host == "Alex", "the custom schedule preserves descriptions and explicit hosts")
         check(KyroRadioProgrammeFilter.current([show], stationName: "Power 105.1", now: start.addingTimeInterval(4_000)).now == nil,
               "an ended programme isn't shown as current")
     }
@@ -177,7 +216,10 @@ enum KyroBuild159HostChecks {
         let pike = stations.first { $0.customGuideID == "5509" }!
         let enriched = KyroIHeartDirectory.apply(details["5509"], to: pike)
         check(KyroRadioGenre.genres(for: enriched) == [.classicRock, .rock], "directory genres feed Radio's genres")
-        check(enriched.location == "WWFX-FM · 100.1 FM · Worcester, MA", "the row shows call sign, frequency and market once")
+        check(enriched.location == "WWFX-FM · 100.1 FM · Worcester, Massachusetts", "the row shows call sign, frequency and market once")
+        check(KyroRadioGeography.location(city: "Chicago, IL", region: "US-IL") == "Chicago, Illinois"
+              && KyroRadioGeography.regionName("PR") == "Puerto Rico", "location deduplicates region codes and names territories")
+        check(KyroRadioGeography.location(city: nil, region: "WI") == "Wisconsin", "no missing-city punctuation")
         check(KyroRadioGenre.genres(for: pike).isEmpty, "without details, nothing is guessed from the name")
         check(KyroIHeartDirectory.apply(nil, to: pike) == pike, "no details changes nothing")
         let ids = stations.compactMap(\.customGuideID)
@@ -238,8 +280,13 @@ enum KyroBuild159HostChecks {
         check(policy.record(.noMatch) == 45 && policy.record(.noMatch) == 90 && policy.record(.noMatch) == 180
               && policy.record(.noMatch) == 300 && policy.record(.noMatch) == 300, "misses back off to five minutes")
         check(policy.record(.match("ISRC3")) == 75 && policy.misses == 0, "a match resets the back-off")
+        check(policy.record(.failed(permanent: false)) == 300 && !policy.isConfirmed
+              && policy.record(.match("ISRC3")) == 75, "a failed window breaks the confirmation chain")
         check(policy.record(.failed(permanent: false)) == 300 && policy.record(.failed(permanent: true)) == nil && policy.disabled,
-              "a refused installation stops recognition for the session")
+              "persistent failures stop recognition for the session without claiming a signing refusal")
+        check(KyroRadioRecognitionStatus.noTap.message != KyroRadioRecognitionStatus.serviceError.message
+              && KyroRadioRecognitionStatus.noResponse.message != KyroRadioRecognitionStatus.noMatch.message,
+              "Station Info distinguishes no audio input, service failure, timeout, and a returned non-match")
         check(KyroRadioRecognitionPolicy.windowSeconds <= 12, "each window listens 12 s at most")
     }
 
@@ -310,14 +357,20 @@ enum KyroBuild159HostChecks {
         let recognizer = code(try source("Kyro/Radio/KyroRadioSongRecognizer.swift"))
         check(recognizer.contains("tap()") && !recognizer.contains("makeFrameExtractor") && !recognizer.contains("AetherEngine()")
               && !recognizer.contains("URLSession"), "recognition reads the playing session's audio only")
+        check(recognizer.contains("self.run == run") && recognizer.contains("detachActiveTap?()")
+              && player.contains("self.machine.generation == generation"), "old station callbacks cannot detach or publish into a new station")
+        check(recognizer.contains("stage=tap_unavailable") && recognizer.contains("stage=signature_submitted")
+              && recognizer.contains("match_timeout"), "diagnostics distinguish missing PCM, request submission and timeout")
         let engine = code(try source("Kyro/Radio/KyroIPTVAudioEngine.swift"))
         check(engine.contains("engine.installAudioTap()") && engine.components(separatedBy: "engine.load(url:").count == 2,
               "the tap is the existing session's; no second IPTV load")
         let customViews = code(try source("Kyro/Radio/KyroRadioCustomSourceViews.swift"))
         check(customViews.contains("Task.detached(priority: .userInitiated) { index.stations(filter) }"), "source filtering runs off the main thread")
+        check(customViews.contains(".navigationBarDrawer(displayMode: .always)") && customViews.contains(".safeAreaInset(edge: .bottom")
+              && customViews.contains("KyroRadioPageNowPlayingBar()"), "source search uses the navigation bar and the local mini-player reserves list space")
         let project = try String(contentsOfFile: root + "/iosApp/project.yml", encoding: .utf8)
-        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.159\"").count == 5
-              && project.components(separatedBy: "CURRENT_PROJECT_VERSION: 159").count == 5, "every product is 1.0.159 (159)")
+        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.160\"").count == 5
+              && project.components(separatedBy: "CURRENT_PROJECT_VERSION: 160").count == 5, "all four iOS products are 1.0.160 (160)")
         check(project.contains("revision: f470d8dc610537929c83ef31877287e9d2ad9d28"), "AetherEngine pin unchanged")
     }
 }
