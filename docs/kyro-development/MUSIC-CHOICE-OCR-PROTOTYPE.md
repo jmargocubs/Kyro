@@ -55,3 +55,23 @@ Evidence is retained locally under `artifacts/musicchoice-ocr/`: source photos, 
 The original PCM patch is untouched. The new video patch is separately retained as `Packages/Patches/aether-musicchoice-video.patch`; materialization verifies the exact stacked tree using a temporary Git index rather than overwriting a modified checkout. The local engine experiment commit is `35badfd`. Reverting the parent OCR experiment commit removes its patch/helper changes; regeneration then expects the original PCM-only checkout, so move the separately modified engine checkout aside rather than overwrite it. The parent helper continues to refuse unexpected worktree contents.
 
 **Readiness: not ready as a reliable metadata feature or for packaging.** The same-session frame mechanism is demonstrated, but the accuracy/history gate failed. The prototype is retained disabled for review. Version/build remain 1.0.160 / 160. No IPA, publication, simulator, production Oracle operation, paid API or tvOS change was made. Android, Roku and Web are outside this isolated Apple Vision/audio-host experiment; no PR or parity issue was opened.
+
+## Hybrid catalog evaluation
+
+The host probe lets the branded Vision passes produce candidates rather than rejecting every disagreement. The iTunes matcher requires strong title and full artist credit, including any featured credit. It permits one character edit in a primary field only when the other primary field is exact and the album independently supports the result. It keeps edition markers significant, rejects ties between distinct releases, and omits artwork when equivalent results disagree. A store track date is not treated as an album year. The probe caches responses for the run and spaces requests four seconds apart; no catalog request is wired to playback.
+
+Run from the repository root:
+
+```sh
+bash scripts/run-musicchoice-ocr-host-checks.sh --catalog \
+  artifacts/musicchoice-ocr/design-reference.jpg \
+  artifacts/musicchoice-ocr/broadcast-chris-young.jpg \
+  artifacts/musicchoice-ocr/broadcast-titanium.jpg \
+  artifacts/musicchoice-ocr/decoded-frame.png
+```
+
+The live US iTunes Search probe passed the policy checks but matched **3 of 4** saved fixtures, representing two of three distinct songs. It recovered Chris Young's title despite the conflicting Vision pass and corrected the re-encoded Titanium album. It refused The Darkness: the catalog returned bonus-track, anniversary and compilation releases rather than an unambiguous exact album. The refused frame was correctly read by Vision, so this is a catalog coverage/edition problem, not another OCR error. No wrong match was accepted in this set. The two Titanium frames are from the same photographed screen; the set is not representative of current authorized IPTV broadcasts. A bounded MusicBrainz recording-search probe returned HTTP 503, so no MusicBrainz accuracy or availability claims are made.
+
+On the Mac, Vision took 349–1,305 ms per fixture and catalog matching 1.29–3.87 ms. The full probe made four catalog requests and took 18.84 s wall time (including rate-limit waits), 2.45 s process CPU, and 125,108,224 bytes peak RSS. These are whole-probe measurements, not incremental overhead or iPhone resource measurements.
+
+The fixture gate failed. The feature remains disabled: no player, mini-player, system metadata, listening history, or statistics integration changed, and no engine or generic iOS Release build was run after this failed gate. The earlier engine and app validation above is historical, not validation of a shipping hybrid feature.
