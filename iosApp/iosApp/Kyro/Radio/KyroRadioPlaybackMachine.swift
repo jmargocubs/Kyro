@@ -7,12 +7,14 @@ enum KyroRadioPlaybackError: Equatable, Sendable {
     case noStream
     /// Every stream address and reconnection attempt failed.
     case streamFailed
+    case streamMissing
 
     var message: String {
         switch self {
         case .unsupportedFormat: "This station uses a stream format Kyro can’t play."
         case .noStream: "This station has no playable stream address."
         case .streamFailed: "Couldn’t connect to this station. Check your connection, then try again."
+        case .streamMissing: "The station’s stream could not be found. Refresh the Radio source or try the station’s website."
         }
     }
 }
@@ -93,7 +95,7 @@ struct KyroRadioPlaybackMachine: Equatable, Sendable {
     mutating func resume() -> [Effect] {
         guard station != nil else { return [] }
         switch state {
-        case .paused, .failed(.streamFailed):
+        case .paused, .failed(.streamFailed), .failed(.streamMissing):
             resumesAfterInterruption = false
             reconnectAttempts = 0
             candidate = 0
@@ -134,7 +136,7 @@ struct KyroRadioPlaybackMachine: Equatable, Sendable {
     /// The stream failed or stalled. Another address of the same station is
     /// tried first; then up to `maxReconnectAttempts` reconnections with
     /// growing delays; then a clear failure with Retry.
-    mutating func playerFailed(generation: Int) -> [Effect] {
+    mutating func playerFailed(generation: Int, reason: KyroRadioPlaybackError = .streamFailed) -> [Effect] {
         guard generation == self.generation, state.isActive, let station else { return [] }
         if state == .connecting, candidate + 1 < station.playbackCandidates.count {
             candidate += 1
@@ -143,7 +145,7 @@ struct KyroRadioPlaybackMachine: Equatable, Sendable {
         }
         guard reconnectAttempts < Self.maxReconnectAttempts else {
             self.generation += 1
-            state = .failed(.streamFailed)
+            state = .failed(reason)
             return [.stopPlayer]
         }
         reconnectAttempts += 1

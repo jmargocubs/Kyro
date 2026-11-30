@@ -5,35 +5,20 @@ import Foundation
 import OSLog
 import ShazamKit
 
-/// Build 159: optional song recognition for IPTV music channels whose streams
-/// carry no song details (Music Choice draws them into the video picture;
-/// device journals from Build 158 show no title in the stream or guide).
-///
-/// It listens to the audio already playing, through AetherEngine's read-only
-/// decoded-audio tap (mono 48 kHz): no second connection, no video decoding.
-/// A window lasts at most 12 seconds; ShazamKit sends Apple an audio
-/// signature, not the audio. Windows run 75–300 seconds apart
-/// (`KyroRadioRecognitionPolicy`), so the tap is attached under 15% of the
-/// time while matching and far less during talk or ads. Off by default.
-///
-/// A match shows at once as "Identified by Shazam". It is counted in Recently
-/// Played Songs and listening statistics only after a second window confirms
-/// the same song. If ShazamKit refuses this installation (the app's signing
-/// may not carry the ShazamKit service), recognition stops for the session
-/// and Station Info says so.
+/// Optional recognition using only decoded audio from the active connection.
 @MainActor
 final class KyroRadioSongRecognizer {
     enum Event {
         case match(KyroRadioTrack, confirmed: Bool)
         case noMatch(consecutive: Int)
-        case unavailable
+        case status(KyroRadioRecognitionStatus)
     }
 
     var onEvent: ((Event) -> Void)?
     private(set) var isRunning = false
-    private(set) var lastFailure: String?
     private var task: Task<Void, Never>?
-    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.cubbiestream.kyro", category: "KyroRadio")
+    private var run = UUID()
+    private var detachActiveTap: (() -> Void)?
 
     /// Starts windows for the playing channel. `tap` attaches the engine's
     /// tap (nil when nothing plays); `detach` removes it after each window.
@@ -42,28 +27,52 @@ final class KyroRadioSongRecognizer {
                detach: @escaping @MainActor () -> Void) {
         cancel()
         isRunning = true
+        let run = self.run
         task = Task { [weak self] in
             var policy = KyroRadioRecognitionPolicy()
             var delay: TimeInterval = 4
             var failures = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                guard !Task.isCancelled, let stream = tap() else { break }
-                let result = await Self.window(stream, seconds: KyroRadioRecognitionPolicy.windowSeconds)
-                detach()
-                guard !Task.isCancelled, let self else { break }
+                guard !Task.isCancelled, let self, self.run == run else { break }
+                guard let stream = tap() else {
+                    self.onEvent?(.status(.noTap))
+                    KyroLifecycleJournal.record("radio", "recognition", "source=\(source) stage=tap_unavailable")
+                    break
+                }
+                self.detachActiveTap = detach
+                self.onEvent?(.status(.listening))
+                let sample = await Self.capture(stream)
+                guard !Task.isCancelled, self.run == run else { break }
+                self.detachActiveTap?()
+                self.detachActiveTap = nil
+                let result: WindowResult
+                switch sample {
+                case .signature(let signature, let rate):
+                    self.onEvent?(.status(.requesting))
+                    KyroLifecycleJournal.record("radio", "recognition", "source=\(source) stage=signature_submitted sample_rate=\(rate)")
+                    result = await Self.match(signature)
+                case .failed(let status, let code):
+                    result = .failed(status, code)
+                }
+                guard !Task.isCancelled, self.run == run else { break }
                 let outcome: KyroRadioRecognitionPolicy.Outcome
                 switch result {
                 case .match(let item):
                     failures = 0
-                    guard var track = KyroRadioTrackParser.timed(title: item.title, artist: item.artist, album: nil,
-                                                                 stationName: stationName), track.artist != nil else {
+                    guard var track = item.lazy.compactMap({ match in
+                        KyroRadioTrackParser.timed(title: match.title, artist: match.artist, album: nil, stationName: stationName)
+                            .flatMap { $0.artist != nil ? $0 : nil }
+                    }).first else {
+                        KyroLifecycleJournal.record("radio", "recognition", "source=\(source) result=match_rejected")
                         outcome = .noMatch
                         break
                     }
                     track.source = .recognized
-                    track.artworkURL = item.artworkURL.flatMap { $0.scheme == "https" ? $0 : nil }
-                    outcome = .match(item.isrc ?? track.identity)
+                    track.artworkURL = item.first {
+                        KyroRadioTrackParser.timed(title: $0.title, artist: $0.artist, album: nil, stationName: stationName)?.identity == track.identity
+                    }?.artworkURL.flatMap { $0.scheme == "https" ? $0 : nil }
+                    outcome = .match(track.identity)
                     delay = policy.record(outcome) ?? 300
                     self.onEvent?(.match(track, confirmed: policy.isConfirmed))
                     KyroLifecycleJournal.record("radio", "recognition", "source=\(source) result=match confirmed=\(policy.isConfirmed ? 1 : 0)")
@@ -71,31 +80,29 @@ final class KyroRadioSongRecognizer {
                 case .noMatch:
                     failures = 0
                     outcome = .noMatch
-                case .failed(let code):
+                case .failed(let status, let code):
                     failures += 1
-                    self.lastFailure = code
-                    // The same refusal twice in a row means this installation can't use ShazamKit.
+                    self.onEvent?(.status(status))
                     outcome = .failed(permanent: failures >= 2)
-                    KyroLifecycleJournal.record("radio", "recognition", "source=\(source) result=error code=\(code)")
+                    KyroLifecycleJournal.record("radio", "recognition", "source=\(source) result=error stage=\(status.rawValue) code=\(code)")
                 }
-                guard let next = policy.record(outcome) else {
-                    self.logger.error("song recognition unavailable: \(self.lastFailure ?? "unknown", privacy: .public)")
-                    self.onEvent?(.unavailable)
-                    break
-                }
+                guard let next = policy.record(outcome) else { break }
                 if case .noMatch = outcome {
                     self.onEvent?(.noMatch(consecutive: policy.misses))
                     KyroLifecycleJournal.record("radio", "recognition", "source=\(source) result=none")
                 }
                 delay = next
             }
-            self?.isRunning = false
+            if self?.run == run { self?.isRunning = false }
         }
     }
 
     func cancel() {
         task?.cancel()
         task = nil
+        run = UUID()
+        detachActiveTap?()
+        detachActiveTap = nil
         isRunning = false
     }
 
@@ -104,59 +111,80 @@ final class KyroRadioSongRecognizer {
     struct Item: Sendable {
         let title: String?
         let artist: String?
-        let isrc: String?
         let artworkURL: URL?
     }
 
     enum WindowResult: Sendable {
-        case match(Item)
+        case match([Item])
         case noMatch
-        case failed(String)
+        case failed(KyroRadioRecognitionStatus, String)
     }
 
-    private final class SessionBox: @unchecked Sendable {
-        let session = SHSession()
+    private enum Capture: @unchecked Sendable {
+        case signature(SHSignature, Int)
+        case failed(KyroRadioRecognitionStatus, String)
     }
 
-    /// Feeds up to `seconds` of tap audio to one ShazamKit session and returns
-    /// the first answer: a match, or no match when the window ends.
-    nonisolated static func window(_ stream: AsyncStream<AudioTapBuffer>, seconds: Double) async -> WindowResult {
-        let box = SessionBox()
-        return await withTaskGroup(of: WindowResult?.self) { group in
+    nonisolated private static func capture(_ stream: AsyncStream<AudioTapBuffer>) async -> Capture {
+        await withTaskGroup(of: Capture.self) { group in
             group.addTask {
+                let generator = SHSignatureGenerator()
                 var fed = 0.0
-                for await buffer in stream {
-                    if Task.isCancelled { return nil }
-                    box.session.matchStreamingBuffer(buffer.buffer, at: nil)
-                    fed += Double(buffer.buffer.frameLength) / max(1, buffer.buffer.format.sampleRate)
-                    if fed >= seconds { break }
-                }
-                // Give the last signature a moment to come back.
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                return .noMatch
-            }
-            group.addTask {
-                for await result in box.session.results {
-                    switch result {
-                    case .match(let match):
-                        guard let item = match.mediaItems.first else { continue }
-                        return .match(Item(title: item.title, artist: item.artist, isrc: item.isrc, artworkURL: item.artworkURL))
-                    case .noMatch:
-                        continue
-                    case .error(let error, _):
-                        let ns = error as NSError
-                        return .failed("\(ns.domain.split(separator: ".").last ?? "error")-\(ns.code)")
+                for await sample in stream {
+                    let buffer = sample.buffer
+                    guard !Task.isCancelled else { break }
+                    guard buffer.frameLength > 0 else { continue }
+                    let rate = buffer.format.sampleRate
+                    guard buffer.format.channelCount == 1, [48_000.0, 44_100, 32_000, 16_000].contains(rate) else {
+                        return .failed(.invalidAudio, "pcm_format")
+                    }
+                    do { try generator.append(buffer, at: nil) }
+                    catch { return .failed(.invalidAudio, errorCode(error)) }
+                    fed += Double(buffer.frameLength) / rate
+                    if fed >= KyroRadioRecognitionPolicy.windowSeconds {
+                        return .signature(generator.signature(), Int(rate))
                     }
                 }
-                return nil
+                return .failed(.noSamples, fed > 0 ? "short_pcm" : "no_pcm")
             }
-            var answer: WindowResult = .noMatch
-            while let next = await group.next() {
-                if let next { answer = next; break }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(18))
+                return .failed(.noSamples, "capture_timeout")
             }
+            let result = await group.next() ?? .failed(.noSamples, "no_pcm")
+            group.cancelAll()
+            return result
+        }
+    }
+
+    nonisolated private static func match(_ signature: SHSignature) async -> WindowResult {
+        await withTaskGroup(of: WindowResult.self) { group in
+            group.addTask {
+                guard !Task.isCancelled else { return .failed(.noResponse, "cancelled") }
+                let session = SHSession()
+                var answers = session.results.makeAsyncIterator()
+                session.match(signature)
+                switch await answers.next() {
+                case .match(let match):
+                    return .match(match.mediaItems.map { Item(title: $0.title, artist: $0.artist, artworkURL: $0.artworkURL) })
+                case .noMatch: return .noMatch
+                case .error(let error, _): return .failed(.serviceError, errorCode(error))
+                case nil: return .failed(.noResponse, "no_callback")
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(12))
+                return .failed(.noResponse, "match_timeout")
+            }
+            let answer = await group.next() ?? .failed(.noResponse, "no_callback")
             group.cancelAll()
             return answer
         }
+    }
+
+    nonisolated private static func errorCode(_ error: Error) -> String {
+        let ns = error as NSError
+        return "\(ns.domain)-\(ns.code)"
     }
 }
 #endif

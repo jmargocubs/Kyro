@@ -40,9 +40,16 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
     func load(_ url: URL, route: LiveTVStreamRoute) async throws {
         // Live only, fast-zap joins. HLS takes the engine's live HLS route, whose ingest fallback
         // covers HEVC-in-TS carriage and refused mounts; everything else is read by the engine.
-        let options = LoadOptions(isLive: true, liveJoinProfile: .fastZap, nativeRemoteHLS: route == .hls)
+        var options = LoadOptions(isLive: true, liveJoinProfile: .fastZap, nativeRemoteHLS: route == .hls)
+        if route == .audioOnly {
+            options = LoadOptions(isLive: true, audioOnly: true, autoplay: true, preferredDecodePath: .software)
+        }
         do {
             _ = try await engine.load(url: url, options: options)
+            #if os(iOS)
+            KyroLifecycleJournal.record("livetv", "track_inventory",
+                                        "route=\(engine.videoRoute) audio_tracks=\(engine.audioTracks.count) video_detected=\(engine.sourceVideoCodecName != nil ? 1 : 0)")
+            #endif
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -95,7 +102,7 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
         finishRuntimeDiagnostics(phase: "replaced")
         runtimeID = sessionID
         runtimeGeneration = generation
-        runtimeRoute = route == .hls ? "hls" : "transport_stream"
+        runtimeRoute = route == .audioOnly ? "audio_only" : route == .hls ? "hls" : "transport_stream"
     }
 
     private func beginRuntimeDiagnostics() {
@@ -323,6 +330,9 @@ struct LiveTVPlayerView: View {
                         }
                         .onDisappear { onSurfaceDismounted?() }
                     LiveTVSubtitleLayer(engine: aether)
+                    #if os(iOS)
+                    LiveTVAudioArtwork(engine: aether, channel: channel)
+                    #endif
                 }
                 .ignoresSafeArea()
             }
@@ -800,6 +810,22 @@ private struct LiveTVChannelPickerView: View {
 }
 
 #if os(iOS)
+struct LiveTVAudioArtwork: View {
+    @ObservedObject var engine: AetherEngine
+    let channel: LiveTVChannel
+
+    var body: some View {
+        if case .audio = engine.videoRoute {
+            VStack(spacing: 8) {
+                LiveTVChannelLogo(channel: channel, size: CGSize(width: 64, height: 64))
+                Text("Audio Playback").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 /// The shared Phase B1 entry point used by both the portrait watch frame and the full-screen
 /// Live TV player. It owns no playback state: all selections go directly to the session's one
 /// AetherEngine, and the sheet observes the engine's published track inventory.

@@ -102,6 +102,7 @@ final class KyroIPTVAudioEngine {
                                   preferredDecodePath: plan.softwareDecode ? .software : .automatic)
         logger.info("iptv audio load route=\(plan.route.rawValue, privacy: .public) generation=\(generation)")
         loadTask = Task { [weak self] in
+            guard !Task.isCancelled, self?.generation == generation else { return }
             do {
                 _ = try await engine.load(url: url, options: options)
             } catch is CancellationError {
@@ -132,7 +133,12 @@ final class KyroIPTVAudioEngine {
     func installSongTap() -> AsyncStream<AudioTapBuffer>? {
         guard let engine, holdsAudio else { return nil }
         let stream = engine.installAudioTap()
-        return engine.audioTapHasDeliverySource ? stream : nil
+        guard engine.audioTapHasDeliverySource else {
+            KyroLifecycleJournal.record("radio", "recognition_tap", "route=\(engine.videoRoute) delivery=0")
+            return nil
+        }
+        KyroLifecycleJournal.record("radio", "recognition_tap", "route=\(engine.videoRoute) delivery=1")
+        return stream
     }
 
     func removeSongTap() { engine?.removeAudioTap() }

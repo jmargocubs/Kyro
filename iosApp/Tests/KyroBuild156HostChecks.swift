@@ -456,8 +456,8 @@ enum KyroBuild156HostChecks {
         check(backup.contains("collections.update { $0.merge(restored) }"), "restoring collections merges, never replaces")
         let project = try String(contentsOfFile: root + "/iosApp/project.yml", encoding: .utf8)
         check(project.contains("revision: f470d8dc610537929c83ef31877287e9d2ad9d28"), "AetherEngine stays at the reviewed revision")
-        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.159\"").count == 5
-              && project.components(separatedBy: "CURRENT_PROJECT_VERSION: 159").count == 5, "all four iOS products are 1.0.159 (159)")
+        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.160\"").count == 5
+              && project.components(separatedBy: "CURRENT_PROJECT_VERSION: 160").count == 5, "all four iOS products are 1.0.160 (160)")
         let resolved = try String(contentsOfFile: root + "/iosApp/Silo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
                                   encoding: .utf8)
         check(resolved.contains("9c87af0231fd1403654c14a0e867fe8aa43c5bea") && resolved.contains("f470d8dc610537929c83ef31877287e9d2ad9d28"),

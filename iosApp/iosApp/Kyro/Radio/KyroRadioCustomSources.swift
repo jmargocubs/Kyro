@@ -22,6 +22,8 @@ struct KyroRadioProgramme: Codable, Equatable, Sendable {
     var title: String
     var start: Date
     var end: Date
+    var summary: String? = nil
+    var host: String? = nil
 }
 
 enum KyroRadioCustomParser {
@@ -123,6 +125,8 @@ final class KyroRadioXMLTV: NSObject, XMLParserDelegate {
     private var field = ""
     private var text = ""
     private var title = ""
+    private var summary: String?
+    private var host: String?
     private var channelsByName: [String: Set<String>] = [:]
     private var channelOccurrences: [String: Int] = [:]
     private let formatter: DateFormatter = {
@@ -143,9 +147,12 @@ final class KyroRadioXMLTV: NSObject, XMLParserDelegate {
             channel = attributeDict["id"] ?? ""
             channelOccurrences[channel, default: 0] += 1
         }
-        if elementName == "programme" { attributes = attributeDict; title = "" }
+        if elementName == "programme" { attributes = attributeDict; title = ""; summary = nil; host = nil }
     }
-    func parser(_ parser: XMLParser, foundCharacters string: String) { if text.count < 1024 { text += string } }
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        let limit = field == "desc" ? 4_096 : 1_024
+        if text.count < limit { text += string.prefix(limit - text.count) }
+    }
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
         if elementName == "display-name" {
             let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -153,11 +160,17 @@ final class KyroRadioXMLTV: NSObject, XMLParserDelegate {
             channelsByName[name, default: []].insert(channel)
         }
         if elementName == "title" { title = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if elementName == "desc", summary == nil { summary = cleanField(text) }
+        if elementName == "presenter", host == nil { host = cleanField(text) }
         if elementName == "programme", programmes.count < 100_000,
            let start = formatter.date(from: attributes["start"] ?? ""), let end = formatter.date(from: attributes["stop"] ?? ""), end > start {
-            programmes.append(.init(channel: attributes["channel"] ?? "", title: title, start: start, end: end))
+            programmes.append(.init(channel: attributes["channel"] ?? "", title: title, start: start, end: end, summary: summary, host: host))
         }
         field = ""; text = ""
+    }
+    private func cleanField(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
     func matchedChannel(_ station: KyroRadioStation) -> String? {
         if let id = station.customGuideID, names[id] != nil {

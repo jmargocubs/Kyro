@@ -52,7 +52,7 @@ final class KyroRadioPlayer {
     @ObservationIgnored private let client: KyroRadioBrowserClient
     @ObservationIgnored private var player: AVPlayer?
     @ObservationIgnored private var metadataOutput: AVPlayerItemMetadataOutput?
-    @ObservationIgnored private let metadataDelegate = MetadataDelegate()
+    @ObservationIgnored private var metadataDelegate: MetadataDelegate?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var itemNotifications: [NSObjectProtocol] = []
     @ObservationIgnored private var sessionNotifications: [NSObjectProtocol] = []
@@ -96,8 +96,8 @@ final class KyroRadioPlayer {
     /// The station's provider service owns song details; stream metadata waits.
     @ObservationIgnored private var providerOwnsTrack = false
     @ObservationIgnored private let recognizer = KyroRadioSongRecognizer()
-    /// Recognition stopped for this session because ShazamKit refused it.
-    private(set) var recognitionUnavailable = false
+    private(set) var recognitionStatus: KyroRadioRecognitionStatus = .waiting
+    @ObservationIgnored private var recognitionAttempted = false
     /// The current song was confirmed (counted in history and statistics).
     @ObservationIgnored private var trackVerified = false
     @ObservationIgnored private var activityCheckpoint: Task<Void, Never>?
@@ -123,7 +123,7 @@ final class KyroRadioPlayer {
         self.client = client
         self.songs = songs ?? .shared
         self.effects = effects ?? .shared
-        metadataDelegate.onMetadata = { [weak self] value in self?.receiveStreamMetadata(value) }
+        KyroRadioTrackSettings.shared.onRecognitionChanged = { [weak self] in self?.recognitionPreferenceChanged() }
         audioClaim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { [weak self] in
             guard let self else { return false }
             return self.machine.isActive || (self.isBoundToSystemMedia && self.machine.retainsAudioForSystemTransport)
@@ -163,6 +163,8 @@ final class KyroRadioPlayer {
     }
 
     private func start(_ station: KyroRadioStation) {
+        let isIHeart = station.customSourceID.flatMap { KyroRadioCustomSources.shared.source($0)?.usesIHeartServices } ?? false
+        let station = KyroIHeartStreamOverride.playbackStation(station, usesIHeartServices: isIHeart)
         setActivityPlaying(false)
         clearTrack(publish: false)
         artwork = nil
@@ -268,6 +270,16 @@ final class KyroRadioPlayer {
     // MARK: IPTV (Build 140)
 
     private func startIPTV(_ url: URL, generation: Int) {
+        playingURL = url
+        journal("start", generation: generation)
+        if let source = station?.iptv {
+            let liveTV = LiveTVService.shared
+            if !liveTV.sportsPlaybackIsActive,
+               liveTV.playerSession.activeChannelID?.hasPrefix(source.providerID.uuidString + ":") == true {
+                liveTV.playerSession.stop()
+                KyroLifecycleJournal.record("radio", "live_tv_handoff", "live_tv_stopped=1")
+            }
+        }
         activateAudioSession()
         let engine = iptvEngine ?? makeIPTVEngine()
         armStartupTimeout(generation: generation)
@@ -286,6 +298,7 @@ final class KyroRadioPlayer {
         guard generation == machine.generation, machine.isActive else { return }
         switch event {
         case .playing:
+            if machine.state != .playing || waitingForIPTVAudio { journal("playing", generation: generation) }
             let wasWaiting = waitingForIPTVAudio
             waitingForIPTVAudio = false
             startupTimeout?.cancel()
@@ -308,9 +321,11 @@ final class KyroRadioPlayer {
                 try? await Task.sleep(nanoseconds: Self.iptvStallSeconds * 1_000_000_000)
                 guard !Task.isCancelled, let self else { return }
                 self.stallWatchdog = nil
+                self.journal("stalled", generation: generation)
                 self.apply { $0.playerFailed(generation: generation) }
             }
         case .failed:
+            journal("engine_failed", generation: generation)
             apply { $0.playerFailed(generation: generation) }
         case .inactive:
             setActivityPlaying(false)
@@ -324,10 +339,17 @@ final class KyroRadioPlayer {
         // Live radio: a short forward buffer keeps it near the live edge.
         item.preferredForwardBufferDuration = 8
         let output = AVPlayerItemMetadataOutput(identifiers: nil)
+        let metadataDelegate = MetadataDelegate()
+        metadataDelegate.onMetadata = { [weak self] value in
+            guard let self, self.machine.generation == generation else { return }
+            self.receiveStreamMetadata(value)
+        }
+        self.metadataDelegate = metadataDelegate
         output.setDelegate(metadataDelegate, queue: .main)
         item.add(output)
         metadataOutput = output
         playingURL = url
+        journal("start", generation: generation)
         tapUnavailable = false
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
@@ -340,9 +362,13 @@ final class KyroRadioPlayer {
                     guard let self, generation == self.machine.generation else { return }
                     if status == .failed {
                         let error = item.error as NSError?
-                        self.journal("item_failed", generation: generation,
-                                     detail: error.map { "\($0.domain.split(separator: ".").last ?? "")-\($0.code)" } ?? "unknown")
-                        self.apply { $0.playerFailed(generation: generation) }
+                        let httpStatus = item.errorLog()?.events.last?.errorStatusCode
+                        self.journal("item_failed", generation: generation, detail:
+                            (error.map { "\($0.domain)-\($0.code)" } ?? "unknown") + (httpStatus.map { " status=\($0)" } ?? ""))
+                        let reason: KyroRadioPlaybackError = httpStatus == 404 || httpStatus == 410
+                            || (error?.domain == NSURLErrorDomain && error?.code == NSURLErrorFileDoesNotExist)
+                            ? .streamMissing : .streamFailed
+                        self.apply { $0.playerFailed(generation: generation, reason: reason) }
                     }
                     if status == .readyToPlay { self.attachAudioTapIfNeeded() }
                 }
@@ -426,6 +452,8 @@ final class KyroRadioPlayer {
         providerTask = nil
         providerOwnsTrack = false
         recognizer.cancel()
+        recognitionAttempted = false
+        recognitionStatus = .waiting
         iptvEngine?.stop(releaseAudioSession: false)
         if !(machine.state.isReconnecting) { reconnectTask?.cancel() }
         observations.forEach { $0.invalidate() }
@@ -436,6 +464,7 @@ final class KyroRadioPlayer {
         player?.replaceCurrentItem(with: nil)
         player = nil
         metadataOutput = nil
+        metadataDelegate = nil
     }
 
     // MARK: On-device listening time
@@ -617,20 +646,31 @@ final class KyroRadioPlayer {
     /// IPTV music, when the listener turned recognition on and the stream and
     /// guide give no song.
     private func startRecognitionIfNeeded() {
-        guard KyroRadioTrackSettings.shared.preferences.recognizeSongs, !recognitionUnavailable,
-              !recognizer.isRunning, let station, station.iptv != nil, let engine = iptvEngine else { return }
+        guard !recognitionAttempted, let station, let source = station.iptv?.collection.rawValue,
+              let engine = iptvEngine else { return }
+        recognitionAttempted = true
+        let enabled = KyroRadioTrackSettings.shared.preferences.recognizeSongs
+        KyroLifecycleJournal.record("radio", "recognition", "source=\(source) enabled=\(enabled ? 1 : 0)")
+        guard enabled else { return }
         let stationID = station.id
+        let generation = machine.generation
         recognizer.onEvent = { [weak self] event in
-            guard let self, self.station?.id == stationID, self.machine.isActive else { return }
+            guard let self, self.station?.id == stationID, self.machine.generation == generation,
+                  self.machine.isActive, KyroRadioTrackSettings.shared.preferences.recognizeSongs else { return }
             switch event {
             case .match(let track, let confirmed):
-                // A guide song from the provider stays; recognition fills the gap.
-                guard self.track?.source != .guide else { return }
+                self.recognitionStatus = confirmed ? .confirmed : .identified
+                guard self.track == nil || self.track?.source == .recognized else {
+                    KyroLifecycleJournal.record("radio", "recognition", "source=\(source) stage=verified_metadata_preferred")
+                    return
+                }
                 self.adopt(track, expiresAt: Date().addingTimeInterval(6 * 60), verified: confirmed)
+                KyroLifecycleJournal.record("radio", "recognition", "source=\(source) stage=adopted")
             case .noMatch(let consecutive):
+                self.recognitionStatus = .noMatch
                 if consecutive >= 2, self.track?.source == .recognized { self.clearTrack(publish: true) }
-            case .unavailable:
-                self.recognitionUnavailable = true
+            case .status(let status):
+                self.recognitionStatus = status
             }
         }
         recognizer.start(stationName: station.name, source: station.iptv?.collection.rawValue ?? "iptv",
@@ -638,12 +678,24 @@ final class KyroRadioPlayer {
                          detach: { [weak engine] in engine?.removeSongTap() })
     }
 
+    private func recognitionPreferenceChanged() {
+        recognizer.cancel()
+        recognitionAttempted = false
+        recognitionStatus = .waiting
+        if !KyroRadioTrackSettings.shared.preferences.recognizeSongs, track?.source == .recognized {
+            clearTrack(publish: true)
+        }
+        if isPlaying { startRecognitionIfNeeded() }
+    }
+
     /// Build 159: playback evidence for device checks. Source kind and event
     /// only; never a station name, address or title.
     private func journal(_ event: String, generation: Int, detail: String? = nil) {
-        guard let station else { return }
+        guard generation == machine.generation, let station else { return }
         let kind = station.iptv != nil ? "iptv" : station.customSourceID != nil ? "custom" : "internet"
-        let format = station.isHLS ? "hls" : (playingURL?.pathExtension.lowercased()).flatMap { ["aac", "mp3", "m3u8", "pls", "m3u"].contains($0) ? $0 : nil } ?? "other"
+        let ext = playingURL?.pathExtension.lowercased()
+        let format = (ext == "m3u8" || station.isHLS) ? "hls"
+            : ["aac", "mp3", "pls", "m3u"].first { $0 == ext || (ext == "" && $0 == station.codec.lowercased()) } ?? "other"
         KyroLifecycleJournal.record("radio", "player_\(event)",
             "source=\(kind) format=\(format) attempt=\(machine.reconnectAttempts)" + (detail.map { " detail=\($0)" } ?? ""))
     }

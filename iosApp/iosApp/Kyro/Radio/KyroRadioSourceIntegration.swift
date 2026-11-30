@@ -1,6 +1,23 @@
 #if os(iOS) || KYRO_STANDALONE_TESTS
 import Foundation
 
+/// Prefer WNUR's published progressive endpoint over the failing HLS entry
+/// in the iHeart feed. Keep the feed URL as an alternative, and never rewrite
+/// changed addresses, other source IDs, or streams with explicit headers.
+enum KyroIHeartStreamOverride {
+    static func playbackStation(_ station: KyroRadioStation, usesIHeartServices: Bool) -> KyroRadioStation {
+        guard usesIHeartServices, station.customGuideID == "15286", station.streamHeaders == nil,
+              station.streamURL?.absoluteString == "https://stream.rcs.revma.com/w4pmmfkdx4zuv/hls.m3u8",
+              let official = URL(string: "https://stream.rcs.revma.com/w4pmmfkdx4zuv") else { return station }
+        var copy = station
+        copy.resolvedURL = official
+        copy.codec = "MP3"
+        copy.isHLS = false
+        copy.homepage = copy.homepage ?? URL(string: "https://www.wnur.org/")
+        return copy
+    }
+}
+
 // Build 159: rules that make custom sources (iHeartRadio first) behave like
 // Radio's built-in services. Pure, so the host checks cover them with the real
 // 7,044-station feed and recorded provider responses.
@@ -175,6 +192,26 @@ enum KyroRadioProgrammeFilter {
 /// When an opt-in recognition window runs, and when a recognised song counts.
 /// A match shows at once; it is recorded in Recently Played Songs and
 /// listening statistics only when a second window confirms the same song.
+enum KyroRadioRecognitionStatus: String, Equatable, Sendable {
+    case waiting, listening, requesting, noTap, noSamples, invalidAudio, noResponse, serviceError, noMatch, identified, confirmed
+
+    var message: String {
+        switch self {
+        case .waiting: "Waiting for station audio."
+        case .listening: "Listening to the station."
+        case .requesting: "Checking the audio with Shazam."
+        case .noTap: "This playback route does not provide audio samples for song identification."
+        case .noSamples: "The player did not deliver enough audio to identify a song."
+        case .invalidAudio: "Shazam could not use the audio format supplied by the player."
+        case .noResponse: "Shazam did not respond in time."
+        case .serviceError: "Shazam could not complete the request. See playback diagnostics for the error code."
+        case .noMatch: "No usable song match yet."
+        case .identified: "Song identified. A second match is needed to record it in history."
+        case .confirmed: "Song match confirmed."
+        }
+    }
+}
+
 struct KyroRadioRecognitionPolicy: Equatable, Sendable {
     enum Outcome: Equatable, Sendable { case match(String), noMatch, failed(permanent: Bool) }
 
@@ -200,6 +237,8 @@ struct KyroRadioRecognitionPolicy: Equatable, Sendable {
             confirmations = 0
             return [45.0, 90, 180, 300][min(misses - 1, 3)]
         case .failed(let permanent):
+            lastIdentity = nil
+            confirmations = 0
             if permanent { disabled = true; return nil }
             misses += 1
             return 300
@@ -242,7 +281,7 @@ struct KyroRadioCustomSourceIndex: Sendable {
     init(_ stations: [KyroRadioStation]) {
         entries = stations.map { station in
             let name = KyroRadioStationName(station.name)
-            let search = KyroRadioTrackParser.fold([station.name, station.state, station.customCity ?? ""]
+            let search = KyroRadioTrackParser.fold([station.name, station.state, KyroRadioGeography.regionName(station.state), station.customCity ?? ""]
                 .joined(separator: " ") + " " + station.tags.joined(separator: " ")).lowercased()
             return Entry(station: station, name: name, search: search, genres: KyroRadioGenre.genres(tags: station.tags),
                          state: station.state.isEmpty ? nil : station.state)

@@ -945,6 +945,11 @@ struct KyroRadioNowPlayingView: View {
                                              showsFavorite: false)
                         .background { palette.panel() }
                     volume(palette)
+                    if let station = player.station {
+                        KyroRadioProgrammeSection(station: station, card: true)
+                            .foregroundStyle(palette.panelPrimary)
+                            .id(station.id)
+                    }
                 }
                 .frame(maxWidth: 520)
                 .padding(.horizontal, 18)

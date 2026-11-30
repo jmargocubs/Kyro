@@ -214,6 +214,7 @@ struct KyroRadioStationInfoSheet: View {
                         if player.trackArtwork != nil { LabeledContent("Artwork", value: "Apple Music catalogue") }
                     }
                 }
+                KyroRadioProgrammeSection(station: station).id(station.id)
                 Section("Station") {
                     if KyroRadioStationPresentation.title(station) != station.name {
                         LabeledContent("Channel Name", value: station.name)
@@ -252,9 +253,9 @@ struct KyroRadioStationInfoSheet: View {
                         Spacer()
                         KyroAudioOutputPicker(tint: .secondary, activeTint: KyroTheme.accent).frame(width: 44, height: 44)
                     }
-                    if station.iptv != nil, KyroRadioTrackSettings.shared.preferences.recognizeSongs, player.recognitionUnavailable {
-                        Text("Song identification isn’t available on this installation (Shazam refused the request).")
-                            .font(.footnote).foregroundStyle(.secondary)
+                    if station.iptv != nil {
+                        LabeledContent("Song Identification", value: KyroRadioTrackSettings.shared.preferences.recognizeSongs
+                                       ? player.recognitionStatus.message : "Off in Radio Settings")
                     }
                     if station.iptv != nil {
                         KyroIPTVNowPlayingExtras(station: station, failed: { if case .failed = player.state { true } else { false } }())
