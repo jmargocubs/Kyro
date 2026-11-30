@@ -1,0 +1,422 @@
+{
+  "channel": {
+    "id": "194adbca-34d6-cb94-b153-3488ee563308",
+    "name": "SiriusXM Hits 1",
+    "number": "2",
+    "deeplink": "SiriusXMHits1"
+  },
+  "results": [
+    {
+      "timestamp": "2026-11-30T05:30:57.293Z",
+      "track": {
+        "id": "CW6J-PY8Y",
+        "title": "Nicole Kidman",
+        "artists": [
+          "ADÉLA"
+        ]
+      },
+      "spotify": {
+        "id": "70cHKK8bHAfJrOGVnfRG9J",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851ac9d5d5263e9f03802d6864c",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02ac9d5d5263e9f03802d6864c",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273ac9d5d5263e9f03802d6864c",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:27:33.761Z",
+      "track": {
+        "id": "RUU7-9SZB",
+        "title": "Self Aware",
+        "artists": [
+          "Temper City"
+        ]
+      },
+      "spotify": {
+        "id": "4qW3BbQAwZsrnu8a3ZRdyT",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485195f127e7c6575002aff58d8a",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0295f127e7c6575002aff58d8a",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27395f127e7c6575002aff58d8a",
+        "previewUrl": "https://p.scdn.co/mp3-preview/3e31112f55766d6a49e57a07f1c9285ad2563fd9?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:24:29.634Z",
+      "track": {
+        "id": "IAFL-WQBP",
+        "title": "petal",
+        "artists": [
+          "Ariana Grande"
+        ]
+      },
+      "spotify": {
+        "id": "70pVCVMGjmIWPbWXDwf11e",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048518baf677ee2d8dda6cc9fcbd7",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e028baf677ee2d8dda6cc9fcbd7",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2738baf677ee2d8dda6cc9fcbd7",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:19:32.859Z",
+      "track": {
+        "id": "EJBW-IB3V",
+        "title": "Coming Up Roses",
+        "artists": [
+          "Harry Styles"
+        ]
+      },
+      "spotify": {
+        "id": "0QPdjsMOUhwouq1NS3HwfQ",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485174959140f550b11049c18a38",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0274959140f550b11049c18a38",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27374959140f550b11049c18a38",
+        "previewUrl": "https://p.scdn.co/mp3-preview/03a64c71a3d7477335cd39a069e0e175e65798b6?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:15:44.568Z",
+      "track": {
+        "id": "D3GK-D6RR",
+        "title": "ACES",
+        "artists": [
+          "Fall Out Boy"
+        ]
+      },
+      "spotify": {
+        "id": "2sCwIkIPsvrZXbHNQWkvo8",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851ba164a2207400c58899d22c6",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02ba164a2207400c58899d22c6",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273ba164a2207400c58899d22c6",
+        "previewUrl": "https://p.scdn.co/mp3-preview/30f7b8c7a6ff30fcac28310e6cebccb6601ecd7a?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:11:20.920Z",
+      "track": {
+        "id": "MWAC-JQ7L",
+        "title": "brand new chanel$",
+        "artists": [
+          "Slayyyter"
+        ]
+      },
+      "spotify": {
+        "id": "3FZoov0ORtnr8TznSNI1y2",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048513103722365f06b955e03d7a8",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e023103722365f06b955e03d7a8",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2733103722365f06b955e03d7a8",
+        "previewUrl": "https://p.scdn.co/mp3-preview/95297876197a033305be0132cf1646a176fd3e1a?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:08:26.764Z",
+      "track": {
+        "id": "PTMZ-FZ7Y",
+        "title": "You (Demo)",
+        "artists": [
+          "MILEY"
+        ]
+      },
+      "spotify": {
+        "id": "1aaIsercuqhPhCq58Eq6Cc",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851c39eaa3450d342d09a6977cb",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02c39eaa3450d342d09a6977cb",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273c39eaa3450d342d09a6977cb",
+        "previewUrl": "https://p.scdn.co/mp3-preview/2e4ece824ddbb6cd181e0eeb158dd7fff3b28324?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:05:13.021Z",
+      "track": {
+        "id": "E2W8-QMMV",
+        "title": "oh yeah?",
+        "artists": [
+          "Steve Lacy"
+        ]
+      },
+      "spotify": {
+        "id": "22NHkFYbgxB2Zirj29Gbp8",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048514ea9ba86cd9506a004bab042",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e024ea9ba86cd9506a004bab042",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2734ea9ba86cd9506a004bab042",
+        "previewUrl": "https://p.scdn.co/mp3-preview/72b6457625435b7f64c345e86930e5f0071c559c?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:01:16.741Z",
+      "track": {
+        "id": "A4IW-LJQR",
+        "title": "Patient Zero",
+        "artists": [
+          "Taylor Swift"
+        ]
+      },
+      "spotify": {
+        "id": "49JeKZqejPtqJKpK7x9Ew4",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851b2de0f5e12f0b369fde79953",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02b2de0f5e12f0b369fde79953",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273b2de0f5e12f0b369fde79953",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:56:58.987Z",
+      "track": {
+        "id": "Q2EJ-EG1N",
+        "title": "Champagne",
+        "artists": [
+          "Remi Wolf"
+        ]
+      },
+      "spotify": {
+        "id": "0Rxs96nQeboThWCNzP4H0c",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851fa3db827a24dd8dbaa1bf245",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02fa3db827a24dd8dbaa1bf245",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273fa3db827a24dd8dbaa1bf245",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:52:36.913Z",
+      "track": {
+        "id": "5FTG-5OBU",
+        "title": "Draw You Out",
+        "artists": [
+          "Noah Kahan"
+        ]
+      },
+      "spotify": {
+        "id": "5KTcGJKm4HgLhLt8Tc7EQ5",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851ff163890a7e96a400bc40b8a",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02ff163890a7e96a400bc40b8a",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273ff163890a7e96a400bc40b8a",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:49:28.870Z",
+      "track": {
+        "id": "R3ZV-Z1N4",
+        "title": "greedy",
+        "artists": [
+          "Tate McRae"
+        ]
+      },
+      "spotify": {
+        "id": "3rUGC1vUpkDG9CZFHMur1t",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048515f677b5d3b81f08badd0775b",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e025f677b5d3b81f08badd0775b",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2735f677b5d3b81f08badd0775b",
+        "previewUrl": "https://p.scdn.co/mp3-preview/509929d4486f6a5bd2bee24595cc285b2dd41789?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:46:06.247Z",
+      "track": {
+        "id": "D99Z-XUF8",
+        "title": "Bass Persuades",
+        "artists": [
+          "Miley Cyrus"
+        ]
+      },
+      "spotify": {
+        "id": "2FZcjBYK4dTt48q94pJbJD",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485140e583b55bdddcf70516fa6c",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0240e583b55bdddcf70516fa6c",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27340e583b55bdddcf70516fa6c",
+        "previewUrl": "https://p.scdn.co/mp3-preview/e57b7c5fcb52b8bb4c781cc1e2e5b25f8a6c6e79?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:43:11.940Z",
+      "track": {
+        "id": "365E-E9ON",
+        "title": "take me home (4 christmas)",
+        "artists": [
+          "Olivia Rodrigo"
+        ]
+      },
+      "spotify": {
+        "id": "4UjYZS6Jbt3lee27qmiNOu",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851046e076b1fba2bac0770f65f",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02046e076b1fba2bac0770f65f",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273046e076b1fba2bac0770f65f",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:39:57.657Z",
+      "track": {
+        "id": "3CL4-OKVB",
+        "title": "Easier",
+        "artists": [
+          "5 Seconds of Summer"
+        ]
+      },
+      "spotify": {
+        "id": "2bjUEg4jBtKBlPdNrTAppI",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851726005f0f81903e157d9dbc7",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02726005f0f81903e157d9dbc7",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273726005f0f81903e157d9dbc7",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:35:47.240Z",
+      "track": {
+        "id": "MWAC-JQ7L",
+        "title": "brand new chanel$",
+        "artists": [
+          "Slayyyter"
+        ]
+      },
+      "spotify": {
+        "id": "3FZoov0ORtnr8TznSNI1y2",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048513103722365f06b955e03d7a8",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e023103722365f06b955e03d7a8",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2733103722365f06b955e03d7a8",
+        "previewUrl": "https://p.scdn.co/mp3-preview/95297876197a033305be0132cf1646a176fd3e1a?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:32:52.451Z",
+      "track": {
+        "id": "G6OD-V5EJ",
+        "title": "I Knew It, I Knew You",
+        "artists": [
+          "Taylor Swift"
+        ]
+      },
+      "spotify": {
+        "id": "5uPaqMMt59KGrdKIitDRqa",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048516d338faa0810f73b98e09848",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e026d338faa0810f73b98e09848",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2736d338faa0810f73b98e09848",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:29:40.829Z",
+      "track": {
+        "id": "V1M2-244P",
+        "title": "Go Easy",
+        "artists": [
+          "Dua Lipa"
+        ]
+      },
+      "spotify": {
+        "id": "7koaKeYj2Xkw1vItkRUlX4",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485117b02e0470f9792de151e0b2",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0217b02e0470f9792de151e0b2",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27317b02e0470f9792de151e0b2",
+        "previewUrl": "https://p.scdn.co/mp3-preview/032ef848b95da6e788fef2f9706a24c398deda37?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:25:30.228Z",
+      "track": {
+        "id": "5PSE-APKB",
+        "title": "Love Me Not",
+        "artists": [
+          "Ravyn Lenae"
+        ]
+      },
+      "spotify": {
+        "id": "1UNEuG9DYOWiikf00ayr52",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048515511ceaa955a2bfd9ae90c21",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e025511ceaa955a2bfd9ae90c21",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2735511ceaa955a2bfd9ae90c21",
+        "previewUrl": "https://p.scdn.co/mp3-preview/b78746b83ae613f5eb46d7807740520091cbc050?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:21:45.246Z",
+      "track": {
+        "id": "52DR-KXK4",
+        "title": "expectations",
+        "artists": [
+          "Olivia Rodrigo",
+          "Chappell Roan"
+        ]
+      },
+      "spotify": {
+        "id": "3XmwAZpIMNpTJy8faw3ajD",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048518798cafb286d35be11eda4f2",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e028798cafb286d35be11eda4f2",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2738798cafb286d35be11eda4f2",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:18:13.115Z",
+      "track": {
+        "id": "FDAX-28ZZ",
+        "title": "I Want You To Know",
+        "artists": [
+          "Zedd",
+          "Selena Gomez"
+        ]
+      },
+      "spotify": {
+        "id": "1JDIArrcepzWDTAWXdGYmP",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851d040bc5b46915b49a64d7b1d",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02d040bc5b46915b49a64d7b1d",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273d040bc5b46915b49a64d7b1d",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:14:04.956Z",
+      "track": {
+        "id": "D3GK-D6RR",
+        "title": "ACES",
+        "artists": [
+          "Fall Out Boy"
+        ]
+      },
+      "spotify": {
+        "id": "2sCwIkIPsvrZXbHNQWkvo8",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851ba164a2207400c58899d22c6",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02ba164a2207400c58899d22c6",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273ba164a2207400c58899d22c6",
+        "previewUrl": "https://p.scdn.co/mp3-preview/30f7b8c7a6ff30fcac28310e6cebccb6601ecd7a?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:11:47.766Z",
+      "track": {
+        "id": "8YE9-8Q7L",
+        "title": "Mi Chico",
+        "artists": [
+          "Dj Goja",
+          "Jason Derulo",
+          "Melody"
+        ]
+      },
+      "spotify": {
+        "id": "3hEtikqJXwlhC6Erz6pBrO",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048514467c7b0d6a9bc108f20c146",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e024467c7b0d6a9bc108f20c146",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2734467c7b0d6a9bc108f20c146",
+        "previewUrl": "https://p.scdn.co/mp3-preview/ad40e33b6107ee392b2c0a150e0503ac2fbf4232?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:08:03.074Z",
+      "track": {
+        "id": "8NOP-BBYT",
+        "title": "Loser",
+        "artists": [
+          "Tame Impala"
+        ]
+      },
+      "spotify": {
+        "id": "3RmFPuTTAjSQ2pbEd2j9oA",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048515b46c80f286f7a4b8eca0b16",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e025b46c80f286f7a4b8eca0b16",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2735b46c80f286f7a4b8eca0b16",
+        "previewUrl": "https://p.scdn.co/mp3-preview/b4a6f5cbdcd28b58b97b823661bfa4d6534148b0?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    }
+  ]
+}

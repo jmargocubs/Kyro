@@ -64,6 +64,12 @@ struct KyroRadioRecognitionItem: Sendable {
         return nil
     }
 }
+
+enum KyroRadioRecognitionServicePolicy {
+    /// Observed deterministic service failure, not a documented proof of its underlying cause.
+    /// Suspend for this process only; an authorized re-sign/relaunch gets a fresh attempt.
+    static func suspends(_ code: String) -> Bool { code == "com.apple.ShazamCore-102" }
+}
 #endif
 
 #if os(iOS)
@@ -72,6 +78,7 @@ import AetherEngine
 /// Optional recognition using only decoded audio from the active connection.
 @MainActor
 final class KyroRadioSongRecognizer {
+    private static var serviceSuspended = false
     enum Event {
         case match(KyroRadioTrack, confirmed: Bool)
         case noMatch(consecutive: Int)
@@ -90,6 +97,11 @@ final class KyroRadioSongRecognizer {
                tap: @escaping @MainActor () -> AsyncStream<AudioTapBuffer>?,
                detach: @escaping @MainActor () -> Void) {
         cancel()
+        guard !Self.serviceSuspended else {
+            onEvent?(.status(.serviceError))
+            KyroLifecycleJournal.record("radio", "recognition", "stage=service_suspended")
+            return
+        }
         isRunning = true
         let run = self.run
         task = Task { [weak self] in
@@ -142,7 +154,12 @@ final class KyroRadioSongRecognizer {
                     self.onEvent?(.status(status))
                     outcome = .failed(permanent: failures >= 2)
                     KyroLifecycleJournal.record("radio", "recognition", "source=\(source) result=error stage=\(status.rawValue) code=\(code)")
+                    if status == .serviceError, KyroRadioRecognitionServicePolicy.suspends(code) {
+                        Self.serviceSuspended = true
+                        break
+                    }
                 }
+                if Self.serviceSuspended { break }
                 guard let next = policy.record(outcome) else { break }
                 if case .noMatch = outcome {
                     self.onEvent?(.noMatch(consecutive: policy.misses))

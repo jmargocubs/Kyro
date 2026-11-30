@@ -371,6 +371,8 @@ struct KyroRadioTrack: Equatable, Sendable {
         /// Build 159: the station provider's own now-playing service
         /// (iHeartRadio live metadata, Gracenote-matched).
         case provider
+        /// A public broadcast listing, not confirmed against this IPTV relay's audio.
+        case providerListing
         /// Build 159: opt-in audio recognition (ShazamKit) on the playing audio.
         case recognized
 
@@ -380,6 +382,7 @@ struct KyroRadioTrack: Equatable, Sendable {
             case .timedMetadata: "Stream metadata (ID3)"
             case .guide: "Programme guide"
             case .provider: "Station’s now-playing service"
+            case .providerListing: "XMPlaylist broadcast listing (unconfirmed)"
             case .recognized: "Identified by Shazam"
             }
         }
