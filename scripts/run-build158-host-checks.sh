@@ -7,7 +7,7 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_PODCAST_HOST_TESTS -parse-as-libra
   iosApp/Tests/KyroBuild158HostChecks.swift \
   "$ROOT"/Radio/KyroRadio{CustomSources,SourceIntegration,SourceBrand,Activity,Personalization,PlayerTheme,Models,PlaybackMachine,BrowserClient,Library,Equalizer,TrackMetadata,LibraryLayout,Collections,Genres,StationNavigation,BackupSettings}.swift \
   "$ROOT"/Radio/KyroIPTVMusicClassifier.swift \
-  "$ROOT"/Podcasts/KyroPodcast{Activity,Feed,Network,Library}.swift \
+  "$ROOT"/Podcasts/KyroPodcast{Activity,Feed,Network,Library,ListeningStatus}.swift \
   "$ROOT"/Home/KyroHome{Preferences,Arrangement}.swift \
   "$ROOT"/Sports/Models/KyroSportsModels.swift \
   "$ROOT"/Sports/Providers/KyroSportsProvider.swift \

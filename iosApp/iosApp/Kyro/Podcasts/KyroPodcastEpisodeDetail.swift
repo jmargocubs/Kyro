@@ -335,8 +335,11 @@ struct KyroPodcastEpisodeMoreItems: View {
 
     var body: some View {
         KyroPodcastQueueMenuItems(entry: entry)
-        Button(library.progress[entry.id]?.played == true ? "Mark Unplayed" : "Mark Played", systemImage: "checkmark.circle") {
-            library.mark(entry, played: library.progress[entry.id]?.played != true)
+        Button(library.isDone(entry) ? "Mark Unplayed" : "Mark Played", systemImage: "checkmark.circle") {
+            library.mark(entry, played: !library.isDone(entry))
+        }
+        if !library.isDone(entry), library.shows.contains(where: { $0.id == entry.episode.showID }) {
+            Button("Mark Caught Up", systemImage: "arrow.uturn.forward.circle") { library.setMark([entry], source: .caughtUp) }
         }
         Button(library.saved.contains(entry.id) ? "Unsave Episode" : "Save Episode", systemImage: "bookmark") {
             library.toggleSaved(entry)

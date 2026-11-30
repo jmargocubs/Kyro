@@ -228,6 +228,8 @@ final class KyroPodcastLibrary {
         }
     }
     private static let progressKey = "kyrox.podcasts.progress.v1"
+    /// Build 161: manual listening status, separate from playback progress.
+    private static let listeningKey = "kyrox.podcasts.listening.v1"
 
     private(set) var preferences: PodcastPreferences
     private(set) var shows: [PodcastShow]
@@ -239,6 +241,7 @@ final class KyroPodcastLibrary {
     private(set) var queue: PodcastQueue
     private(set) var previewCache: PodcastFeedCache?
     private(set) var isRefreshing = false
+    private(set) var listening: PodcastListeningLedger
     @ObservationIgnored private var state: State
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let progressWriter: PodcastProgressWriter
@@ -270,6 +273,9 @@ final class KyroPodcastLibrary {
         history = stored.history
         queue = stored.queue
         preferences = prefs.flatMap { $0.isValid ? $0 : nil } ?? PodcastPreferences()
+        listening = defaults.data(forKey: Self.listeningKey).flatMap {
+            try? decoder.decode(PodcastListeningLedger.self, from: $0)
+        } ?? PodcastListeningLedger()
     }
 
     func selectTheme(_ theme: KyroRadioPlayerTheme) {
@@ -310,10 +316,15 @@ final class KyroPodcastLibrary {
         return result.show
     }
 
-    func subscribe(_ show: PodcastShow) throws {
+    /// Build 161: `start` sets where listening begins. The default treats
+    /// every existing episode as caught up.
+    func subscribe(_ show: PodcastShow, start: PodcastFollowStart = .newOnly, now: Date = Date()) throws {
         guard !isSubscribed(show), !shows.contains(where: { $0.feed == show.feed }) else { return }
         guard shows.count < Self.maxShows else { throw PodcastError.capacity }
         shows.append(show)
+        let known = episodes[show.id] ?? (previewCache?.show.id == show.id ? previewCache?.episodes : nil)
+        listening.follow(show.id, start: start, latest: known?.compactMap(\.published).max(), now: now)
+        persistListening()
         if let previewCache, previewCache.show.id == show.id { accept(previewCache) }
         persist()
     }
@@ -321,6 +332,10 @@ final class KyroPodcastLibrary {
     func unsubscribe(_ show: PodcastShow) {
         shows.removeAll { $0.id == show.id }
         favoriteShows.remove(show.id)
+        if listening.follows[show.id] != nil || listening.shows[show.id] != nil {
+            listening.forget(show: show.id)
+            persistListening()
+        }
         episodes[show.id] = nil
         cache[show.id] = nil
         Task { await disk.remove(show.id) }
@@ -330,10 +345,15 @@ final class KyroPodcastLibrary {
     /// Import without fanning out to publishers or requiring the network.
     func importFeeds(_ urls: [URL]) {
         var known = Set(shows.flatMap { [$0.feed, $0.portableFeed].compactMap { $0 } })
+        let now = Date()
         for url in urls where shows.count < Self.maxShows && known.insert(url).inserted {
-            shows.append(.init(id: PodcastAddress.fingerprint(url.absoluteString), feed: url,
-                               title: url.host() ?? "Podcast"))
+            let id = PodcastAddress.fingerprint(url.absoluteString)
+            shows.append(.init(id: id, feed: url, title: url.host() ?? "Podcast"))
+            // Build 161: imported shows come from another app; their history
+            // is not assumed unheard.
+            listening.follow(id, start: .newOnly, latest: nil, now: now)
         }
+        persistListening()
         persist()
     }
 
@@ -547,11 +567,12 @@ final class KyroPodcastLibrary {
 
     func resumePosition(for id: String) -> Double { state.progress[id]?.resumable ?? 0 }
 
+    /// Build 161: a manual mark is recorded as manual, never as a completion,
+    /// and Mark Unplayed keeps an in-progress position (only a finished
+    /// episode goes back to the start).
     func mark(_ entry: PodcastEntry, played: Bool) {
-        let prior = state.progress[entry.id]
-        checkpoint(entry, position: played ? prior?.position ?? 0 : 0,
-                   duration: prior?.duration ?? entry.episode.duration ?? 0, played: played, publish: true)
-        onMark?(entry, played)
+        setMark([entry], source: played ? .played : .unplayed)
+        if state.retained[entry.id] == nil { retain(entry) }
     }
 
     func enqueue(_ entry: PodcastEntry, currentID: String?) {
@@ -622,6 +643,10 @@ final class KyroPodcastLibrary {
         #endif
         let list = result.episodes.sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
         if episodes[result.show.id] != list { episodes[result.show.id] = list }
+        if listening.follows[result.show.id]?.pending == true,
+           listening.resolvePending(result.show.id, latest: list.compactMap(\.published).max()) {
+            persistListening()
+        }
     }
 
     private func accept(_ result: PodcastFeedCache) {
@@ -644,6 +669,122 @@ final class KyroPodcastLibrary {
 
     private func persistProgress() {
         progressWriter.submit(state.progress)
+        #if os(iOS)
+        KyroWidgetPublisher.shared.invalidate()
+        #endif
+    }
+
+
+    // MARK: Build 161 listening status
+
+    /// One episode's status. `isNew` is `KyroPodcastPlaylists.isNew`.
+    func listeningKind(_ entry: PodcastEntry, isNew: Bool) -> PodcastListeningKind {
+        listening.kind(id: entry.id, showID: entry.episode.showID, published: entry.episode.published,
+                       progress: progress[entry.id], isNew: isNew)
+    }
+
+    /// Played, completed or caught up, by playback or by hand.
+    func isDone(_ entry: PodcastEntry) -> Bool { listeningKind(entry, isNew: false).isDone }
+
+    /// Selected episodes. Played and Unplayed also update the played flag the
+    /// player and backup read; nothing touches listening time or history.
+    /// In-progress positions are kept unless `resetPositions` is set.
+    func setMark(_ entries: [PodcastEntry], source: PodcastMarkSource, resetPositions: Bool = false, now: Date = Date()) {
+        guard !entries.isEmpty else { return }
+        var progressChanged = false
+        for entry in entries {
+            let prior = state.progress[entry.id]
+            switch source {
+            case .played:
+                if prior?.played != true {
+                    state.progress[entry.id] = .init(position: prior?.position ?? 0,
+                                                     duration: prior?.duration ?? entry.episode.duration ?? 0, played: true)
+                    progressChanged = true
+                    listening.episodes[entry.id] = .init(source: .played, at: now)
+                }
+            case .caughtUp:
+                listening.episodes[entry.id] = .init(source: .caughtUp, at: now)
+            case .unplayed:
+                if let prior, prior.played || resetPositions {
+                    state.progress[entry.id] = .init(position: 0, duration: prior.duration, played: false)
+                    progressChanged = true
+                }
+                listening.episodes[entry.id] = covered(entry) ? .init(source: .unplayed, at: now) : nil
+            }
+        }
+        listening.setEpisodes([], source: nil, at: now) // trims an oversized ledger
+        if progressChanged {
+            persistProgress()
+            progress = state.progress
+        }
+        persistListening()
+        // The playing episode keeps the listener's choice (Build 146).
+        if source != .caughtUp, let onMark { for entry in entries { onMark(entry, source == .played) } }
+    }
+
+    /// Whole show (`before == nil`) or everything published before a date.
+    func markShow(_ show: PodcastShow, source: PodcastMarkSource, before: Date? = nil, now: Date = Date()) {
+        markShows([show], source: source, before: before, now: now)
+    }
+
+    /// Build 161: Settings' Mark All Podcasts as Caught Up uses this too. One
+    /// ledger and at most one progress write for any number of shows.
+    func markShows(_ targets: [PodcastShow], source: PodcastMarkSource, before: Date? = nil, now: Date = Date()) {
+        var progressChanged = false
+        for show in targets {
+            let cachedEpisodes = episodes[show.id] ?? []
+            let cached = Dictionary(cachedEpisodes.map { ($0.id, $0.published) }, uniquingKeysWith: { first, _ in first })
+            let latest = cachedEpisodes.compactMap(\.published).max() ?? now
+            let through = before ?? max(now, latest)
+            listening.setShow(show.id, source: source, through: through, undated: before == nil, at: now, cached: cached)
+            if source == .unplayed {
+                // Back to unplayed: finished episodes start over; positions of
+                // in-progress ones are kept.
+                let prefix = show.id + ":"
+                for (id, value) in state.progress where id.hasPrefix(prefix) && value.played {
+                    if let before {
+                        guard let date = cached[id] ?? nil, date <= before else { continue }
+                    }
+                    state.progress[id] = .init(position: 0, duration: value.duration, played: false)
+                    progressChanged = true
+                }
+            }
+        }
+        if progressChanged {
+            persistProgress()
+            progress = state.progress
+            if source == .unplayed, let onMark {
+                for show in targets { for entry in entries(for: show) { onMark(entry, false) } }
+            }
+        }
+        persistListening()
+    }
+
+    /// Counts for one show from its cached episodes, in one pass.
+    func listeningCounts(_ show: PodcastShow, isNew: (PodcastEntry) -> Bool) -> PodcastListeningCounts {
+        var counts = PodcastListeningCounts()
+        for entry in entries(for: show) { counts.counts[listeningKind(entry, isNew: isNew(entry)), default: 0] += 1 }
+        return counts
+    }
+
+    /// Whether a show watermark currently covers this episode.
+    private func covered(_ entry: PodcastEntry) -> Bool {
+        guard let line = listening.shows[entry.episode.showID], line.source != .unplayed else { return false }
+        guard let published = entry.episode.published else { return line.undated }
+        return published <= line.through
+    }
+
+    /// Backup restore: replaces the ledger rows for the shows it names.
+    func mergeListening(_ incoming: PodcastListeningLedger) {
+        for (id, line) in incoming.shows { listening.shows[id] = line }
+        for (id, follow) in incoming.follows { listening.follows[id] = follow }
+        for (id, mark) in incoming.episodes { listening.episodes[id] = mark }
+        listening.setEpisodes([], source: nil, at: Date())
+        persistListening()
+    }
+
+    private func persistListening() {
+        if let data = try? JSONEncoder().encode(listening) { defaults.set(data, forKey: Self.listeningKey) }
         #if os(iOS)
         KyroWidgetPublisher.shared.invalidate()
         #endif

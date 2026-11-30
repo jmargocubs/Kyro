@@ -40,8 +40,10 @@ struct PodcastEpisodeFacts: Equatable, Sendable {
     var saved = false
     var downloaded = false
     var isNew = false
+    /// Build 161: marked played or caught up in the listening ledger.
+    var cleared = false
 
-    var played: Bool { progress?.played == true }
+    var played: Bool { progress?.played == true || cleared && (progress?.resumable ?? 0) == 0 }
     var inProgress: Bool { !played && (progress?.resumable ?? 0) > 0 }
     var unplayed: Bool { !played && (progress?.resumable ?? 0) == 0 }
 

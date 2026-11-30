@@ -266,8 +266,8 @@ struct KyroPodcastEpisodeMenuItems: View {
         Button("Play", systemImage: "play.fill") { player.play(entry) }
         KyroPodcastQueueMenuItems(entry: entry)
         Button(library.saved.contains(entry.id) ? "Unsave Episode" : "Save Episode", systemImage: "bookmark") { library.toggleSaved(entry) }
-        Button(library.progress[entry.id]?.played == true ? "Mark Unplayed" : "Mark Played", systemImage: "checkmark.circle") {
-            library.mark(entry, played: library.progress[entry.id]?.played != true)
+        Button(library.isDone(entry) ? "Mark Unplayed" : "Mark Played", systemImage: "checkmark.circle") {
+            library.mark(entry, played: !library.isDone(entry))
         }
         if downloads.hasDownload(entry) {
             Button("Remove Download", systemImage: "trash", role: .destructive) { downloads.remove(entry) }
