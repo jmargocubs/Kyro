@@ -31,6 +31,8 @@ struct KyroRadioSongEntry: Codable, Equatable, Identifiable, Sendable {
     var title: String
     var artist: String?
     var album: String?
+    var releaseYear: Int? = nil
+    var isVisualMetadata: Bool? = nil
     let stationID: String
     let stationName: String
     /// "Internet Radio", or the IPTV music collection ("SiriusXM").
@@ -104,13 +106,18 @@ final class KyroRadioSongHistory {
 
     /// Records an observed song; returns the entry, or nil for a duplicate.
     @discardableResult
-    func record(_ track: KyroRadioTrack, stationID: String, stationName: String, sourceTitle: String) -> KyroRadioSongEntry? {
+    func record(_ track: KyroRadioTrack, stationID: String, stationName: String, sourceTitle: String,
+                confirmedVisual: Bool = false) -> KyroRadioSongEntry? {
         guard track.source != .providerListing else { return nil }
+        guard track.source != .visual || confirmedVisual else { return nil }
         let date = now()
         guard KyroRadioSongLog.isNewListen(track, stationID: stationID, at: date, in: entries) else { return nil }
-        let entry = KyroRadioSongEntry(id: UUID(), title: track.title, artist: track.artist, album: track.album,
+        var entry = KyroRadioSongEntry(id: UUID(), title: track.title, artist: track.artist, album: track.album,
                                        stationID: stationID, stationName: stationName, sourceTitle: sourceTitle,
-                                       metadataSource: track.source, date: date, artwork: nil)
+                                       metadataSource: track.source == .visual ? .provider : track.source, date: date, artwork: nil)
+        entry.releaseYear = track.releaseYear
+        // Keep the stored enum readable by the prior Build 160 if the optional prototype is reverted.
+        entry.isVisualMetadata = track.source == .visual ? true : nil
         entries.insert(entry, at: 0)
         if entries.count > KyroRadioSongLog.limit { entries.removeLast(entries.count - KyroRadioSongLog.limit) }
         save()

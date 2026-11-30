@@ -1,77 +1,92 @@
-# Music Choice OCR prototype: stopped at accuracy gate
+# Music Choice screen text (experimental)
 
-## Outcome
+## Status
 
-Same-session bounded video decoding works on the tested audio-only engine session, alongside decoded PCM. Reliable local metadata extraction did **not** pass acceptance. A known album was read incorrectly after H.264 re-encoding, even when multiple Vision passes agreed. Repeating that reading on two frames could incorrectly confirm it for history.
+An optional, **experimental**, foreground-only feature reads the song panel on Music Choice video and shows the song only after the Apple iTunes catalog validates its title and artist. It is off by default (Radio Settings → Song Details → "Music Choice Screen Text (Experimental)"). It has **not been tested on an iPhone** and stays labeled experimental until physical-device acceptance.
 
-Following the owner's stop condition, development stopped rather than expanding recognition research. The app-facing settings, player/mini-player, history/statistics and system-metadata wiring was removed. Its task-created diff is recoverable in `artifacts/musicchoice-ocr/disabled-integration.diff`. No pre-existing user code or data was reverted. The retained controller is excluded from normal builds behind `KYRO_MUSICCHOICE_OCR_RESEARCH`, with `productionEnabled = false` as an additional gate. There is no production caller. Do not enable this as a song-recognition feature.
+Version and build stay 1.0.160 / 160. No IPA, publication, simulator run or tvOS change was made.
 
-The engine experiment is an isolated optional API, not enabled by ordinary playback. The original PCM patch remains byte-identical (SHA-256 `caaf584357dea3d50c62669896276e3b1d5d7da95803c4e1cdb7644855149d0e`). XMPlaylist commit `cfe8b2c4`, the Radio player, iHeartRadio, official logos, programming descriptions, history storage and user preferences remain unchanged.
+## How a song is accepted
 
-## Engine implementation
+1. **Frames.** The engine's same-session metadata video tap (`35badfd`, `Packages/Patches/aether-musicchoice-video.patch`) decodes a still from the existing IPTV connection about every 15 seconds. It opens no second connection. PCM delivery and the audio path are unchanged. The tap runs only while Kyro is active; entering the background detaches it.
+2. **Vision.** Up to four text-recognition passes (full frame and metadata band, literal and language-corrected) produce candidate readings. A frame needs Music Choice branding and one of two known layouts: the quoted header ("Artist / "Title" / Album (Year)") or the labeled band ("Song: / Artist: / Album:").
+3. **Song identity (required).** `KyroMusicChoiceCatalog.identify` compares readings with iTunes Search results:
+   - Title and artist must match. One OCR character error is tolerated in a value of 8 or more characters, in only one of the two fields. At least one reading must match both exactly, and at least two readings must support the song.
+   - Many catalog entries for the same song (album, deluxe, compilation, single) are **one identity**.
+   - Two different songs or artists matching the readings is a refusal (`ambiguousSong`).
+   - Edition markers stay significant: "(Live)", "(Remix)" and "(2002 Version)" never match a plain on-screen title.
+   - Credit separators are ignored ("Lady Gaga & Bradley Cooper" = "Lady Gaga / Bradley Cooper"). Credit order and missing credits are not.
+   - A trailing "!" read as l/I/i/t/1 ("Hey Yal") is treated as the same glyph only when the catalog title has that "!".
+4. **Album, year and artwork (optional).** These are kept only when exactly one catalog album name agrees with the on-screen album (edition suffixes such as "(Bonus Track)" and "- Single" are ignored). The catalog spelling corrects OCR errors ("Noting" → "Nothing"). The year comes from the screen, and only when all readings agree; store track dates are not album years. Otherwise album, year and artwork are omitted and the station logo stays. The song is still shown.
+5. **History and statistics (stricter).** The song shows after one validated frame. It is recorded in Recently Played Songs and statistics only after a second frame, 10–40 seconds later in stream time, validates the same song identity. A refused, ambiguous or missing frame resets that confirmation. Stream, provider and Shazam metadata stay preferred over screen text.
 
-`installMetadataVideoTap()` / `removeMetadataVideoTap()` apply only to the decoded audio-only host on iOS/macOS. The observer borrows packets from the **existing demuxer**, not a new reader or connection. Audio decode, shaping, renderer enqueue and the PCM converter were not changed. No native/software video playback path was changed; no tvOS source was edited or run.
+Catalog requests (`KyroMusicChoiceCatalogSearch`) send only the on-screen artist and title. They are spaced at least 3 s apart with at most 12 a minute (Apple documents about 20), and results are cached per search term for six hours, newest 120. When the budget is spent or the network fails, the frame is deferred, never guessed. Station Info shows the reader's status: waiting, paused, no panel, not in catalog, ambiguous, deferred, identified or confirmed.
 
-Video parameters are snapshotted before the audio worker starts. An independent utility queue accepts H.264, HEVC or MPEG-2 with an initial size no larger than 1920x1080. Each burst starts at a flagged key packet and feeds subsequent reference packets in order until the first usable image. It uses the existing single-threaded software decoder, then closes it and cools down for 15 seconds. Inter-frame dependencies are not bypassed by sampling arbitrary compressed packets.
-
-Limits: 90 packets / three seconds between decode calls per burst; at most 16 queued packet references / 2 MiB; 512 KiB per packet; one retained output image. Dropped packets invalidate the next admitted group, preserving a contiguous already-queued prefix that may still yield an image. An in-progress decoder call cannot be preempted. Codec changes and unusual timestamps remain limitations, and resolution checks are not a process-memory sandbox. Decoding is never performed on the audio worker, although short admission locks and packet reference cloning add some worker overhead.
-
-Frames carry source PTS, estimated seconds ahead of the audio renderer, monotonic delivery time, burst wall time and packet count. The experimental controller accounts for renderer read-ahead, rejects delayed consumer/OCR work and uses station/generation cancellation. Foreground/background and pause cleanup were designed in the unshipped controller, not demonstrated on an iPhone. The normal app cannot start it.
-
-## Vision/layout experiment
-
-Two Music Choice layouts were investigated:
-
-- A legacy lower-left labeled `Song:`, `Artist:`, `Album:` strip, excluding the right-hand ARTIST FACT panel.
-- An upper header containing artist, quoted song title, then album with a parenthesized release year. The DID YOU KNOW panel is outside this metadata region.
-
-The parser checks Music Choice branding, separate MC/logo evidence, normalized field positions, confidence, structured labels/quotes/year and promotional-text exclusions. Fuzzy matching is limited to the stylized logo, never song fields. Vision performs literal and language-corrected passes, with metadata-region passes for disagreements. ROI-relative observation boxes must be mapped back to full-frame coordinates. A monotonic two-frame confirmation interval of 10–40 seconds was prototyped; a missing or changed reading resets it. None of these consistency rules proves semantic accuracy.
-
-## Actual evidence and failures
-
-The sources are public reference images, **not recordings of the owner's current authorized IPTV streams**:
-
-1. [Music Choice design reference](https://www.archivalmatt.com/work-experience/music-choice): correctly extracted *I Believe In A Thing Called Love / The Darkness / Permission To Land*. No year was present. This is a designer's reference, not a live broadcast capture.
-2. [Photographed Music Choice Hit List screen](https://www.estatesales.net/IL/Arlington-Heights/60004/1128489): correctly extracted **Titanium / David Guetta / Sia / Nothing But The Beat / 2012** from the original 700x467 photo. Its trivia panel was not mistaken for metadata.
-3. [Photographed Pop Country screen](https://www.pinterest.com/pin/chris-young--545639311087725363/): an early full-image pass returned **y'm Comin' Over** rather than **I'm Comin' Over** with reported confidence 1.0. Region-based passes could recover the correct title, album and 2015 year, but the final stricter cross-pass check rejected inconsistent readings. This is a failure/refusal, not a successful accepted extraction.
-4. A local H.264/PCM transport fixture was created with native AVFoundation from the Hit List photo and a **separate known Kevin MacLeod PCM recording**. It is not a recording of Music Choice audio/video, and no correspondence between its picture and music is claimed. The actual engine frame tap delivered decoded frames. After this re-encoding, Vision accepted **Noting But The Beat**, while the visible/known album is **Nothing But The Beat**. Multiple passes agreeing did not prevent the error. The ground-truth acceptance assertion failed; it was not relabeled as a pass.
-
-This is the concrete blocker: low-resolution text, stylized fonts, camera perspective and codec resampling can produce plausible, high-confidence, repeatable wrong strings. Brand/layout/trivia filtering addresses provenance but not glyph ambiguity. Without a current authorized broadcast sample showing robust results, automatically recording these readings would not meet the history/statistics requirement. No further recognition technique, external catalog, paid service or signing workaround was investigated.
-
-## Measurements and validation
-
-Focused engine validation passed **39 XCTest checks and two Swift Testing tests**, including public API documentation, PCM tap/converter/pacing/selection checks, unsupported/oversize video rejection and the real audio-only session probe. A first test build hit the SDK's missing `_Testing_CoreImage` overlay; the test switched to the supported VideoToolbox pixel-buffer conversion API. The final selected engine run passed with the intended source.
-
-The constructed transport test produced two stills (source PTS 0 and 22.5 seconds), each after three video packets, alongside **1,128,000 mono 48 kHz PCM samples**, peak 0.68769. PCM is mirrored renderer input and reads ahead, so sample duration is not elapsed heard-audio time. Recorded frame lead was 0 and approximately 6.923 seconds.
-
-Test-process measurements: 16.060 seconds wall time, 0.972 seconds process CPU, peak RSS **152,469,504 bytes**. These include the engine/test runtime and PNG evidence conversion, are not incremental video-only costs, and are not iPhone measurements. Burst wall times were approximately 108 and 518 ms, including waiting between source packets; they are not pure decode CPU times. Vision photo checks measured approximately 0.21 seconds for the original Hit List photo, 0.39 seconds for the rejected Pop Country photo, 0.30 seconds for the wrongly accepted decoded frame, and 0.94 seconds for the large design reference in the recorded failing run. They are host observations, not battery/thermal claims.
-
-Before the final acceptance failure, XMPlaylist's 58 checks and Build 159's 122 checks passed. Subsequent accuracy validation failed and stopped the pipeline. The requested new generic iOS Release compilation was **not run after that failure**. The prior combined Build 160 Release result is not evidence for this new engine experiment. ShellCheck and syntax/diff checks pass; they do not override the failed accuracy gate. Background/locked-screen support, current Music Choice layouts, HEVC/MPEG-2 live streams, phone CPU/memory/thermal/battery, Bluetooth and sustained audio continuity remain unverified for this prototype.
-
-## Reproducibility and rollback
-
-Evidence is retained locally under `artifacts/musicchoice-ocr/`: source photos, the local fixture and its native generator, decoded PNG, `engine-validation.log`, the failing `vision-verified.log`, and the disabled integration diff. The source images/PR evidence are not committed. `scripts/run-musicchoice-ocr-host-checks.sh <image paths>` is an accuracy probe; the supplied decoded-photo fixture is a known failing acceptance input, not a green test suite.
-
-The original PCM patch is untouched. The new video patch is separately retained as `Packages/Patches/aether-musicchoice-video.patch`; materialization verifies the exact stacked tree using a temporary Git index rather than overwriting a modified checkout. The local engine experiment commit is `35badfd`. Reverting the parent OCR experiment commit removes its patch/helper changes; regeneration then expects the original PCM-only checkout, so move the separately modified engine checkout aside rather than overwrite it. The parent helper continues to refuse unexpected worktree contents.
-
-**Readiness: not ready as a reliable metadata feature or for packaging.** The same-session frame mechanism is demonstrated, but the accuracy/history gate failed. The prototype is retained disabled for review. Version/build remain 1.0.160 / 160. No IPA, publication, simulator, production Oracle operation, paid API or tvOS change was made. Android, Roku and Web are outside this isolated Apple Vision/audio-host experiment; no PR or parity issue was opened.
-
-## Hybrid catalog evaluation
-
-The host probe lets the branded Vision passes produce candidates rather than rejecting every disagreement. The iTunes matcher requires strong title and full artist credit, including any featured credit. It permits one character edit in a primary field only when the other primary field is exact and the album independently supports the result. It keeps edition markers significant, rejects ties between distinct releases, and omits artwork when equivalent results disagree. A store track date is not treated as an album year. The probe caches responses for the run and spaces requests four seconds apart; no catalog request is wired to playback.
+## Accuracy
 
 Run from the repository root:
 
 ```sh
-bash scripts/run-musicchoice-ocr-host-checks.sh --catalog \
-  artifacts/musicchoice-ocr/design-reference.jpg \
-  artifacts/musicchoice-ocr/broadcast-chris-young.jpg \
-  artifacts/musicchoice-ocr/broadcast-titanium.jpg \
-  artifacts/musicchoice-ocr/decoded-frame.png
+xcrun swiftc -parse-as-library -O scripts/make-musicchoice-ocr-fixtures.swift -o /tmp/mc-fixtures
+/tmp/mc-fixtures artifacts/musicchoice-ocr/synthetic
+/tmp/mc-fixtures artifacts/musicchoice-ocr/holdout holdout
+a=artifacts/musicchoice-ocr
+bash scripts/run-musicchoice-ocr-host-checks.sh --accuracy $a/catalog-cache \
+  $a/design-reference.jpg $a/broadcast-chris-young.jpg $a/broadcast-titanium.jpg $a/decoded-frame.png \
+  $a/synthetic/manifest.tsv
+bash scripts/run-musicchoice-ocr-host-checks.sh --accuracy $a/catalog-cache $a/holdout/manifest.tsv
 ```
 
-The live US iTunes Search probe passed the policy checks but matched **3 of 4** saved fixtures, representing two of three distinct songs. It recovered Chris Young's title despite the conflicting Vision pass and corrected the re-encoded Titanium album. It refused The Darkness: the catalog returned bonus-track, anniversary and compilation releases rather than an unambiguous exact album. The refused frame was correctly read by Vision, so this is a catalog coverage/edition problem, not another OCR error. No wrong match was accepted in this set. The two Titanium frames are from the same photographed screen; the set is not representative of current authorized IPTV broadcasts. A bounded MusicBrainz recording-search probe returned HTTP 503, so no MusicBrainz accuracy or availability claims are made.
+Fixtures:
 
-On the Mac, Vision took 349–1,305 ms per fixture and catalog matching 1.29–3.87 ms. The full probe made four catalog requests and took 18.84 s wall time (including rate-limit waits), 2.45 s process CPU, and 125,108,224 bytes peak RSS. These are whole-probe measurements, not incremental overhead or iPhone resource measurements.
+- **Saved (4):** a Music Choice design reference, two photographs of TV screens, and the Titanium photo re-encoded to H.264 and decoded by AetherEngine. None is a current authorized IPTV capture.
+- **Synthetic tuning set (70):** 14 songs (2 fabricated) rendered locally in the two layouts, then degraded five ways: clean 720p; 640×360 JPEG q0.30; 480×270 blur + JPEG; 640×360 H.264 at 250 kbit/s decoded from a non-keyframe with AVFoundation; 720×480 SD squeeze + noise + JPEG q0.35.
+- **Hold-out set (40):** 8 different songs (1 fabricated), generated after the matcher rules were final and reported without further tuning.
 
-The fixture gate failed. The feature remains disabled: no player, mini-player, system metadata, listening history, or statistics integration changed, and no engine or generic iOS Release build was run after this failed gate. The earlier engine and app validation above is historical, not validation of a shipping hybrid feature.
+Synthetic frames use system fonts, not Music Choice's broadcast fonts, artwork or motion.
+
+| Set | Frames (real / fabricated) | Song correct | Song wrong | Real song refused | Fabricated accepted |
+| --- | --- | --- | --- | --- | --- |
+| Saved | 4 / 0 | 4 | 0 | 0 | 0 |
+| Synthetic tuning | 60 / 10 | 55 | 0 | 5 | 0 of 10 |
+| Hold-out | 35 / 5 | 35 | 0 | 0 | 0 of 5 |
+| **Total** | **99 / 15** | **94 (95%)** | **0** | **5** | **0 of 15** |
+
+All five refusals are "Old Town Road" by Lil Nas X / Billy Ray Cyrus. The only iTunes entries with that credit are titled "(Remix)" while the screen title is not, so refusing is the intended outcome.
+
+Album, year and artwork (only for correctly identified songs):
+
+| | Confirmed correct | Confirmed wrong | Omitted |
+| --- | --- | --- | --- |
+| Album | 94 | 0 | 0 |
+| Year (shown only by the quoted-header layout) | 53 | 0 | 41 (labeled band has no year) |
+| Artwork | 94 attached | — | 0 |
+
+Every fixture album also exists in the catalog, so the omission path (album not confirmed → song kept, album/year/artwork omitted) is covered by the offline policy checks, not by a fixture.
+
+The two rules for credit separators and the "!" glyph were added after inspecting the tuning set: "Shallow" and "Hey Ya!" were refused before them. The hold-out set measures the final rules.
+
+## Resource measurements (Mac host, not iPhone)
+
+- Vision (all passes, one frame): median 173 ms and p90 296 ms on the saved + tuning set; median 214 ms and p90 516 ms on the hold-out set; maximum 927 ms (2500×1702 design reference).
+- Whole process for 74 frames with catalog responses served from the disk cache: 16.1 s wall time, 18.2 s CPU (user + system), about 0.25 s CPU per frame, 135.5 MB peak RSS.
+- Hold-out (40 frames, 9 live iTunes requests at 3.5 s spacing): 31.1 s wall time, 11.9 s CPU, 98.8 MB peak RSS.
+- First live run of the tuning set: 21 iTunes requests for 74 frames, because readings are cached per search term.
+
+These figures include the test harness and image decoding. They are not incremental feature costs, and they are not iPhone CPU, memory, thermal or battery measurements.
+
+## Limitations
+
+- No current Music Choice broadcast was tested. Real channels may use other layouts, fonts, animations, tickers or ad slates. An unknown layout yields no song.
+- Foreground only. Locked-screen and background operation are not supported, by design.
+- The catalog is the US iTunes Search API (or the device region). Songs missing from it, or listed only as remixes or live versions, are refused. MusicBrainz returned HTTP 503 during a bounded probe and is not used.
+- Reordered or partial credits are refused.
+- A song is identified from a frame up to 10 s old. A song change right after a frame can show the previous song until the next frame (about 15 s), and it cannot reach history without two agreeing frames.
+- The toggle is not part of the Settings backup.
+- iPhone CPU, battery, thermal effect, Bluetooth and sustained audio continuity with the tap running are unverified.
+
+## Rollback
+
+Turning the toggle off stops the reader and detaches the engine tap. Reverting the integration commit removes the player, settings, Station Info and history wiring; matcher commit `9750e218` and engine commit `35badfd` stand alone. History entries written by this feature keep `metadataSource = provider` with `isVisualMetadata = true`, so builds without the feature can still read them.
+
+Android, Roku and Web are out of scope: this depends on Apple Vision and the Apple-only AetherEngine audio host.
