@@ -1,14 +1,6 @@
 {
-  "originHash" : "f3ec592d0ac8c1f0cffbbf13915256dd1a33708fd2044b2623758268002893b9",
+  "originHash" : "328218be8a1a28fecd4005c964a71061f3264bac12c09ed18111397b8e8de0b8",
   "pins" : [
-    {
-      "identity" : "aetherengine",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Silo-Server/AetherEngine",
-      "state" : {
-        "revision" : "f470d8dc610537929c83ef31877287e9d2ad9d28"
-      }
-    },
     {
       "identity" : "combine-schedulers",
       "kind" : "remoteSourceControl",

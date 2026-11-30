@@ -216,7 +216,9 @@ struct KyroRadioRecognitionPolicy: Equatable, Sendable {
     enum Outcome: Equatable, Sendable { case match(String), noMatch, failed(permanent: Bool) }
 
     /// Seconds of audio one window may use before giving up.
-    static let windowSeconds: Double = 12
+    // Both Shazam catalogs cap query signatures at 12 seconds. Leave headroom
+    // for differences between submitted PCM duration and fingerprint duration.
+    static let windowSeconds: Double = 10
     private(set) var misses = 0
     private(set) var lastIdentity: String?
     private(set) var confirmations = 0

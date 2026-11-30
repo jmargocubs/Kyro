@@ -84,3 +84,4 @@ docs/livetv/*
 # Local Seekr credentials (never commit)
 iosApp/Signing/SeekrSecrets.xcconfig
 iosApp/Signing/SeekrAPIKey
+/Packages/AetherEngine/
