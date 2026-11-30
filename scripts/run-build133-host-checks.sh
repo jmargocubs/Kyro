@@ -6,7 +6,7 @@ export KYRO_TEST_TEMP="$OUTPUT"
 ROOT=iosApp/iosApp/Kyro
 xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_PODCAST_HOST_TESTS -parse-as-library -o "$OUTPUT/build133" \
   iosApp/Tests/KyroBuild133HostChecks.swift \
-  "$ROOT"/Podcasts/KyroPodcast{Feed,Network,Library,Backup}.swift \
+  "$ROOT"/Podcasts/KyroPodcast{Feed,Network,Library,ListeningStatus,Backup}.swift \
   "$ROOT"/Radio/KyroRadio{PlayerTheme,Models,BrowserClient,Library,PlaybackMachine,BackupSettings}.swift \
   "$ROOT"/Radio/KyroRadio{Equalizer,LibraryLayout,TrackMetadata,Collections}.swift \
   "$ROOT"/Radio/KyroIPTVMusicClassifier.swift \

@@ -20,9 +20,10 @@ enum KyroPodcastEpisodePool {
     static func facts(_ entry: PodcastEntry) -> PodcastEpisodeFacts {
         let library = KyroPodcastLibrary.shared
         let progress = library.progress[entry.id]
+        let kind = library.listeningKind(entry, isNew: KyroPodcastPlaylists.shared.isNew(entry, progress: progress))
         return PodcastEpisodeFacts(progress: progress, saved: library.saved.contains(entry.id),
                                    downloaded: KyroPodcastDownloads.shared.hasDownload(entry),
-                                   isNew: KyroPodcastPlaylists.shared.isNew(entry, progress: progress))
+                                   isNew: kind == .new, cleared: kind == .markedPlayed || kind == .caughtUp)
     }
 
     static func entries(_ filter: PodcastEpisodeFilter) -> [PodcastEntry] {
@@ -35,7 +36,7 @@ enum KyroPodcastEpisodePool {
         let library = KyroPodcastLibrary.shared
         let playlists = KyroPodcastPlaylists.shared
         return library.shows.flatMap { library.entries(for: $0, limit: 30) }
-            .filter { playlists.isNew($0, progress: library.progress[$0.id]) }
+            .filter { playlists.isNew($0, progress: library.progress[$0.id]) && !library.isDone($0) }
             .sorted { ($0.episode.published ?? .distantPast) > ($1.episode.published ?? .distantPast) }
             .prefix(limit).map { $0 }
     }

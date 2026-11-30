@@ -439,6 +439,12 @@ struct KyroPodcastShowView: View {
     @State private var appliedSavedSort = false
     @State private var tab = KyroPodcastShowTab.episodes
     @State private var related: [PodcastRecommendationCandidate] = []
+    // Build 161: follow choice and listening-status management.
+    @State private var askingFollowStart = false
+    @State private var pendingShowMark: PodcastMarkSource?
+    @State private var markingBeforeDate = false
+    @State private var selecting = false
+    @State private var selection: Set<String> = []
     private let library = KyroPodcastLibrary.shared
     private var show: PodcastShow { library.show(for: initialShow.id) ?? initialShow }
 
@@ -523,6 +529,24 @@ struct KyroPodcastShowView: View {
             if needsPageShelf && !shelfCoversPushedPages { KyroRadioPageNowPlayingBar() }
         }
         .sheet(isPresented: $showSettings) { NavigationStack { KyroPodcastShowSettingsView(show: show) } }
+        .sheet(isPresented: $markingBeforeDate) { KyroPodcastMarkBeforeDateSheet(show: show) }
+        .confirmationDialog("Follow \(show.title.isEmpty ? "Podcast" : show.title)", isPresented: $askingFollowStart,
+                            titleVisibility: .visible) {
+            ForEach(PodcastFollowStart.allCases) { start in
+                Button(start.title) { subscribe(start) }
+            }
+        } message: {
+            Text("Choose where listening starts. Only New Episodes treats existing episodes as caught up, for shows you already follow elsewhere.")
+        }
+        .confirmationDialog(pendingShowMark.map(KyroPodcastListeningStatusMenu.confirmTitle) ?? "",
+                            isPresented: Binding(get: { pendingShowMark != nil }, set: { if !$0 { pendingShowMark = nil } }),
+                            titleVisibility: .visible) {
+            if let source = pendingShowMark {
+                Button(KyroPodcastListeningStatusMenu.confirmTitle(source)) { library.markShow(show, source: source) }
+            }
+        } message: {
+            Text(pendingShowMark.map(KyroPodcastListeningStatusMenu.confirmMessage) ?? "")
+        }
         .task {
             if !appliedSavedSort {
                 appliedSavedSort = true
@@ -545,6 +569,7 @@ struct KyroPodcastShowView: View {
             Text("This feed has no playable episodes.").foregroundStyle(KyroModernStyle.secondary)
         }
         if !entries.isEmpty {
+          HStack(spacing: 10) {
             // One control for sort and filter: "Newest · All Episodes".
             Menu {
                 Picker("Sort", selection: $episodeSort) {
@@ -565,6 +590,13 @@ struct KyroPodcastShowView: View {
             }
             .accessibilityLabel("Sort and Filter Episodes")
             .accessibilityValue("\(episodeSort.rawValue), \(episodeFilter.rawValue)")
+            Spacer(minLength: 0)
+            // Build 161: listening status for this show's episodes.
+            if library.isSubscribed(show) {
+                KyroPodcastListeningStatusMenu(pending: $pendingShowMark, beforeDate: $markingBeforeDate,
+                                               selecting: $selecting, selection: $selection)
+            }
+          }
         }
         if entries.count > 1 {
             KyroAudioSearchField(hasText: !episodeQuery.isEmpty, clear: { episodeQuery = "" }) {
@@ -574,7 +606,12 @@ struct KyroPodcastShowView: View {
                 Text("No episodes match.").font(.subheadline).foregroundStyle(KyroModernStyle.secondary)
             }
         }
-        ForEach(shown) { KyroPodcastShowEpisodeRow(entry: $0) }
+        if selecting {
+            KyroPodcastSelectionBar(shown: shown, selection: $selection, selecting: $selecting)
+            ForEach(shown) { KyroPodcastSelectableEpisodeRow(entry: $0, selection: $selection) }
+        } else {
+            ForEach(shown) { KyroPodcastShowEpisodeRow(entry: $0) }
+        }
     }
 
     @ViewBuilder private func about(_ entries: [PodcastEntry]) -> some View {
@@ -618,8 +655,17 @@ struct KyroPodcastShowView: View {
     }
 
     private func toggleSubscription() {
-        if library.isSubscribed(show) { library.unsubscribe(show) }
-        else { do { try library.subscribe(show) } catch { self.error = error.localizedDescription } }
+        if library.isSubscribed(show) {
+            library.unsubscribe(show)
+            KyroPodcastPlaylists.shared.reconcile(subscribed: library.shows.map(\.id))
+        } else {
+            askingFollowStart = true
+        }
+    }
+
+    /// Build 161: Only New Episodes is first and the default.
+    private func subscribe(_ start: PodcastFollowStart) {
+        do { try library.subscribe(show, start: start) } catch { self.error = error.localizedDescription }
         KyroPodcastPlaylists.shared.reconcile(subscribed: library.shows.map(\.id))
     }
 
@@ -652,7 +698,7 @@ struct KyroPodcastShowEpisodeRow: View {
                     HStack(alignment: .center, spacing: 12) {
                         KyroPodcastEpisodeThumbnail(entry: entry)
                         Text(entry.episode.title).font(.headline).lineLimit(3)
-                            .foregroundStyle(progress?.played == true ? KyroModernStyle.secondary : .white)
+                            .foregroundStyle(progress?.played == true || library.isDone(entry) ? KyroModernStyle.secondary : .white)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     let preview = PodcastEpisodeText.preview(entry.episode.summary)

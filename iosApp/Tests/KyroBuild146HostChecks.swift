@@ -67,7 +67,8 @@ enum KyroBuild146HostChecks {
         let disk = PodcastCacheDisk(directory: base.appendingPathComponent("Feeds"))
         try await disk.write(PodcastFeedCache(address: feed, fetched: now, etag: nil, modified: nil, show: show, episodes: episodes))
         let library = KyroPodcastLibrary(defaults: defaults, base: base)
-        try library.subscribe(show)
+        // Build 161: the default follow treats history as caught up.
+        try library.subscribe(show, start: .beginning)
         await library.restore(show)
         let entries = library.entries(for: show)
         check(entries.count == 130, "fixture feed restored")

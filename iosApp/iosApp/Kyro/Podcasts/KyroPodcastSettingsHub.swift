@@ -335,6 +335,15 @@ struct KyroPodcastSubscriptionSettingsSections: View {
             }
         }
         .kyroSettingsRowSurface()
+        // Build 161: listening status across every subscription.
+        Section {
+            KyroPodcastCatchUpAllRow()
+        } header: {
+            Text("Listening Status")
+        } footer: {
+            Text("New shows ask where to start when you follow them. Marks you make never add listening time or history.")
+        }
+        .kyroSettingsRowSurface()
     }
 }
 

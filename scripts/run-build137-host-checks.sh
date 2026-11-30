@@ -13,7 +13,7 @@ else
 fi
 if [[ ${1:-} == --behavior-only ]]; then exit 0; fi
 git diff --exit-code d47d4da37030d03850dd521554fc76846e47b7b0 -- \
-  "$ROOT"/Podcasts/KyroPodcast{Player,Library,Downloads,Backup}.swift \
+  "$ROOT"/Podcasts/KyroPodcast{Player,Library,ListeningStatus,Downloads,Backup}.swift \
   "$ROOT"/Podcasts/KyroModernPlayers.swift \
   "$ROOT"/Radio/KyroRadio{Player,PlaybackMachine,Library,Turntable,PlayerTheme,BackupSettings}.swift \
   "$ROOT"/Settings/KyroAppAppearance.swift "$ROOT"/Settings/Backup \

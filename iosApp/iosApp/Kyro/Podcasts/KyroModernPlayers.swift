@@ -256,8 +256,8 @@ struct KyroPodcastModernPlayer: View {
             Menu {
                 Button(library.saved.contains(entry.id) ? "Unsave Episode" : "Save Episode",
                        systemImage: library.saved.contains(entry.id) ? "bookmark.fill" : "bookmark") { library.toggleSaved(entry) }
-                Button(library.progress[entry.id]?.played == true ? "Mark Unplayed" : "Mark Played", systemImage: "checkmark.circle") {
-                    library.mark(entry, played: library.progress[entry.id]?.played != true)
+                Button(library.isDone(entry) ? "Mark Unplayed" : "Mark Played", systemImage: "checkmark.circle") {
+                    library.mark(entry, played: !library.isDone(entry))
                 }
                 downloadAction
                 Button("Episode Queue", systemImage: "list.number") { panel = .queue }

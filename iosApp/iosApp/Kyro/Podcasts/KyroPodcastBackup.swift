@@ -27,6 +27,15 @@ enum KyroPodcastBackup {
                     library.mergePortable(shows: value.shows, progress: value.progress,
                                           saved: value.saved, favorites: value.favorites)
                 }, label: { "\(decode($0)?.shows.count ?? 0) public subscriptions" }),
+            // Build 161: listening status (caught up, marked played or
+            // unplayed, follow choice). Public feeds only; no titles.
+            BackupSetting(id: "podcasts.listeningStatus", group: .podcasts, title: "Podcast listening status",
+                validate: { PodcastListeningBackup.decode($0) != nil },
+                read: { PodcastListeningBackup.value(library.listening, shows: library.shows) },
+                write: {
+                    guard let value = PodcastListeningBackup.decode($0) else { throw InvalidValue() }
+                    library.mergeListening(PodcastListeningBackup.local(value, shows: library.shows))
+                }, label: { "\(PodcastListeningBackup.decode($0)?.shows.count ?? 0) shows" }),
             BackupSetting(id: "podcasts.homeShelves", group: .podcasts, title: "Podcast Home shelves",
                 validate: { shelfValue($0) != nil },
                 read: {

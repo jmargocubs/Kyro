@@ -6,7 +6,9 @@ import Foundation
 // resume rules are the existing ones in `PodcastProgress`.
 
 enum PodcastEpisodeStatus: Equatable, Sendable {
-    case new, unplayed, listened
+    /// `listened` is a completion through playback in Kyro. Build 161 adds
+    /// manual marks, which never count as listening.
+    case new, unplayed, listened, markedPlayed, caughtUp
     /// `remaining` is nil when no duration is known.
     case inProgress(fraction: Double, remaining: Double?)
 
@@ -26,6 +28,18 @@ enum PodcastEpisodeStatus: Equatable, Sendable {
             self = .unplayed
         }
     }
+
+    /// Build 161: from the listening ledger's resolved kind.
+    init(kind: PodcastListeningKind, progress: PodcastProgress?) {
+        switch kind {
+        case .new: self = .new
+        case .unplayed: self = .unplayed
+        case .completed: self = .listened
+        case .markedPlayed: self = .markedPlayed
+        case .caughtUp: self = .caughtUp
+        case .inProgress: self.init(progress: progress, isNew: false)
+        }
+    }
 }
 
 /// New Releases: the same release window as before (the newest episodes across
@@ -33,13 +47,17 @@ enum PodcastEpisodeStatus: Equatable, Sendable {
 /// after the window is chosen, so finishing an episode never pulls older ones
 /// in. Nothing is deleted.
 enum PodcastNewReleases {
-    static func eligible(_ window: [PodcastEntry], progress: [String: PodcastProgress]) -> [PodcastEntry] {
-        window.filter { progress[$0.id]?.played != true }
+    static func eligible(_ window: [PodcastEntry], progress: [String: PodcastProgress],
+                         done: (PodcastEntry) -> Bool = { _ in false }) -> [PodcastEntry] {
+        window.filter { progress[$0.id]?.played != true && !done($0) }
     }
 }
 
 extension KyroPodcastLibrary {
-    func newReleases() -> [PodcastEntry] { PodcastNewReleases.eligible(latest(), progress: progress) }
+    /// Build 161: caught-up and manually played episodes leave New Releases too.
+    func newReleases() -> [PodcastEntry] {
+        PodcastNewReleases.eligible(latest(), progress: progress, done: isDone)
+    }
 }
 #endif
 
@@ -77,6 +95,24 @@ struct KyroPodcastStatusBadge: View {
             .foregroundStyle(Self.listenedColor)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Listened")
+        case .markedPlayed:
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark.circle")
+                if !typeSize.isAccessibilitySize { Text("Played").lineLimit(1) }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(KyroModernStyle.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Marked played")
+        case .caughtUp:
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.uturn.forward.circle")
+                if !typeSize.isAccessibilitySize { Text("Caught Up").lineLimit(1) }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(KyroModernStyle.tertiary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Caught up")
         case .inProgress:
             EmptyView()
         }
@@ -84,8 +120,8 @@ struct KyroPodcastStatusBadge: View {
 
     @MainActor static func status(_ entry: PodcastEntry, library: KyroPodcastLibrary) -> PodcastEpisodeStatus {
         let progress = library.progress[entry.id]
-        return PodcastEpisodeStatus(progress: progress,
-                                    isNew: KyroPodcastPlaylists.shared.isNew(entry, progress: progress))
+        let kind = library.listeningKind(entry, isNew: KyroPodcastPlaylists.shared.isNew(entry, progress: progress))
+        return PodcastEpisodeStatus(kind: kind, progress: progress)
     }
 }
 
