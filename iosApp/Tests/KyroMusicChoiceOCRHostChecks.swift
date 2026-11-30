@@ -3,8 +3,12 @@ import Foundation
 import ImageIO
 
 @main @MainActor enum KyroMusicChoiceOCRHostChecks {
-    static func main() throws {
+    static func main() async throws {
         precondition(!KyroMusicChoiceOCR.productionEnabled, "Failed-accuracy prototype must remain disabled")
+        if CommandLine.arguments.dropFirst().first == "--catalog" {
+            try await catalogProbe(Array(CommandLine.arguments.dropFirst(2)))
+            return
+        }
         guard CommandLine.arguments.count > 1 else { print("Pass authorized Music Choice image paths."); exit(64) }
         for path in CommandLine.arguments.dropFirst() {
             guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
@@ -39,6 +43,78 @@ import ImageIO
         }
         precondition(KyroMusicChoiceOCR.parse([]) == nil)
         print("Confirmation/reset checks passed for every accepted reading; unknown layouts fail closed.")
+    }
+
+    static func catalogProbe(_ paths: [String]) async throws {
+        func reading(_ title: String, _ artist: String, _ album: String?) -> KyroMusicChoiceOCR.Reading {
+            .init(track: .init(title: title, artist: artist, album: album, source: .visual), layout: "quoted-header")
+        }
+        let song = KyroITunesSong(artistName: "David Guetta", trackName: "Titanium (feat. Sia)",
+                                  collectionName: "Nothing But The Beat", artworkUrl100: nil)
+        let a = reading("Titanium", "David Guetta / Sia", "Noting But The Beat")
+        let b = reading("Titanium", "David Guetta / Sia", "Nothing But The Beat")
+        precondition(KyroMusicChoiceCatalog.match([a, b], songs: [song])?.album == song.collectionName)
+        precondition(KyroMusicChoiceCatalog.match([a], songs: [song]) == nil)
+        let noAlbum = reading("Titanium", "David Guetta / Sia", nil)
+        precondition(KyroMusicChoiceCatalog.match([noAlbum, noAlbum], songs: [song])?.title == "Titanium")
+        for other in [
+            KyroITunesSong(artistName: "David Guetta", trackName: "Titanium (feat. Sia) [Live]",
+                          collectionName: "Nothing But The Beat", artworkUrl100: nil),
+            KyroITunesSong(artistName: "Other Artist", trackName: "Titanium",
+                          collectionName: "Nothing But The Beat", artworkUrl100: nil),
+        ] {
+            precondition(KyroMusicChoiceCatalog.match([a, b], songs: [other]) == nil)
+        }
+        var compilation = song
+        compilation.collectionName = "Hits Compilation"
+        precondition(KyroMusicChoiceCatalog.match([noAlbum, noAlbum], songs: [song, compilation]) == nil)
+        precondition(KyroMusicChoiceCatalog.match([a, noAlbum], songs: [song, compilation]) == nil)
+        print("Catalog policy checks passed")
+        var responses: [URL: [KyroITunesSong]] = [:]
+        var failures = 0
+        for path in paths {
+            let url = URL(fileURLWithPath: path)
+            guard let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) else { fatalError("Unreadable fixture") }
+            let start = ProcessInfo.processInfo.systemUptime
+            let (readings, _) = try KyroMusicChoiceOCR.catalogCandidates(image)
+            let visionMs = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            var results: [KyroITunesSong] = []
+            for reading in readings.reversed() {
+                guard let query = KyroRadioArtworkLookup.searchURL(
+                    term: KyroRadioArtworkMatcher.searchTerm(for: reading.track), country: "US") else { continue }
+                if responses[query] == nil {
+                    guard responses.count < 8 else { break }
+                    if !responses.isEmpty { try await Task.sleep(for: .seconds(4)) }
+                    let (data, response) = try await URLSession.shared.data(for: URLRequest(url: query, timeoutInterval: 12))
+                    guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 1_000_000 else {
+                        fatalError("Catalog unavailable")
+                    }
+                    responses[query] = try JSONDecoder().decode(KyroITunesSearchResponse.self, from: data).results
+                }
+                results += responses[query] ?? []
+            }
+            let matchStart = ProcessInfo.processInfo.systemUptime
+            let match = KyroMusicChoiceCatalog.match(readings, songs: results)
+            let matchMs = (ProcessInfo.processInfo.systemUptime - matchStart) * 1000
+            let expected: (String, String, String)
+            switch url.lastPathComponent {
+            case "design-reference.jpg": expected = ("I Believe in a Thing Called Love", "The Darkness", "Permission to Land")
+            case "broadcast-chris-young.jpg": expected = ("I'm Comin' Over", "Chris Young", "I'm Comin' Over")
+            case "broadcast-titanium.jpg", "decoded-frame.png": expected = ("Titanium", "David Guetta / Sia", "Nothing But the Beat")
+            default: fatalError("Unknown ground truth: \(url.lastPathComponent)")
+            }
+            let normalize = KyroRadioArtworkMatcher.normalize
+            let pass = match.map {
+                normalize($0.title) == normalize(expected.0)
+                    && $0.artist.map(normalize) == normalize(expected.1)
+                    && $0.album.map(normalize) == normalize(expected.2)
+            } ?? false
+            if !pass { failures += 1 }
+            print("\(url.lastPathComponent): \(pass ? "PASS" : "FAIL") vision_ms=\(visionMs) match_ms=\(String(format: "%.2f", matchMs)) candidates=\(readings.map { $0.track.title }) result=\(String(describing: match))")
+        }
+        print("Ground truth: \(paths.count - failures)/\(paths.count), catalog requests: \(responses.count)")
+        if failures > 0 { exit(1) }
     }
 }
 #endif

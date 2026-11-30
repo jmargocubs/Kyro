@@ -20,22 +20,29 @@ enum KyroMusicChoiceOCR {
     static func recognize(_ image: CGImage) throws -> (Reading?, [Line]) {
         try recognize(VNImageRequestHandler(cgImage: image))
     }
+    static func catalogCandidates(_ image: CGImage) throws -> ([Reading], [Line]) {
+        try samples(VNImageRequestHandler(cgImage: image), catalog: true)
+    }
     static func recognize(_ buffer: CVPixelBuffer) throws -> (Reading?, [Line]) {
         try recognize(VNImageRequestHandler(cvPixelBuffer: buffer))
     }
     private static func recognize(_ handler: VNImageRequestHandler) throws -> (Reading?, [Line]) {
+        let (readings, observed) = try samples(handler, catalog: false)
+        return (readings.last, observed)
+    }
+    private static func key(_ reading: Reading) -> String {
+        reading.identity.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+    private static func samples(_ handler: VNImageRequestHandler, catalog: Bool) throws -> ([Reading], [Line]) {
         let survey = request()
         try handler.perform([survey])
         let observed = lines(survey)
-        guard let seed = parse(observed) else { return (nil, observed) }
-        func key(_ reading: Reading) -> String {
-            reading.identity.lowercased().filter { $0.isLetter || $0.isNumber }
-        }
+        guard let seed = parse(observed) else { return ([], observed) }
         let fullCorrected = request()
         fullCorrected.usesLanguageCorrection = true
         try handler.perform([fullCorrected])
         let fullReading = parse(lines(fullCorrected))
-        if let agreed = fullReading, key(seed) == key(agreed) { return (agreed, observed) }
+        if let agreed = fullReading, key(seed) == key(agreed) { return ([seed, agreed], observed) }
         // Survey only identifies the branded layout. Read the provider's metadata band
         // independently, excluding the trivia/artwork region from both final passes.
         let region = seed.layout == "quoted-header" ? CGRect(x: 0.19, y: 0.58, width: 0.78, height: 0.38)
@@ -49,10 +56,10 @@ enum KyroMusicChoiceOCR {
             !$0.box.intersects(region) || $0.text.lowercased() == "mc" || nearBrand($0.text)
         }
         let first = outside + lines(literal), second = outside + lines(corrected)
-        guard let a = parse(first), let b = parse(second) else { return (nil, first) }
-        // Repeated frames can repeat the same OCR error. Also require agreement between
-        // literal and language-corrected passes, never silently substitute an album for a title.
-        return (key(a) == key(b) && fullReading.map({ key($0) == key(b) }) == true ? b : nil, first)
+        let a = parse(first), b = parse(second)
+        if catalog { return ([seed, fullReading, a, b].compactMap { $0 }, first) }
+        guard let a, let b, let fullReading, key(a) == key(b), key(fullReading) == key(b) else { return ([], first) }
+        return ([b], first)
     }
     static func request() -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
@@ -155,6 +162,80 @@ enum KyroMusicChoiceOCR {
             guard let last else { return false }
             return last.0 == reading.identity && (10...40).contains(sourceTime - last.1)
         }
+    }
+}
+
+/// Deliberately separate from the ordinary artwork matcher: edition markers and
+/// featured credits are significant when a catalogue result validates OCR.
+enum KyroMusicChoiceCatalog {
+    private static func key(_ text: String) -> String {
+        String(text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .filter { $0.isLetter || $0.isNumber })
+    }
+
+    private static func near(_ a: String, _ b: String) -> Bool {
+        if a == b { return !a.isEmpty }
+        guard (8...160).contains(min(a.count, b.count)), abs(a.count - b.count) <= 1 else { return false }
+        let x = Array(a), y = Array(b)
+        if x.count == y.count { return zip(x, y).filter { $0 != $1 }.count == 1 }
+        let shorter = x.count < y.count ? x : y, longer = x.count < y.count ? y : x
+        let prefix = zip(shorter, longer).prefix { $0 == $1 }.count
+        return shorter.dropFirst(prefix).elementsEqual(longer.dropFirst(prefix + 1))
+    }
+
+    private static func credit(_ title: String, artist: String) -> (String, String) {
+        guard let range = title.range(of: #"\s*[\[(](?:feat\.?|ft\.?|featuring)\s+[^\])]+[\])]"#,
+                                      options: [.regularExpression, .caseInsensitive]) else { return (title, artist) }
+        let featured = title[range].dropFirst().trimmingCharacters(in: .whitespaces)
+        let name = featured.split(separator: " ", maxSplits: 1).last?.dropLast() ?? ""
+        var song = title
+        song.removeSubrange(range)
+        return (song, artist + " / " + name)
+    }
+
+    static func match(_ readings: [KyroMusicChoiceOCR.Reading], songs: [KyroITunesSong]) -> KyroRadioTrack? {
+        guard readings.count >= 2 else { return nil }
+        var resolved: [KyroRadioTrack] = []
+        for reading in readings {
+            guard let observedArtist = reading.track.artist else { return nil }
+            let observed = credit(reading.track.title, artist: observedArtist)
+            let title = key(observed.0), artist = key(observed.1)
+            let album = reading.track.album.map(key)
+            var ranked: [(score: Int, track: KyroRadioTrack)] = []
+            for song in songs {
+                guard let name = song.trackName, let performer = song.artistName else { continue }
+                let candidate = credit(name, artist: performer)
+                let t = key(candidate.0), a = key(candidate.1)
+                guard near(title, t), near(artist, a), title == t || artist == a else { continue }
+                let collection = song.collectionName.map(key)
+                let albumScore: Int
+                if let album, let collection, near(album, collection) {
+                    albumScore = album == collection ? 2 : 1
+                } else { albumScore = 0 }
+                // A fuzzy primary field needs independent album support.
+                guard title == t && artist == a || albumScore > 0 else { continue }
+                var track = KyroRadioTrack(title: candidate.0, artist: candidate.1, album: song.collectionName, source: .visual)
+                track.artworkURL = KyroRadioArtworkMatcher.largeArtwork(song.artworkUrl100)
+                let score = (title == t && artist == a ? 3 : 0) + albumScore
+                ranked.append((score, track))
+            }
+            guard let score = ranked.map(\.score).max() else { return nil }
+            let best = ranked.filter { $0.score == score }.map(\.track)
+            guard var chosen = best.first, best.allSatisfy({ sameRelease($0, chosen) }) else { return nil }
+            if !best.allSatisfy({ $0.artworkURL == chosen.artworkURL }) { chosen.artworkURL = nil }
+            resolved.append(chosen)
+        }
+        guard var first = resolved.first, resolved.allSatisfy({ sameRelease(first, $0) }) else { return nil }
+        if !resolved.allSatisfy({ $0.artworkURL == first.artworkURL }) { first.artworkURL = nil }
+        // A store track date is not necessarily the displayed album's release year.
+        let years = Set(readings.map { $0.track.releaseYear })
+        first.releaseYear = years.count == 1 ? readings[0].track.releaseYear : nil
+        return first
+    }
+
+    private static func sameRelease(_ left: KyroRadioTrack, _ right: KyroRadioTrack) -> Bool {
+        key(left.title) == key(right.title) && left.artist.map(key) == right.artist.map(key)
+            && left.album.map(key) == right.album.map(key)
     }
 }
 #endif
