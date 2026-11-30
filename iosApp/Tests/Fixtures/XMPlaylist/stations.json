@@ -1,0 +1,28 @@
+{
+  "results": [
+    {
+      "id": "194adbca-34d6-cb94-b153-3488ee563308",
+      "name": "SiriusXM Hits 1",
+      "number": "2",
+      "deeplink": "siriusxmhits1"
+    },
+    {
+      "id": "9e8d6f72-0b59-85cf-a222-b18d38acdc0f",
+      "name": "The Pulse",
+      "number": "5",
+      "deeplink": "thepulse"
+    },
+    {
+      "id": "5ad8659a-414a-9e26-b973-f5a229d788dd",
+      "name": "Classic Vinyl",
+      "number": "26",
+      "deeplink": "classicvinyl"
+    },
+    {
+      "id": "ffd94bb6-5368-67ae-91be-5b2bababeca0",
+      "name": "The Highway",
+      "number": "56",
+      "deeplink": "thehighway"
+    }
+  ]
+}

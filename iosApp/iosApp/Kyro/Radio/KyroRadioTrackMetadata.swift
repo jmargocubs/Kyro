@@ -105,6 +105,7 @@ final class KyroRadioSongHistory {
     /// Records an observed song; returns the entry, or nil for a duplicate.
     @discardableResult
     func record(_ track: KyroRadioTrack, stationID: String, stationName: String, sourceTitle: String) -> KyroRadioSongEntry? {
+        guard track.source != .providerListing else { return nil }
         let date = now()
         guard KyroRadioSongLog.isNewListen(track, stationID: stationID, at: date, in: entries) else { return nil }
         let entry = KyroRadioSongEntry(id: UUID(), title: track.title, artist: track.artist, album: track.album,

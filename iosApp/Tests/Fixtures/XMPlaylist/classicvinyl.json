@@ -1,0 +1,421 @@
+{
+  "channel": {
+    "id": "5ad8659a-414a-9e26-b973-f5a229d788dd",
+    "name": "Classic Vinyl",
+    "number": "26",
+    "deeplink": "ClassicVinyl"
+  },
+  "results": [
+    {
+      "timestamp": "2026-11-30T05:28:14.894Z",
+      "track": {
+        "id": "QLW9-LBUF",
+        "title": "School's Out",
+        "artists": [
+          "Alice Cooper"
+        ]
+      },
+      "spotify": {
+        "id": "5Z8EDau8uNcP1E8JvmfkZe",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048518bd7862946837e32f4a992db",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e028bd7862946837e32f4a992db",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2738bd7862946837e32f4a992db",
+        "previewUrl": "https://p.scdn.co/mp3-preview/98638e1985dfea1f4617e804f47e56271e11156e?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:23:55.486Z",
+      "track": {
+        "id": "8UTN-TTMN",
+        "title": "Walk On The Wild Side",
+        "artists": [
+          "Lou Reed"
+        ]
+      },
+      "spotify": {
+        "id": "5p3JunprHCxClJjOmcLV8G",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851fe5213edd4f8550a8030efcf",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02fe5213edd4f8550a8030efcf",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273fe5213edd4f8550a8030efcf",
+        "previewUrl": "https://p.scdn.co/mp3-preview/f20ab574615b301c85810c1453868b7668180d47?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:21:52.436Z",
+      "track": {
+        "id": "IEOL-TQEG",
+        "title": "Eleanor Rigby",
+        "artists": [
+          "Beatles"
+        ]
+      },
+      "spotify": {
+        "id": "5GjPQ0eI7AgmOnADn1EO6Q",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485128b8b9b46428896e6491e97a",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0228b8b9b46428896e6491e97a",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27328b8b9b46428896e6491e97a",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:18:13.594Z",
+      "track": {
+        "id": "G2I3-NBGL",
+        "title": "Livin' Thing",
+        "artists": [
+          "Electric Light Orchestra"
+        ]
+      },
+      "spotify": {
+        "id": "2hdNya0b6Cc2YJ8IyaQIWp",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851cdc24a5f5664e9e4707ac313",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02cdc24a5f5664e9e4707ac313",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273cdc24a5f5664e9e4707ac313",
+        "previewUrl": "https://p.scdn.co/mp3-preview/89ddf458c9cd49187d0d501deb8395812c6aa2aa?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:11:25.390Z",
+      "track": {
+        "id": "7UIH-QNH9",
+        "title": "Riders On The Storm",
+        "artists": [
+          "Doors"
+        ]
+      },
+      "spotify": {
+        "id": "14XWXWv5FoCbFzLksawpEe",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048513992c7ab57975935b29fa22b",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e023992c7ab57975935b29fa22b",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2733992c7ab57975935b29fa22b",
+        "previewUrl": "https://p.scdn.co/mp3-preview/0d7d4d35554f6097fce04d464f7aacd7c6f59727?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:08:03.638Z",
+      "track": {
+        "id": "QFV1-MIOL",
+        "title": "Get Ready",
+        "artists": [
+          "Rare Earth"
+        ]
+      },
+      "spotify": {
+        "id": "6pN3ra1mEPtjFsdCvDDHW3",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048514aeba7243597d2f8319fb601",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e024aeba7243597d2f8319fb601",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2734aeba7243597d2f8319fb601",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:02:25.877Z",
+      "track": {
+        "id": "JMAI-Q71P",
+        "title": "Going To California",
+        "artists": [
+          "Led Zeppelin"
+        ]
+      },
+      "spotify": {
+        "id": "70gbuMqwNBE2Y5rkQJE9By",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851c8a11e48c91a982d086afc69",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02c8a11e48c91a982d086afc69",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273c8a11e48c91a982d086afc69",
+        "previewUrl": "https://p.scdn.co/mp3-preview/8c2452c1db9c3a7aad2b826cb52303a689814f6e?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:58:46.577Z",
+      "track": {
+        "id": "F95U-QVBK",
+        "title": "I'd Love To Change The World",
+        "artists": [
+          "Ten Years After"
+        ]
+      },
+      "spotify": {
+        "id": "7n3WO6ESKS1uCI9fgkGs66",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048514aa7956a8d5742ac762699b2",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e024aa7956a8d5742ac762699b2",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2734aa7956a8d5742ac762699b2",
+        "previewUrl": "https://p.scdn.co/mp3-preview/ba3952835d48993c3fd39849b3efbe38b903a1cd?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:55:13.566Z",
+      "track": {
+        "id": "CG1M-NKL6",
+        "title": "Lido Shuffle",
+        "artists": [
+          "Boz Scaggs"
+        ]
+      },
+      "spotify": {
+        "id": "7pG7odMa9PQ7ME0ZfnyR8d",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851f5395c7406ecb6a3e93255d4",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02f5395c7406ecb6a3e93255d4",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273f5395c7406ecb6a3e93255d4",
+        "previewUrl": "https://p.scdn.co/mp3-preview/3a564583ab968d53df1ba4d0fb0f22399ba93186?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:49:59.973Z",
+      "track": {
+        "id": "PJKW-PDSN",
+        "title": "Thick As A Brick",
+        "artists": [
+          "Jethro Tull"
+        ]
+      },
+      "spotify": {
+        "id": "0eufeeCADKlpxLA7HATWBW",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851a9df5b3eff8dc6bdb6a7e550",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02a9df5b3eff8dc6bdb6a7e550",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273a9df5b3eff8dc6bdb6a7e550",
+        "previewUrl": "https://p.scdn.co/mp3-preview/c9cebe5f3eb36c7fd28ecf778025b21fd15dab2e?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:44:10.053Z",
+      "track": {
+        "id": "AG3J-7YSR",
+        "title": "Bohemian Rhapsody",
+        "artists": [
+          "Queen"
+        ]
+      },
+      "spotify": {
+        "id": "7tFiyTwD0nx5a1eklYtX2J",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851ce4f1737bc8a646c8c4bd25a",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02ce4f1737bc8a646c8c4bd25a",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273ce4f1737bc8a646c8c4bd25a",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:40:47.291Z",
+      "track": {
+        "id": "GOS6-MO1H",
+        "title": "On The Road Again",
+        "artists": [
+          "Canned Heat"
+        ]
+      },
+      "spotify": {
+        "id": "6IWxHgVbdKyUMydhVGXRaT",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485108a9f2ae15587fa3da702ba0",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0208a9f2ae15587fa3da702ba0",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27308a9f2ae15587fa3da702ba0",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:35:34.898Z",
+      "track": {
+        "id": "O9CC-WW4G",
+        "title": "Black Magic Woman/Gypsy Queen",
+        "artists": [
+          "Santana"
+        ]
+      },
+      "spotify": {
+        "id": "6ah5O9ZNBgqUSzOtG0aRQr",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048513977c5e086df90473ce11d05",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e023977c5e086df90473ce11d05",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2733977c5e086df90473ce11d05",
+        "previewUrl": "https://p.scdn.co/mp3-preview/8f31bb372f5ac08f9db0542401d553672dabb5cb?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:27:38.696Z",
+      "track": {
+        "id": "85NI-GMEG",
+        "title": "Scenes From An Italian Restaurant",
+        "artists": [
+          "Billy Joel"
+        ]
+      },
+      "spotify": {
+        "id": "3utq2FgD1pkmIoaWfjXWAU",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048516ce61113662ecf693b605ee5",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e026ce61113662ecf693b605ee5",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2736ce61113662ecf693b605ee5",
+        "previewUrl": "https://p.scdn.co/mp3-preview/97951bc2696fef05dd1872f80cfc59960b28d28c?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:23:44.740Z",
+      "track": {
+        "id": "WJPY-XUUH",
+        "title": "Spirit In The Sky",
+        "artists": [
+          "Norman Greenbaum"
+        ]
+      },
+      "spotify": {
+        "id": "0jvN7eQJJt4nxQzgQfZ1SP",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048515c1c4d3d94d0e845bd1ebec1",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e025c1c4d3d94d0e845bd1ebec1",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2735c1c4d3d94d0e845bd1ebec1",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:19:04.285Z",
+      "track": {
+        "id": "N487-6HQO",
+        "title": "Revival",
+        "artists": [
+          "Allman Brothers Band"
+        ]
+      },
+      "spotify": {
+        "id": "7CopJCaFaOsTrNpZanANip",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048514e4ad725fbfb99d854e1aa25",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e024e4ad725fbfb99d854e1aa25",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2734e4ad725fbfb99d854e1aa25",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:15:54.041Z",
+      "track": {
+        "id": "DGNF-AMQM",
+        "title": "Free Ride",
+        "artists": [
+          "Edgar Winter"
+        ]
+      },
+      "spotify": {
+        "id": "11nAnS2M1INxaVWfILOBJe",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048515518bc05346232d88fa79635",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e025518bc05346232d88fa79635",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2735518bc05346232d88fa79635",
+        "previewUrl": "https://p.scdn.co/mp3-preview/445155f4c0c023f63492016aeae43947642a490a?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:11:37.028Z",
+      "track": {
+        "id": "NC4M-235X",
+        "title": "Carry On",
+        "artists": [
+          "Crosby",
+          "Stills",
+          "Nash",
+          "Young"
+        ]
+      },
+      "spotify": {
+        "id": "4bjvLvKovcWqZwDbXT5QQX",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485106e00756085191abc01e4cf0",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0206e00756085191abc01e4cf0",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27306e00756085191abc01e4cf0",
+        "previewUrl": "https://p.scdn.co/mp3-preview/c0c7028531abaa6a110dba66d2919456d6196f3a?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:07:52.404Z",
+      "track": {
+        "id": "R83M-8VD7",
+        "title": "The Night They Drove Old Dixie Down",
+        "artists": [
+          "Band"
+        ]
+      },
+      "spotify": {
+        "id": "2nvcTDmZkRWKNMAL29sLHo",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851a6783876afd7e9c96f0869e3",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02a6783876afd7e9c96f0869e3",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273a6783876afd7e9c96f0869e3",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:04:14.193Z",
+      "track": {
+        "id": "SYEX-49OM",
+        "title": "China Grove",
+        "artists": [
+          "Doobie Brothers"
+        ]
+      },
+      "spotify": {
+        "id": "7cy1bEJV6FCtDaYpsk8aG6",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048517d419ac975423c069995c7bb",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e027d419ac975423c069995c7bb",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2737d419ac975423c069995c7bb",
+        "previewUrl": "https://p.scdn.co/mp3-preview/a0f56d3f6ccea38d00cd31c023c169c8c5288c93?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:00:44.460Z",
+      "track": {
+        "id": "ZNCI-Q64Y",
+        "title": "Wild Night",
+        "artists": [
+          "Van Morrison"
+        ]
+      },
+      "spotify": {
+        "id": "1A7hIo1C8jacIQ5ZiCjc8g",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048518f09dd4d56cde1a2cda18604",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e028f09dd4d56cde1a2cda18604",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2738f09dd4d56cde1a2cda18604",
+        "previewUrl": "https://p.scdn.co/mp3-preview/12a8f53c1223dc8a486d11b1b8b0fad624fd7e04?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T03:56:10.663Z",
+      "track": {
+        "id": "28B1-FG1G",
+        "title": "All Along The Watchtower",
+        "artists": [
+          "Jimi Hendrix Experience"
+        ]
+      },
+      "spotify": {
+        "id": "2aoo2jlRnM3A0NyLQqMN2f",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851522088789d49e216d9818292",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02522088789d49e216d9818292",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273522088789d49e216d9818292",
+        "previewUrl": "https://p.scdn.co/mp3-preview/4f5eb4f96894dcab22691ebc7605cdbc4a7e70aa?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T03:51:28.249Z",
+      "track": {
+        "id": "48UW-AS6K",
+        "title": "I Shot The Sheriff",
+        "artists": [
+          "Eric Clapton"
+        ]
+      },
+      "spotify": {
+        "id": "0UOxp1BpnD8uPQMKU4wKjz",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851d752956b8a82ffa07baa835e",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02d752956b8a82ffa07baa835e",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273d752956b8a82ffa07baa835e",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T03:47:43.764Z",
+      "track": {
+        "id": "9QYI-XU5V",
+        "title": "Rock And Roll (Live)",
+        "artists": [
+          "Led Zeppelin"
+        ]
+      },
+      "spotify": {
+        "id": "6IOTugmevWGWp4k4nU12XW",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048517befecf74a075298cc93766c",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e027befecf74a075298cc93766c",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2737befecf74a075298cc93766c",
+        "previewUrl": "https://p.scdn.co/mp3-preview/b3b2b66bbc718116af6b0feed74ee03629612659?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    }
+  ]
+}

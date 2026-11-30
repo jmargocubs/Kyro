@@ -1,0 +1,419 @@
+{
+  "channel": {
+    "id": "ffd94bb6-5368-67ae-91be-5b2bababeca0",
+    "name": "The Highway",
+    "number": "56",
+    "deeplink": "TheHighway"
+  },
+  "results": [
+    {
+      "timestamp": "2026-11-30T05:27:18.644Z",
+      "track": {
+        "id": "11IR-SM28",
+        "title": "Anytime Soon",
+        "artists": [
+          "Jason Aldean"
+        ]
+      },
+      "spotify": {
+        "id": "3IC48D3MHkwMTXmbfAe1Jl",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485120b84ef26129940c0b3c38a4",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0220b84ef26129940c0b3c38a4",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27320b84ef26129940c0b3c38a4",
+        "previewUrl": "https://p.scdn.co/mp3-preview/86ef7102905864a87c5d5c68ff5326f4ce327d0d?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:24:29.848Z",
+      "track": {
+        "id": "IMGV-46VP",
+        "title": "Boston",
+        "artists": [
+          "STELLA LEFTY"
+        ]
+      },
+      "spotify": {
+        "id": "36idurZmYRjJ56KQ8JD9bN",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851e6cb19b02e38d18246ac334f",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02e6cb19b02e38d18246ac334f",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273e6cb19b02e38d18246ac334f",
+        "previewUrl": "https://p.scdn.co/mp3-preview/7ffa15bbf70382813f8661408e976cc41655b367?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:21:04.395Z",
+      "track": {
+        "id": "TT29-T35G",
+        "title": "Good Girls & Cowgirls",
+        "artists": [
+          "Zach Top"
+        ]
+      },
+      "spotify": {
+        "id": "34teaZ6EaOdPDmfbxfNVtP",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851bec2ae5e47a905615eb1d969",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02bec2ae5e47a905615eb1d969",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273bec2ae5e47a905615eb1d969",
+        "previewUrl": "https://p.scdn.co/mp3-preview/8e89245924fd40d3c80d55fe52806ab951feff8d?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:18:24.003Z",
+      "track": {
+        "id": "UU9E-GOFA",
+        "title": "Everyday Life",
+        "artists": [
+          "Corey Kent"
+        ]
+      },
+      "spotify": {
+        "id": "6rywMde6szfTB33QiaWQN7",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851fe8f17efed273cff882359b1",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02fe8f17efed273cff882359b1",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273fe8f17efed273cff882359b1",
+        "previewUrl": "https://p.scdn.co/mp3-preview/6cf6d08fe12d407a18d4953679862d19b669baf4?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:14:26.089Z",
+      "track": {
+        "id": "A1EP-RY6Y",
+        "title": "Think As You Drunk",
+        "artists": [
+          "Riley Green"
+        ]
+      },
+      "spotify": {
+        "id": "20FhqUEadmPYCrJYzeyPSx",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851d0a9b981e711972d84d9288f",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02d0a9b981e711972d84d9288f",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273d0a9b981e711972d84d9288f",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:11:52.721Z",
+      "track": {
+        "id": "OKUF-OSNI",
+        "title": "902180",
+        "artists": [
+          "Tyler Hubbard"
+        ]
+      },
+      "spotify": {
+        "id": "7ceWXxsrZCZVK06MUWZ1gK",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851b5370cfbdeb386539beae0f6",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02b5370cfbdeb386539beae0f6",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273b5370cfbdeb386539beae0f6",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:08:01.350Z",
+      "track": {
+        "id": "M2AR-QAOQ",
+        "title": "GOD & GUNS N' ROSES",
+        "artists": [
+          "Tyler Braden"
+        ]
+      },
+      "spotify": {
+        "id": "0ryWwDkI0VcjMYJBrN9Fir",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851ba362a8d21da44461c9686fc",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02ba362a8d21da44461c9686fc",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273ba362a8d21da44461c9686fc",
+        "previewUrl": "https://p.scdn.co/mp3-preview/ec72e9cd1c466dd8c631b77a2001ef41dc481096?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:04:49.296Z",
+      "track": {
+        "id": "NK6C-MDR4",
+        "title": "Last Thing You Need (from GTAVI: The Album)",
+        "artists": [
+          "Morgan Wallen & Grand Theft Auto VI"
+        ]
+      },
+      "spotify": {
+        "id": "5qGziX9216V8hKJjGg8RtH",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851322b8ded39dc108536090089",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02322b8ded39dc108536090089",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273322b8ded39dc108536090089",
+        "previewUrl": "https://p.scdn.co/mp3-preview/66473eb386fef1ce44a50fea4a4c3685d2f615b4?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T05:02:11.139Z",
+      "track": {
+        "id": "U7WZ-VIKM",
+        "title": "Wreck My Night",
+        "artists": [
+          "Lakeview"
+        ]
+      },
+      "spotify": {
+        "id": "6RtBLRYym2xYEWd4jFOnIb",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048512ed7bd51dfc0c867b0f82a06",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e022ed7bd51dfc0c867b0f82a06",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2732ed7bd51dfc0c867b0f82a06",
+        "previewUrl": "https://p.scdn.co/mp3-preview/d095006b481ab354a2b4e00bcd37643fdb0b67b2?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:58:01.491Z",
+      "track": {
+        "id": "JYQD-F6FB",
+        "title": "Common Ground",
+        "artists": [
+          "Benny G"
+        ]
+      },
+      "spotify": {
+        "id": "6jlqhQooA3SxmZDLehRVyc",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851cff313f18ba500c80f76c843",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02cff313f18ba500c80f76c843",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273cff313f18ba500c80f76c843",
+        "previewUrl": "https://p.scdn.co/mp3-preview/2c4a88591fb396b7ff99a1b61cddba327107a575?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:55:05.848Z",
+      "track": {
+        "id": "T7BV-NXJY",
+        "title": "Night In Shining Armor",
+        "artists": [
+          "Greylan James"
+        ]
+      },
+      "spotify": {
+        "id": "78p52vAnejctvHlyB2mLiV",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851d0b8168edcb3a7a29b6d716a",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02d0b8168edcb3a7a29b6d716a",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273d0b8168edcb3a7a29b6d716a",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:51:22.644Z",
+      "track": {
+        "id": "7CIY-ZO4C",
+        "title": "Just A Woman",
+        "artists": [
+          "Lainey Wilson"
+        ]
+      },
+      "spotify": {
+        "id": "5veFPov4yG0SbfZqXGjoP3",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851259a4a6e2dbd0c35acd827f9",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02259a4a6e2dbd0c35acd827f9",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273259a4a6e2dbd0c35acd827f9",
+        "previewUrl": "https://p.scdn.co/mp3-preview/e756ae4e5c727e9249382c384fee1286863d9f2d?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:47:22.305Z",
+      "track": {
+        "id": "5KT4-2OW2",
+        "title": "Bartender",
+        "artists": [
+          "Kaitlin Butts"
+        ]
+      },
+      "spotify": {
+        "id": "46ZQZWNYBj2i4vfryEZaKm",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485125cc9510834a9ebf9465a7ed",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0225cc9510834a9ebf9465a7ed",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27325cc9510834a9ebf9465a7ed",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:43:06.366Z",
+      "track": {
+        "id": "R3CO-9ICM",
+        "title": "Torn",
+        "artists": [
+          "U2",
+          "Dolly Parton"
+        ]
+      },
+      "spotify": {
+        "id": "28voksbZPIhS2dJV6iLS1h",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851cf3b944d0598a49f747b44d5",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02cf3b944d0598a49f747b44d5",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273cf3b944d0598a49f747b44d5",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:40:29.580Z",
+      "track": {
+        "id": "6Z4J-NPQ6",
+        "title": "Why",
+        "artists": [
+          "Paige Fish"
+        ]
+      },
+      "spotify": {
+        "id": "1MxzaV74rUSqU3I1rKaw6X",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851d2c709b157f4b135028a4a40",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02d2c709b157f4b135028a4a40",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273d2c709b157f4b135028a4a40",
+        "previewUrl": "https://p.scdn.co/mp3-preview/597e606247800aadc50c8f0d61b7ddfc749dd57a?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:36:23.875Z",
+      "track": {
+        "id": "Z2EL-3GDL",
+        "title": "Dying In This House",
+        "artists": [
+          "Mack Geiger"
+        ]
+      },
+      "spotify": {
+        "id": "3K33BYes6bVzZAsCiavBVT",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048512b56798ec8fb40cbbfbd7775",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e022b56798ec8fb40cbbfbd7775",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2732b56798ec8fb40cbbfbd7775",
+        "previewUrl": "https://p.scdn.co/mp3-preview/c471f83b1ef743b50c3e7c82781db2fdf3262f06?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:33:14.151Z",
+      "track": {
+        "id": "D7U8-19NO",
+        "title": "Nature Of The Beast",
+        "artists": [
+          "Matt Gorman"
+        ]
+      },
+      "spotify": {
+        "id": "4cexcLUw3fLZNBoCOPclpG",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048512c66beab88c78fb370b9bbdf",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e022c66beab88c78fb370b9bbdf",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2732c66beab88c78fb370b9bbdf",
+        "previewUrl": "https://p.scdn.co/mp3-preview/c69e57d3f472e62b77aec90d8ffa781de1b0dc39?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:29:56.963Z",
+      "track": {
+        "id": "Q2N2-2E32",
+        "title": "Nowhere Bound",
+        "artists": [
+          "Hudson Westbrook"
+        ]
+      },
+      "spotify": {
+        "id": "0WvGHCpwn8nqHYJK7kzG8z",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d0000485131ac74c474418fb91be84577",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e0231ac74c474418fb91be84577",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b27331ac74c474418fb91be84577",
+        "previewUrl": "https://p.scdn.co/mp3-preview/be36b56ec4b71fce4c2b0a06e9b1c0a7aa53d4a0?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:26:34.439Z",
+      "track": {
+        "id": "8VIA-WGWD",
+        "title": "Hussy and a Housewife",
+        "artists": [
+          "Briley King"
+        ]
+      },
+      "spotify": {
+        "id": "4ZI5WbE7cAhXLPgoJ3SdDx",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048511c5cd6980c1d8a04ce50eced",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e021c5cd6980c1d8a04ce50eced",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2731c5cd6980c1d8a04ce50eced",
+        "previewUrl": "https://p.scdn.co/mp3-preview/3a1678cfb1451350c4305d32986314aed0d4ee83?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:22:43.378Z",
+      "track": {
+        "id": "N5B4-V3V6",
+        "title": "TOUGH ACT TO FOLLOW",
+        "artists": [
+          "Lily Rose"
+        ]
+      },
+      "spotify": {
+        "id": "6UNYxJ3tYP0NOghZCAiKuB",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851562eb45d4da02253022c79b3",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02562eb45d4da02253022c79b3",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273562eb45d4da02253022c79b3",
+        "previewUrl": "https://p.scdn.co/mp3-preview/f5f0bb352585c32fabb323053c5d186c09dc0710?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:19:13.565Z",
+      "track": {
+        "id": "JU58-Q4HV",
+        "title": "Cowboy Blues",
+        "artists": [
+          "Jenna Paulette"
+        ]
+      },
+      "spotify": {
+        "id": "2lagAuTH9tQqLczxgTt0Nd",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048513d470b0c2765d8611ce5a0b6",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e023d470b0c2765d8611ce5a0b6",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2733d470b0c2765d8611ce5a0b6",
+        "previewUrl": "https://p.scdn.co/mp3-preview/7539d99331b04457218a6fbec648718fedaf9918?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:13:44.384Z",
+      "track": {
+        "id": "NCGO-6CAV",
+        "title": "I'm A Song (feat. Chris Stapleton)",
+        "artists": [
+          "Stephen Wilson Jr. , Chris Stapleton"
+        ]
+      },
+      "spotify": {
+        "id": "0v9ZnTzTMTkl4hkJT8yVGE",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d000048514e70151b91e42f55b7653d2e",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e024e70151b91e42f55b7653d2e",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b2734e70151b91e42f55b7653d2e",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:10:47.099Z",
+      "track": {
+        "id": "HBEB-JKHW",
+        "title": "Hand Me Down Genes",
+        "artists": [
+          "Elizabeth Nichols"
+        ]
+      },
+      "spotify": {
+        "id": "5CFgEzhDAqSLUo5lBARDll",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851d26ae3df2545c409e763b032",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02d26ae3df2545c409e763b032",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273d26ae3df2545c409e763b032",
+        "previewUrl": null
+      }
+    },
+    {
+      "timestamp": "2026-11-30T04:07:39.124Z",
+      "track": {
+        "id": "I43H-8IEX",
+        "title": "Roadkill",
+        "artists": [
+          "Avery Anna"
+        ]
+      },
+      "spotify": {
+        "id": "1rHJSlIhMASkMdVmXmTuQI",
+        "albumImageSmall": "https://i.scdn.co/image/ab67616d00004851d6c87ca60782a88c8fc0f128",
+        "albumImageMedium": "https://i.scdn.co/image/ab67616d00001e02d6c87ca60782a88c8fc0f128",
+        "albumImageLarge": "https://i.scdn.co/image/ab67616d0000b273d6c87ca60782a88c8fc0f128",
+        "previewUrl": "https://p.scdn.co/mp3-preview/9a9eab53b8e7f281eaf992866e2e356dd98305d5?cid=4fb6547712a1470fba276e0adb4274a4"
+      }
+    }
+  ]
+}

@@ -308,9 +308,11 @@ final class KyroRadioPlayer {
             setActivityPlaying(true)
             if wasWaiting { publishNowPlayingInfo() }
             if guideTask == nil, track == nil { scheduleGuideCheck(after: 0, retryIfMissing: true) }
+            startXMPlaylistIfNeeded()
             startRecognitionIfNeeded()
         case .waiting:
             setActivityPlaying(false)
+            stopXMPlaylistIfNeeded()
             if machine.state == .playing, !waitingForIPTVAudio {
                 waitingForIPTVAudio = true
                 publishNowPlayingInfo()
@@ -329,6 +331,7 @@ final class KyroRadioPlayer {
             apply { $0.playerFailed(generation: generation) }
         case .inactive:
             setActivityPlaying(false)
+            stopXMPlaylistIfNeeded()
         }
     }
 
@@ -531,9 +534,12 @@ final class KyroRadioPlayer {
     /// Recently Played Songs and statistics only once it is confirmed.
     private func adopt(_ next: KyroRadioTrack, expiresAt: Date, verified: Bool = true) {
         guard let station else { return }
+        let verified = verified && next.source != .providerListing
         scheduleTrackExpiry(at: expiresAt)
         if let track, track.identity == next.identity {
-            if track.album == nil, next.album != nil { self.track = next }
+            if (track.album == nil && next.album != nil) || (track.source == .providerListing && next.source != .providerListing) {
+                self.track = next
+            }
             if verified, !trackVerified {
                 trackVerified = true
                 verifiedActivitySong = .init(next)
@@ -574,6 +580,7 @@ final class KyroRadioPlayer {
     }
 
     private func recordSong(_ next: KyroRadioTrack, station: KyroRadioStation) {
+        guard next.source != .providerListing else { return }
         guard KyroRadioTrackSettings.shared.preferences.recordSongs else { return }
         trackEntryID = songs.record(next, stationID: station.id, stationName: KyroRadioStationPresentation.title(station),
                                     sourceTitle: station.customSourceName ?? station.iptv?.collection.title ?? "Internet Radio")?.id
@@ -590,6 +597,42 @@ final class KyroRadioPlayer {
     }
 
     // MARK: Provider now playing and recognition (Build 159)
+
+    private func stopXMPlaylistIfNeeded() {
+        guard station?.iptv?.collection == .siriusXM else { return }
+        providerTask?.cancel()
+        providerTask = nil
+        if track?.source == .providerListing { clearTrack(publish: true) }
+    }
+
+    private func startXMPlaylistIfNeeded() {
+        guard providerTask == nil, let station, station.iptv?.collection == .siriusXM else { return }
+        let stationID = station.id
+        let generation = machine.generation
+        let name = station.name
+        let guideID = station.iptv?.guideID
+        providerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.station?.id == stationID, self.machine.generation == generation,
+                      self.isPlaying, !self.waitingForIPTVAudio else { return }
+                let result = await KyroXMPlaylistClient.shared.current(name: name, guideID: guideID)
+                guard !Task.isCancelled, self.station?.id == stationID, self.machine.generation == generation else { return }
+                // Verified stream/guide/recognition evidence always wins. Listings never own the stream.
+                if self.isPlaying, !self.waitingForIPTVAudio,
+                   self.track == nil || self.track?.source == .providerListing {
+                    if let listing = result.listing, listing.expires > Date() {
+                        self.adopt(listing.track, expiresAt: listing.expires, verified: false)
+                    } else if self.track?.source == .providerListing {
+                        self.clearTrack(publish: true)
+                    }
+                }
+                KyroLifecycleJournal.record("radio", "xmplaylist", "listing=\(result.listing == nil ? 0 : 1) verified=0")
+                // A long Retry-After may exceed Duration's representable range. The client
+                // keeps the exact not-before deadline; waking here never sends an early request.
+                try? await Task.sleep(for: .seconds(min(result.delay, 86_400)))
+            }
+        }
+    }
 
     /// iHeartRadio stations: ask iHeart's own now-playing service once per song
     /// (just after the reported end), only while this station plays.
@@ -660,7 +703,7 @@ final class KyroRadioPlayer {
             switch event {
             case .match(let track, let confirmed):
                 self.recognitionStatus = confirmed ? .confirmed : .identified
-                guard self.track == nil || self.track?.source == .recognized else {
+                guard self.track == nil || self.track?.source == .recognized || self.track?.source == .providerListing else {
                     KyroLifecycleJournal.record("radio", "recognition", "source=\(source) stage=verified_metadata_preferred")
                     return
                 }
