@@ -4,13 +4,14 @@ import Vision
 import CoreGraphics
 import CoreVideo
 
-/// Experimental: reads Music Choice's on-screen song panel with Vision. Raw OCR is never shown
-/// or recorded; `KyroMusicChoiceCatalog` must validate the song identity first.
+/// Raw observations are kept only in the explicitly requested single-frame diagnostic.
+/// `KyroMusicChoiceCatalog` must still validate the song identity before display.
 enum KyroMusicChoiceOCR {
     struct Line: Sendable {
         let text: String
         let confidence: Float
         let box: CGRect
+        var visionBox: CGRect? = nil
     }
     struct Reading: Equatable, Sendable {
         let track: KyroRadioTrack
@@ -23,8 +24,10 @@ enum KyroMusicChoiceOCR {
     static func catalogCandidates(_ image: CGImage) throws -> ([Reading], [Line]) {
         try samples(VNImageRequestHandler(cgImage: image), catalog: true)
     }
-    static func catalogCandidates(_ buffer: CVPixelBuffer) throws -> ([Reading], [Line]) {
-        try samples(VNImageRequestHandler(cvPixelBuffer: buffer), catalog: true)
+    typealias Trace = (String, [Line], String) -> Void
+
+    static func catalogCandidates(_ buffer: CVPixelBuffer, trace: Trace? = nil) throws -> ([Reading], [Line]) {
+        try samples(VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up), catalog: true, trace: trace)
     }
     private static func recognize(_ handler: VNImageRequestHandler) throws -> (Reading?, [Line]) {
         let (readings, observed) = try samples(handler, catalog: false)
@@ -33,15 +36,28 @@ enum KyroMusicChoiceOCR {
     private static func key(_ reading: Reading) -> String {
         reading.identity.lowercased().filter { $0.isLetter || $0.isNumber }
     }
-    private static func samples(_ handler: VNImageRequestHandler, catalog: Bool) throws -> ([Reading], [Line]) {
+    private static func samples(_ handler: VNImageRequestHandler, catalog: Bool, trace: Trace? = nil) throws -> ([Reading], [Line]) {
+        func perform(_ requests: [VNRecognizeTextRequest], stage: String) throws {
+            do { try handler.perform(requests) }
+            catch {
+                trace?(stage, [], "vision_error")
+                throw error
+            }
+        }
+        func inspect(_ lines: [Line], stage: String, raw: [Line]? = nil) -> Reading? {
+            var reason = ""
+            let reading = parse(lines, reason: &reason)
+            trace?(stage, raw ?? lines, reason)
+            return reading
+        }
         let survey = request()
-        try handler.perform([survey])
+        try perform([survey], stage: "full_literal")
         let observed = lines(survey)
-        guard let seed = parse(observed) else { return ([], observed) }
+        guard let seed = inspect(observed, stage: "full_literal") else { return ([], observed) }
         let fullCorrected = request()
         fullCorrected.usesLanguageCorrection = true
-        try handler.perform([fullCorrected])
-        let fullReading = parse(lines(fullCorrected))
+        try perform([fullCorrected], stage: "full_corrected")
+        let fullReading = inspect(lines(fullCorrected), stage: "full_corrected")
         if let agreed = fullReading, key(seed) == key(agreed) { return ([seed, agreed], observed) }
         // Survey only identifies the branded layout. Read the provider's metadata band
         // independently, excluding the trivia/artwork region from both final passes.
@@ -51,12 +67,14 @@ enum KyroMusicChoiceOCR {
         literal.regionOfInterest = region
         corrected.regionOfInterest = region
         corrected.usesLanguageCorrection = true
-        try handler.perform([literal, corrected])
+        try perform([literal, corrected], stage: "metadata_crops")
         let outside = observed.filter {
             !$0.box.intersects(region) || $0.text.lowercased() == "mc" || nearBrand($0.text)
         }
-        let first = outside + lines(literal), second = outside + lines(corrected)
-        let a = parse(first), b = parse(second)
+        let rawLiteral = lines(literal), rawCorrected = lines(corrected)
+        let first = outside + rawLiteral, second = outside + rawCorrected
+        let a = inspect(first, stage: "\(seed.layout)_crop_literal", raw: rawLiteral)
+        let b = inspect(second, stage: "\(seed.layout)_crop_corrected", raw: rawCorrected)
         if catalog { return ([seed, fullReading, a, b].compactMap { $0 }, first) }
         guard let a, let b, let fullReading, key(a) == key(b), key(fullReading) == key(b) else { return ([], first) }
         return ([b], first)
@@ -75,7 +93,7 @@ enum KyroMusicChoiceOCR {
             let region = request.regionOfInterest, box = $0.boundingBox
             let full = CGRect(x: region.minX + box.minX * region.width, y: region.minY + box.minY * region.height,
                               width: box.width * region.width, height: box.height * region.height)
-            return Line(text: text.string, confidence: text.confidence, box: full)
+            return Line(text: text.string, confidence: text.confidence, box: full, visionBox: box)
         }
     }
     private static func nearBrand(_ text: String) -> Bool {
@@ -92,13 +110,22 @@ enum KyroMusicChoiceOCR {
         return previous[target.count] <= 2
     }
     static func parse(_ observations: [Line]) -> Reading? {
+        var reason = ""
+        return parse(observations, reason: &reason)
+    }
+
+    static func parse(_ observations: [Line], reason: inout String) -> Reading? {
+        guard !observations.isEmpty else { reason = "no_vision_observations"; return nil }
         let brandLines = observations.filter { $0.confidence >= 0.8 && $0.box.minX < 0.45 }
         let brand = brandLines.map(\.text).joined(separator: " ")
         let logo = brandLines.contains { $0.text.trimmingCharacters(in: .whitespaces).lowercased() == "mc" }
         // A stylized logo may have up to two OCR character errors, but only together
         // with the separate MC mark. Never apply fuzzy correction to song fields.
         let variant = brandLines.contains { nearBrand($0.text) }
-        guard KyroMusicClassifier.tokens(brand).joined().contains("musicchoice") || (logo && variant) else { return nil }
+        guard KyroMusicClassifier.tokens(brand).joined().contains("musicchoice") || (logo && variant) else {
+            reason = "no_confident_left_music_choice_brand eligible_lines=\(brandLines.count) mc=\(logo) variant=\(variant)"
+            return nil
+        }
         let reliable = observations.filter { $0.confidence >= 0.8 }
         // Legacy labeled lower-left strip. Never include the right-hand ARTIST FACT panel.
         let lower = reliable.filter { $0.box.midY < 0.4 && $0.box.maxX < 0.74 }.sorted { $0.box.midY > $1.box.midY }
@@ -116,42 +143,57 @@ enum KyroMusicChoiceOCR {
                 return parts[1].trimmingCharacters(in: .whitespaces)
             }.first
         }
-        if let title = field("song"), let artist = field("artist"), let album = field("album") {
-            return reading(title: title, artist: artist, album: album, layout: "labeled-band")
+        let fields = ["song", "artist", "album"].map { ($0, field($0)) }
+        if let title = fields[0].1, let artist = fields[1].1, let album = fields[2].1 {
+            return reading(title: title, artist: artist, album: album, layout: "labeled-band", reason: &reason)
         }
         // Modern upper header: artist, a quoted title, then album (year), sharing one left edge.
         // Quoted trivia below the header is deliberately outside this recognition region.
         let upper = reliable.filter { $0.box.midY > 0.58 && $0.box.minX > 0.20 }.sorted { $0.box.midY > $1.box.midY }
+        var upperReasons: [String] = []
         for index in upper.indices where index > 0 && index + 1 < upper.count {
             let title = upper[index], artist = upper[index - 1], album = upper[index + 1]
-            guard title.text.first.map({ "\"“”".contains($0) }) == true,
-                  abs(title.box.minX - artist.box.minX) < 0.06, abs(title.box.minX - album.box.minX) < 0.06,
-                  artist.box.midY - title.box.midY < 0.07, title.box.midY - album.box.midY < 0.07,
-                  album.text.range(of: #"\((?:19|20)\d{2}\)\s*$"#, options: .regularExpression) != nil else { continue }
-            if let reading = reading(title: title.text, artist: artist.text, album: album.text, layout: "quoted-header") { return reading }
+            guard title.text.first.map({ "\"“”".contains($0) }) == true else {
+                upperReasons.append("\(index):title_not_quoted"); continue
+            }
+            guard abs(title.box.minX - artist.box.minX) < 0.06, abs(title.box.minX - album.box.minX) < 0.06 else {
+                upperReasons.append("\(index):left_edges_mismatch"); continue
+            }
+            guard artist.box.midY - title.box.midY < 0.07, title.box.midY - album.box.midY < 0.07 else {
+                upperReasons.append("\(index):row_spacing"); continue
+            }
+            guard album.text.range(of: #"\((?:19|20)\d{2}\)\s*$"#, options: .regularExpression) != nil else {
+                upperReasons.append("\(index):missing_album_year"); continue
+            }
+            if let reading = reading(title: title.text, artist: artist.text, album: album.text, layout: "quoted-header", reason: &reason) { return reading }
+            upperReasons.append("\(index):\(reason)")
         }
+        reason = "lower_missing=\(fields.filter { $0.1 == nil }.map(\.0).joined(separator: ",")) upper_count=\(upper.count) upper_rejections=\(upperReasons.joined(separator: ","))"
         return nil
     }
-    private static func reading(title: String, artist: String, album: String, layout: String) -> Reading? {
+    private static func reading(title: String, artist: String, album: String, layout: String, reason: inout String) -> Reading? {
         let combined = (title + " " + artist + " " + album).lowercased()
         guard !["did you know", "artist fact", "subscribe", "advertisement", "commercial break", "http", "www.", "visit us", "download the app"]
-            .contains(where: combined.contains) else { return nil }
+            .contains(where: combined.contains) else { reason = "non_song_text"; return nil }
         let cleanTitle = title.trimmingCharacters(in: CharacterSet(charactersIn: "\"“” "))
         var album = album.trimmingCharacters(in: .whitespaces)
         var year: Int?
         if let range = album.range(of: #"\((?:19|20)\d{2}\)\s*$"#, options: .regularExpression) {
             year = Int(album[range].filter(\.isNumber))
-            guard let year, year <= Calendar(identifier: .gregorian).component(.year, from: Date()) else { return nil }
+            guard let year, year <= Calendar(identifier: .gregorian).component(.year, from: Date()) else {
+                reason = "invalid_album_year"; return nil
+            }
             album = String(album[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
         }
-        guard !album.isEmpty, album.count <= 160,
-              var track = KyroRadioTrackParser.timed(title: cleanTitle, artist: artist, album: album, stationName: "Music Choice"),
-              track.artist != nil else { return nil }
+        guard !album.isEmpty, album.count <= 160 else { reason = "invalid_album"; return nil }
+        guard var track = KyroRadioTrackParser.timed(title: cleanTitle, artist: artist, album: album, stationName: "Music Choice"),
+              track.artist != nil else { reason = "invalid_song_or_artist"; return nil }
         track.source = .visual
         // Unlike ambiguous in-band tags, these layouts explicitly name the album,
         // including releases whose album and title are the same.
         track.album = album
         track.releaseYear = year
+        reason = "accepted_\(layout)"
         return Reading(track: track, layout: layout)
     }
     /// History safeguard: the same catalogue-validated song identity (album ignored) on two
@@ -449,6 +491,101 @@ actor KyroMusicChoiceCatalogSearch {
 import AetherEngine
 import UIKit
 import Observation
+import CoreImage
+
+enum KyroMusicChoiceCaptureStatus: Equatable {
+    case idle, armed, saved, reportOnly, unavailable, failed
+
+    var message: String? {
+        switch self {
+        case .idle: nil
+        case .armed: "Waiting for the next decoded frame…"
+        case .saved: "Diagnostic saved on this device."
+        case .reportOnly: "Report saved, but the frame image could not be encoded."
+        case .unavailable: "Capture requires active Music Choice screen text."
+        case .failed: "Could not save the diagnostic."
+        }
+    }
+}
+
+enum KyroMusicChoiceFrameDiagnostic {
+    static var url: URL? { KyroLifecycleJournal.directory?.appendingPathComponent("music-choice-frame.json") }
+    static var savedURL: URL? {
+        url.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+    }
+
+    struct Observation: Encodable {
+        let text: String
+        let confidence: Float
+        let bounds: CGRect
+        let visionBounds: CGRect?
+    }
+
+    struct Pass: Encodable {
+        let stage: String
+        let layoutResult: String
+        let observations: [Observation]
+    }
+
+    struct Report: Encodable {
+        let capturedAt: Date
+        let width: Int
+        let height: Int
+        let pixelFormat: String
+        let pixelFormatValue: UInt32
+        let orientationPassedToVision = "up"
+        let sourceOrientation = "not reported by video tap"
+        let boundsCoordinateSpace = "Vision normalized coordinates, lower-left origin"
+        let sourceTime: Double
+        let passes: [Pass]
+        let parsedCandidates: Int
+        let visionError: String?
+        let framePNGBase64: Data?
+    }
+
+    static func inspect(_ frame: MetadataVideoFrame, capture: Bool) -> ([KyroMusicChoiceOCR.Reading], Data?, Bool) {
+        var passes: [Pass] = []
+        let trace: KyroMusicChoiceOCR.Trace? = capture ? { stage, lines, reason in
+            passes.append(Pass(stage: stage, layoutResult: reason, observations: lines.map {
+                Observation(text: $0.text, confidence: $0.confidence, bounds: $0.box, visionBounds: $0.visionBox)
+            }))
+        } : nil
+        let readings: [KyroMusicChoiceOCR.Reading]
+        var visionError: String?
+        do { readings = try KyroMusicChoiceOCR.catalogCandidates(frame.pixelBuffer, trace: trace).0 }
+        catch {
+            readings = []
+            if capture {
+                let error = error as NSError
+                visionError = "\(error.domain):\(error.code) \(error.localizedDescription)"
+            }
+        }
+        guard capture else { return (readings, nil, false) }
+        let buffer = frame.pixelBuffer
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: format >> $0) }
+        let fourCC = String(bytes: bytes, encoding: .ascii) ?? String(format: "0x%08X", format)
+        let image = CIImage(cvPixelBuffer: buffer)
+        let png = CIContext().pngRepresentation(of: image, format: .RGBA8,
+                                                 colorSpace: CGColorSpaceCreateDeviceRGB(), options: [:])
+        let report = Report(capturedAt: Date(), width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer),
+                            pixelFormat: fourCC, pixelFormatValue: format, sourceTime: frame.sourceTime,
+                            passes: passes, parsedCandidates: readings.count, visionError: visionError, framePNGBase64: png)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return (readings, try? encoder.encode(report), png != nil)
+    }
+
+    static func save(_ data: Data) throws {
+        guard var url else { throw CocoaError(.fileNoSuchFile) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        try? url.setResourceValues(resourceValues)
+    }
+}
 
 /// What the experimental screen-text reader is doing, for Station Info.
 enum KyroMusicChoiceOCRStatus: String, Equatable, Sendable {
@@ -483,6 +620,9 @@ final class KyroMusicChoiceOCRSettings {
     /// (validated song, confirmed for history, status). A nil song never clears what is shown;
     /// the track's own expiry does that.
     var onResult: ((KyroMusicChoiceCatalog.Identification?, Bool, KyroMusicChoiceOCRStatus) -> Void)?
+    var onCaptureStatus: ((KyroMusicChoiceCaptureStatus) -> Void)?
+    private var capturePending = false
+    private var captureInFlight = false
     private var task: Task<Void, Never>?
     private var tap: (() -> AsyncStream<MetadataVideoFrame>?)?
     private var detach: (() -> Void)?
@@ -509,6 +649,16 @@ final class KyroMusicChoiceOCRSettings {
         begin()
     }
 
+    func captureNextFrame() {
+        guard task != nil, UIApplication.shared.applicationState == .active else {
+            onCaptureStatus?(.unavailable)
+            return
+        }
+        guard !capturePending, !captureInFlight else { return }
+        capturePending = true
+        onCaptureStatus?(.armed)
+    }
+
     private func begin() {
         guard task == nil, station != nil, UIApplication.shared.applicationState == .active,
               KyroMusicChoiceOCRSettings.shared.enabled, let frames = tap?() else { return }
@@ -525,11 +675,21 @@ final class KyroMusicChoiceOCRSettings {
                 try? await Task.sleep(for: .seconds(max(0, remaining)))
                 guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { break }
                 let started = ProcessInfo.processInfo.systemUptime
-                let readings = await Task.detached(priority: .utility) {
-                    (try? KyroMusicChoiceOCR.catalogCandidates(frame.pixelBuffer).0) ?? []
+                let capture = self?.capturePending == true
+                if capture { self?.capturePending = false; self?.captureInFlight = true }
+                let (readings, report, hasImage) = await Task.detached(priority: .utility) {
+                    KyroMusicChoiceFrameDiagnostic.inspect(frame, capture: capture)
                 }.value
                 let visionMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                 guard !Task.isCancelled else { break }
+                if capture {
+                    self?.captureInFlight = false
+                    do {
+                        guard let report else { throw CocoaError(.fileWriteUnknown) }
+                        try KyroMusicChoiceFrameDiagnostic.save(report)
+                        self?.onCaptureStatus?(hasImage ? .saved : .reportOnly)
+                    } catch { self?.onCaptureStatus?(.failed) }
+                }
                 var song: KyroMusicChoiceCatalog.Identification?
                 var confirmed = false
                 let status: KyroMusicChoiceOCRStatus
@@ -566,6 +726,10 @@ final class KyroMusicChoiceOCRSettings {
     private func suspend(status: KyroMusicChoiceOCRStatus) {
         let wasRunning = task != nil
         task?.cancel(); task = nil
+        if capturePending || captureInFlight {
+            capturePending = false; captureInFlight = false
+            onCaptureStatus?(.unavailable)
+        }
         detach?()
         if wasRunning || status == .off { onResult?(nil, false, status) }
     }

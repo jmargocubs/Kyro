@@ -1,5 +1,15 @@
 # Build 160 metadata service access
 
+## Corrections after the November 30 device test
+
+The November 30 iPhone journal showed one SiriusXM lookup with no usable listing and three Music Choice buffers that reached Vision but produced no parsed candidate. The journal did not establish why the SiriusXM lookup failed or show the actual frame pixels or raw OCR.
+
+- XMPlaylist now reuses a validated directory for the same period that it delays a successful refresh (at least 24 hours). A failed refresh retains the previous directory for up to one additional day while retrying, with a ten-minute failure floor and server deadlines respected. The public channel slug and number, HTTP/cache decisions, song age, and adoption outcome appear in the lifecycle journal. IPTV URLs and account data are not logged.
+- The newest matching broadcast song can be shown immediately if its start time is not in the future and is less than six minutes old. It remains an unconfirmed XMPlaylist listing, expires within two minutes or at the six-minute boundary, and never counts toward verified history or statistics.
+- On the iPhone, enable **Radio → Settings → Song Details → Music Choice Screen Text (Experimental)**. Play Classic Christmas, open **Station Info**, select **Capture Next Screen Text Frame**, and keep the app in the foreground until it reports the capture is saved. Use **Share Saved Screen Text Diagnostic**, or copy `Library/Application Support/Diagnostics/music-choice-frame.json` from the app data container with the same USB workflow as the lifecycle journal. Each explicit capture replaces the last report. The JSON has the decoded frame as `framePNGBase64` (extract with `jq -r '.framePNGBase64' music-choice-frame.json | base64 -D > frame.png` on macOS), the Vision input properties, each recognition pass's text and boxes, and the layout decision or Vision error. No diagnostic upload is automatic.
+
+The sections below record the original integration and are retained as historical context.
+
 ## Scope and authorization
 
 The installed iPhone app identifies itself as `com.cubbiestream.kyro`, version 1.0.160, build 160. CoreDevice's installed-app response exposes no signing team or App Services configuration. The owner confirmed third-party signing and no control of its Apple Developer account. Further signing workarounds were explicitly deprioritized. No certificate, private key, provisioning profile, local signing override or credential was read or modified.

@@ -100,6 +100,7 @@ final class KyroRadioPlayer {
     private(set) var recognitionStatus: KyroRadioRecognitionStatus = .waiting
     /// Experimental Music Choice screen-text reader, for Station Info.
     private(set) var musicChoiceStatus: KyroMusicChoiceOCRStatus = .off
+    private(set) var musicChoiceCaptureStatus: KyroMusicChoiceCaptureStatus = .idle
     @ObservationIgnored private var recognitionAttempted = false
     /// The current song was confirmed (counted in history and statistics).
     @ObservationIgnored private var trackVerified = false
@@ -586,8 +587,8 @@ final class KyroRadioPlayer {
             trackArtworkTask = Task { [weak self] in await self?.showArtwork(supplied, entryID: entryID, identity: identity) }
             return
         }
-        // Screen-text songs use artwork only from a catalogue-confirmed album; otherwise the station logo.
-        if next.source == .visual { return }
+        // These sources use only supplied artwork; otherwise keep the station logo.
+        if next.source == .visual || next.source == .providerListing { return }
         guard KyroRadioTrackSettings.shared.preferences.artworkLookup else { return }
         trackArtworkTask = Task { [weak self] in
             guard let match = await KyroRadioArtworkLookup.shared.match(for: next), !Task.isCancelled,
@@ -619,6 +620,7 @@ final class KyroRadioPlayer {
     // MARK: Provider now playing and recognition (Build 159)
 
     private func startMusicChoiceOCRIfNeeded() {
+        musicChoiceOCR.onCaptureStatus = { [weak self] status in self?.musicChoiceCaptureStatus = status }
         guard isPlaying, !waitingForIPTVAudio, KyroMusicChoiceOCRSettings.shared.enabled,
               track == nil || track?.source == .visual,
               let station, station.iptv?.collection == .musicChoice, let engine = iptvEngine else {
@@ -638,6 +640,11 @@ final class KyroRadioPlayer {
         musicChoiceOCR.start(station: stationID,
                              tap: { [weak engine] in engine?.installMetadataVideoTap() },
                              detach: { [weak engine] in engine?.removeMetadataVideoTap() })
+    }
+
+    func captureMusicChoiceFrame() {
+        startMusicChoiceOCRIfNeeded()
+        musicChoiceOCR.captureNextFrame()
     }
 
     private func stopXMPlaylistIfNeeded() {
@@ -660,15 +667,23 @@ final class KyroRadioPlayer {
                 let result = await KyroXMPlaylistClient.shared.current(name: name, guideID: guideID)
                 guard !Task.isCancelled, self.station?.id == stationID, self.machine.generation == generation else { return }
                 // Verified stream/guide/recognition evidence always wins. Listings never own the stream.
+                var outcome = result.reason
                 if self.isPlaying, !self.waitingForIPTVAudio,
                    self.track == nil || self.track?.source == .providerListing {
                     if let listing = result.listing, listing.expires > Date() {
                         self.adopt(listing.track, expiresAt: listing.expires, verified: false)
-                    } else if self.track?.source == .providerListing {
-                        self.clearTrack(publish: true)
+                        outcome = "adopted"
+                    } else {
+                        if result.listing != nil { outcome = "expired_before_adoption" }
+                        // A refresh blocked by the rate limiter doesn't contradict an existing listing.
+                        if self.track?.source == .providerListing, !["backoff", "in_flight"].contains(outcome) {
+                            self.clearTrack(publish: true)
+                        }
                     }
+                } else if result.listing != nil {
+                    outcome = !self.isPlaying || self.waitingForIPTVAudio ? "playback_not_ready" : "higher_priority_track"
                 }
-                KyroLifecycleJournal.record("radio", "xmplaylist", "listing=\(result.listing == nil ? 0 : 1) verified=0")
+                KyroLifecycleJournal.record("radio", "xmplaylist", "outcome=\(outcome) verified=0")
                 // A long Retry-After may exceed Duration's representable range. The client
                 // keeps the exact not-before deadline; waking here never sends an early request.
                 try? await Task.sleep(for: .seconds(min(result.delay, 86_400)))
