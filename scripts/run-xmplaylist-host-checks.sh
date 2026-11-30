@@ -8,4 +8,4 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -parse-as-library -o "$output/check" \
     "$root"/Radio/KyroRadio{TrackMetadata,Models,SongRecognizer}.swift \
     "$root"/Radio/KyroXMPlaylist.swift "$root"/Radio/KyroIPTVMusicClassifier.swift \
     "$root"/Settings/Backup/SettingsBackupCore.swift
-"$output/check"
+"$output/check" "$@"

@@ -6,23 +6,33 @@ final class XMPlaylistProtocol: URLProtocol, @unchecked Sendable {
     static var paths: [String] = []
     static var directory = Data()
     static var feed = Data()
+    static var feedsByPath: [String: Data] = [:]
     static var feedStatus = 200
+    static var directoryStatus = 200
+    static var directoryTransportFailure = false
+    static var date = Date()
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let path = request.url!.path
-        let (data, status) = Self.lock.withLock {
+        let (data, status, fails, date) = Self.lock.withLock {
             Self.paths.append(path)
             precondition(request.url?.host == "xmplaylist.com" && request.url?.query == nil)
             precondition(request.value(forHTTPHeaderField: "User-Agent")?.contains("KyroX") == true)
-            return (path == "/api/station" ? Self.directory : Self.feed, path == "/api/station" ? 200 : Self.feedStatus)
+            let isDirectory = path == "/api/station"
+            return (isDirectory ? Self.directory : Self.feedsByPath[path] ?? Self.feed, isDirectory ? Self.directoryStatus : Self.feedStatus,
+                    isDirectory && Self.directoryTransportFailure, Self.date)
+        }
+        if fails {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
         }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(secondsFromGMT: 0)
         f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
-            headerFields: ["Date": f.string(from: Date()), "Cache-Control": "public, max-age=120", "Retry-After": status == 429 ? "1800" : "0"])!
+            headerFields: ["Date": f.string(from: date), "Cache-Control": "public, max-age=120", "Retry-After": status == 429 ? "1800" : "0"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
@@ -54,8 +64,9 @@ enum KyroXMPlaylistHostChecks {
             let listing = try require(KyroXMPlaylist.listing(feed, channel: channel, now: now))
             check(listing.track.artist != nil && !listing.track.title.isEmpty && listing.start == latest, "real listing title, artist, timestamp")
             check(listing.track.source == .providerListing && listing.expires <= now.addingTimeInterval(120), "unconfirmed and short-lived")
-            check(KyroXMPlaylist.listing(feed, channel: channel, now: latest.addingTimeInterval(179)) == nil, "withhold during uncertain relay transition")
-            check(KyroXMPlaylist.listing(feed, channel: channel, now: latest.addingTimeInterval(361)) == nil, "old listing rejected")
+            check(KyroXMPlaylist.listing(feed, channel: channel, now: latest)?.start == latest, "new song adopted immediately")
+            check(KyroXMPlaylist.listing(feed, channel: channel, now: latest.addingTimeInterval(179))?.start == latest, "song shorter than three minutes can display")
+            check(KyroXMPlaylist.listing(feed, channel: channel, now: latest.addingTimeInterval(360)) == nil, "expired listing rejected")
             check(KyroXMPlaylist.listing(feed, channel: channel, now: latest.addingTimeInterval(-1)) == nil, "future listing rejected")
             let wrongChannel = KyroXMPlaylist.Channel(id: "wrong", name: channel.name, number: channel.number, deeplink: channel.deeplink)
             check(KyroXMPlaylist.listing(feed, channel: wrongChannel, now: now) == nil, "response channel UUID must match the resolved identity")
@@ -95,7 +106,68 @@ enum KyroXMPlaylistHostChecks {
             check(first.delay >= (status == 429 ? 1799 : 119), "client enforces server not-before time")
             session.finishTasksAndInvalidate()
         }
+        try await checkDirectoryLifecycle(directoryData: directoryData)
         print("XMPlaylist: \(checks) checks passed; recorded public responses cover Hits 1, The Pulse, Classic Vinyl and The Highway. No audio/listing synchronization claimed.")
+        if CommandLine.arguments.contains("--live") { try await checkLive() }
+    }
+
+    static func checkDirectoryLifecycle(directoryData: Data) async throws {
+        let start = Date()
+        let vinyl = try Data(contentsOf: URL(fileURLWithPath: "iosApp/Tests/Fixtures/XMPlaylist/classicvinyl.json"))
+        func set(_ elapsed: TimeInterval, directory: Data? = nil, transport: Bool = false) {
+            XMPlaylistProtocol.lock.withLock {
+                XMPlaylistProtocol.date = start.addingTimeInterval(elapsed)
+                XMPlaylistProtocol.feedStatus = 200
+                XMPlaylistProtocol.directory = directory ?? directoryData
+                XMPlaylistProtocol.directoryTransportFailure = transport
+            }
+        }
+        XMPlaylistProtocol.lock.withLock {
+            XMPlaylistProtocol.paths = []
+            XMPlaylistProtocol.feedsByPath = ["/api/station/classicvinyl": vinyl]
+        }
+        set(0)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [XMPlaylistProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let client = KyroXMPlaylistClient(session: session, now: {
+            XMPlaylistProtocol.lock.withLock { XMPlaylistProtocol.date }
+        })
+        _ = await client.current(name: "The Pulse", guideID: nil)
+        set(150)
+        _ = await client.current(name: "Classic Vinyl", guideID: nil)
+        set(300)
+        _ = await client.current(name: "The Pulse", guideID: nil)
+        check(XMPlaylistProtocol.lock.withLock { XMPlaylistProtocol.paths } ==
+            ["/api/station", "/api/station/thepulse", "/api/station/classicvinyl", "/api/station/thepulse"],
+            "first launch and switches reuse directory beyond old two-minute cutoff")
+        set(86_401, directory: Data("{}".utf8))
+        let malformed = await client.current(name: "The Pulse", guideID: nil)
+        check(malformed.reason != "directory_unavailable", "malformed HTTP 200 preserves last valid directory")
+        set(86_550)
+        _ = await client.current(name: "The Pulse", guideID: nil)
+        check(XMPlaylistProtocol.lock.withLock { XMPlaylistProtocol.paths.filter { $0 == "/api/station" }.count } == 2,
+              "malformed directory backoff prevents immediate retry")
+        set(87_002, transport: true)
+        let transport = await client.current(name: "The Pulse", guideID: nil)
+        check(transport.reason != "directory_unavailable", "transport failure preserves last valid directory")
+        set(87_603)
+        _ = await client.current(name: "The Pulse", guideID: nil)
+        check(XMPlaylistProtocol.lock.withLock { XMPlaylistProtocol.paths.filter { $0 == "/api/station" }.count } == 4,
+              "both failures retry after ten minutes instead of a day")
+    }
+
+    static func checkLive() async throws {
+        let client = KyroXMPlaylistClient(log: { print("live \($0) \($1)") })
+        let first = await client.current(name: "The Pulse", guideID: "thepulse")
+        print("live first reason=\(first.reason) delay=\(Int(min(first.delay, 86_400)))")
+        check(["eligible", "expired", "future", "invalid_track", "no_channel_play"].contains(first.reason),
+              "live first launch must resolve the real directory and validate a station page")
+        let again = await client.current(name: "The Pulse", guideID: "thepulse")
+        check(again.reason == first.reason || again.reason == "backoff", "live same station reuses data or obeys pacing")
+        let switched = await client.current(name: "Classic Vinyl", guideID: "classicvinyl")
+        check(switched.reason == "backoff", "live station switch resolves from directory but obeys request spacing")
     }
     enum Failure: Error { case missingFixtureValue }
     static func require<T>(_ value: T?) throws -> T {

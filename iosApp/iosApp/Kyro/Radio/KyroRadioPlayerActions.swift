@@ -211,7 +211,9 @@ struct KyroRadioStationInfoSheet: View {
                         if let album = track.album { LabeledContent("Album", value: album) }
                         LabeledContent("Song details from", value: track.source.title)
                         if track.source == .recognized { Text("Shown now; counted in your history once a second check confirms it.").font(.caption).foregroundStyle(.secondary) }
-                        if player.trackArtwork != nil { LabeledContent("Artwork", value: "Apple Music catalogue") }
+                        if player.trackArtwork != nil {
+                            LabeledContent("Artwork", value: track.source == .providerListing ? "XMPlaylist" : "Apple Music catalogue")
+                        }
                     }
                 }
                 KyroRadioProgrammeSection(station: station).id(station.id)
@@ -260,6 +262,20 @@ struct KyroRadioStationInfoSheet: View {
                     if station.iptv?.collection == .musicChoice {
                         LabeledContent("Screen Text (Experimental)", value: KyroMusicChoiceOCRSettings.shared.enabled
                                        ? player.musicChoiceStatus.message : "Off in Radio Settings")
+                        Button("Capture Next Screen Text Frame", systemImage: "viewfinder") {
+                            player.captureMusicChoiceFrame()
+                        }
+                        .disabled(!KyroMusicChoiceOCRSettings.shared.enabled || player.musicChoiceCaptureStatus == .armed)
+                        Text("Saves one frame and its recognized text on this device. Nothing is sent unless you share the file.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let status = player.musicChoiceCaptureStatus.message {
+                            Text(status).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let url = KyroMusicChoiceFrameDiagnostic.savedURL {
+                            ShareLink(item: url) {
+                                Label("Share Saved Screen Text Diagnostic", systemImage: "square.and.arrow.up")
+                            }
+                        }
                     }
                     if station.iptv != nil {
                         KyroIPTVNowPlayingExtras(station: station, failed: { if case .failed = player.state { true } else { false } }())
