@@ -373,6 +373,7 @@ struct KyroRadioTrack: Equatable, Sendable {
         case provider
         /// A public broadcast listing, not confirmed against this IPTV relay's audio.
         case providerListing
+        case visual
         /// Build 159: opt-in audio recognition (ShazamKit) on the playing audio.
         case recognized
 
@@ -383,6 +384,7 @@ struct KyroRadioTrack: Equatable, Sendable {
             case .guide: "Programme guide"
             case .provider: "Station’s now-playing service"
             case .providerListing: "XMPlaylist broadcast listing (unconfirmed)"
+            case .visual: "Music Choice screen text"
             case .recognized: "Identified by Shazam"
             }
         }
@@ -391,6 +393,7 @@ struct KyroRadioTrack: Equatable, Sendable {
     let title: String
     let artist: String?
     var album: String? = nil
+    var releaseYear: Int? = nil
     var source: Source = .icy
     /// Build 159: artwork the source itself supplied (provider or Shazam).
     var artworkURL: URL? = nil
