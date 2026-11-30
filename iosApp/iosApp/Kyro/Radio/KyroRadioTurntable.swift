@@ -1144,8 +1144,12 @@ private struct KyroRadioStationPanel: View {
                         if let artist = track.artist {
                             Text(artist).font(.subheadline).foregroundStyle(palette.panelSecondary).lineLimit(2)
                         }
+                        if track.source == .visual {
+                            Text("Music Choice screen text · Experimental").font(.caption2).foregroundStyle(palette.panelSecondary)
+                        }
                         if let album = track.album {
-                            Text(album).font(.caption).foregroundStyle(palette.panelSecondary).lineLimit(1)
+                            Text([album, track.releaseYear.map(String.init)].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(palette.panelSecondary).lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

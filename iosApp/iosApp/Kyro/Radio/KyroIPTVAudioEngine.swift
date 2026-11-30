@@ -143,6 +143,12 @@ final class KyroIPTVAudioEngine {
 
     func removeSongTap() { engine?.removeAudioTap() }
 
+    func installMetadataVideoTap() -> AsyncStream<MetadataVideoFrame>? {
+        guard holdsAudio else { return nil }
+        return engine?.installMetadataVideoTap()
+    }
+    func removeMetadataVideoTap() { engine?.removeMetadataVideoTap() }
+
     /// Stores leveling for the next connection. A live channel has no
     /// position to rebuild at, so the running session keeps what it has.
     func requestLeveling(_ on: Bool) {

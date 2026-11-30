@@ -96,7 +96,10 @@ final class KyroRadioPlayer {
     /// The station's provider service owns song details; stream metadata waits.
     @ObservationIgnored private var providerOwnsTrack = false
     @ObservationIgnored private let recognizer = KyroRadioSongRecognizer()
+    @ObservationIgnored private let musicChoiceOCR = KyroMusicChoiceOCRController()
     private(set) var recognitionStatus: KyroRadioRecognitionStatus = .waiting
+    /// Experimental Music Choice screen-text reader, for Station Info.
+    private(set) var musicChoiceStatus: KyroMusicChoiceOCRStatus = .off
     @ObservationIgnored private var recognitionAttempted = false
     /// The current song was confirmed (counted in history and statistics).
     @ObservationIgnored private var trackVerified = false
@@ -124,6 +127,7 @@ final class KyroRadioPlayer {
         self.songs = songs ?? .shared
         self.effects = effects ?? .shared
         KyroRadioTrackSettings.shared.onRecognitionChanged = { [weak self] in self?.recognitionPreferenceChanged() }
+        KyroMusicChoiceOCRSettings.shared.onChange = { [weak self] in self?.startMusicChoiceOCRIfNeeded() }
         audioClaim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { [weak self] in
             guard let self else { return false }
             return self.machine.isActive || (self.isBoundToSystemMedia && self.machine.retainsAudioForSystemTransport)
@@ -309,10 +313,12 @@ final class KyroRadioPlayer {
             if wasWaiting { publishNowPlayingInfo() }
             if guideTask == nil, track == nil { scheduleGuideCheck(after: 0, retryIfMissing: true) }
             startXMPlaylistIfNeeded()
+            startMusicChoiceOCRIfNeeded()
             startRecognitionIfNeeded()
         case .waiting:
             setActivityPlaying(false)
             stopXMPlaylistIfNeeded()
+            musicChoiceOCR.stop()
             if machine.state == .playing, !waitingForIPTVAudio {
                 waitingForIPTVAudio = true
                 publishNowPlayingInfo()
@@ -332,6 +338,7 @@ final class KyroRadioPlayer {
         case .inactive:
             setActivityPlaying(false)
             stopXMPlaylistIfNeeded()
+            musicChoiceOCR.stop()
         }
     }
 
@@ -438,6 +445,7 @@ final class KyroRadioPlayer {
 
     private func tearDownPlayer() {
         setActivityPlaying(false)
+        musicChoiceOCR.stop()
         waitingForIPTVAudio = false
         // A rebuilt or paused connection says nothing about what plays next.
         clearTrack(publish: false)
@@ -534,11 +542,20 @@ final class KyroRadioPlayer {
     /// Recently Played Songs and statistics only once it is confirmed.
     private func adopt(_ next: KyroRadioTrack, expiresAt: Date, verified: Bool = true) {
         guard let station else { return }
+        if station.iptv?.collection == .musicChoice, next.source != .visual { musicChoiceOCR.stop() }
         let verified = verified && next.source != .providerListing
         scheduleTrackExpiry(at: expiresAt)
         if let track, track.identity == next.identity {
-            if (track.album == nil && next.album != nil) || (track.source == .providerListing && next.source != .providerListing) {
+            if (track.album == nil && next.album != nil) || (track.source == .providerListing && next.source != .providerListing)
+                || (track.source == .visual && (track.album != next.album || track.releaseYear != next.releaseYear)) {
                 self.track = next
+                publishNowPlayingInfo()
+                // A later frame confirmed the album: show its catalogue artwork.
+                if next.source == .visual, trackArtwork == nil, let supplied = next.artworkURL {
+                    let identity = next.identity, entryID = trackEntryID
+                    trackArtworkTask?.cancel()
+                    trackArtworkTask = Task { [weak self] in await self?.showArtwork(supplied, entryID: entryID, identity: identity) }
+                }
             }
             if verified, !trackVerified {
                 trackVerified = true
@@ -569,6 +586,8 @@ final class KyroRadioPlayer {
             trackArtworkTask = Task { [weak self] in await self?.showArtwork(supplied, entryID: entryID, identity: identity) }
             return
         }
+        // Screen-text songs use artwork only from a catalogue-confirmed album; otherwise the station logo.
+        if next.source == .visual { return }
         guard KyroRadioTrackSettings.shared.preferences.artworkLookup else { return }
         trackArtworkTask = Task { [weak self] in
             guard let match = await KyroRadioArtworkLookup.shared.match(for: next), !Task.isCancelled,
@@ -583,7 +602,8 @@ final class KyroRadioPlayer {
         guard next.source != .providerListing else { return }
         guard KyroRadioTrackSettings.shared.preferences.recordSongs else { return }
         trackEntryID = songs.record(next, stationID: station.id, stationName: KyroRadioStationPresentation.title(station),
-                                    sourceTitle: station.customSourceName ?? station.iptv?.collection.title ?? "Internet Radio")?.id
+                                    sourceTitle: station.customSourceName ?? station.iptv?.collection.title ?? "Internet Radio",
+                                    confirmedVisual: next.source == .visual && trackVerified)?.id
     }
 
     private func showArtwork(_ url: URL, entryID: UUID?, identity: String) async {
@@ -597,6 +617,28 @@ final class KyroRadioPlayer {
     }
 
     // MARK: Provider now playing and recognition (Build 159)
+
+    private func startMusicChoiceOCRIfNeeded() {
+        guard isPlaying, !waitingForIPTVAudio, KyroMusicChoiceOCRSettings.shared.enabled,
+              track == nil || track?.source == .visual,
+              let station, station.iptv?.collection == .musicChoice, let engine = iptvEngine else {
+            musicChoiceOCR.stop(); return
+        }
+        let stationID = station.id
+        let generation = machine.generation
+        musicChoiceOCR.onResult = { [weak self] song, confirmed, status in
+            guard let self, self.station?.id == stationID, self.machine.generation == generation else { return }
+            self.musicChoiceStatus = status
+            // Stream, provider and Shazam metadata stay preferred over screen text.
+            guard let song, self.track == nil || self.track?.source == .visual else { return }
+            // Frames arrive about every 15 s; a missed or refused frame does not clear the song,
+            // the expiry does once no frame has confirmed it for a minute.
+            self.adopt(song.track, expiresAt: Date().addingTimeInterval(60), verified: confirmed)
+        }
+        musicChoiceOCR.start(station: stationID,
+                             tap: { [weak engine] in engine?.installMetadataVideoTap() },
+                             detach: { [weak engine] in engine?.removeMetadataVideoTap() })
+    }
 
     private func stopXMPlaylistIfNeeded() {
         guard station?.iptv?.collection == .siriusXM else { return }
@@ -772,6 +814,7 @@ final class KyroRadioPlayer {
             self.clearTrack(publish: true)
             // A guide song ended: read the next guide entry.
             if wasGuide, self.machine.state == .playing { self.scheduleGuideCheck(after: 1, retryIfMissing: false) }
+            self.startMusicChoiceOCRIfNeeded()
         }
     }
 
@@ -1011,7 +1054,8 @@ final class KyroRadioPlayer {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: shown?.title ?? stationTitle,
             MPMediaItemPropertyArtist: shown.map { $0.artist ?? stationTitle } ?? station.location,
-            MPMediaItemPropertyAlbumTitle: shown == nil ? KyroRadioStationPresentation.source(station) : stationTitle,
+            MPMediaItemPropertyAlbumTitle: shown == nil ? KyroRadioStationPresentation.source(station)
+                : (shown?.source == .visual ? (shown?.album ?? stationTitle) : stationTitle),
             MPNowPlayingInfoPropertyIsLiveStream: true,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyPlaybackRate: isPlayingAudio ? 1.0 : 0.0,

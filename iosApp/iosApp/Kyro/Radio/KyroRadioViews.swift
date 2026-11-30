@@ -1022,6 +1022,11 @@ struct KyroRadioSettingsForm: View {
                 }))
                 Toggle("Identify Songs on Music Channels", isOn: Binding(get: { track.preferences.recognizeSongs },
                                                                          set: { on in track.update { $0.recognizeSongs = on } }))
+                Toggle("Music Choice Screen Text (Experimental)", isOn: Binding(
+                    get: { KyroMusicChoiceOCRSettings.shared.enabled },
+                    set: { KyroMusicChoiceOCRSettings.shared.enabled = $0 }))
+                Text("Experimental, not yet tested on iPhone. While Kyro is open, reads the song panel on Music Choice video and checks the artist and title with Apple’s iTunes catalog; only those leave the device. Songs that don’t match exactly one catalog song are not shown. Album and artwork appear only when the catalog confirms them. A song is added to history only after two matching frames.")
+                    .font(.caption).foregroundStyle(.secondary)
             } header: {
                 Text("Song Details")
             } footer: {

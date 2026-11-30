@@ -257,6 +257,10 @@ struct KyroRadioStationInfoSheet: View {
                         LabeledContent("Song Identification", value: KyroRadioTrackSettings.shared.preferences.recognizeSongs
                                        ? player.recognitionStatus.message : "Off in Radio Settings")
                     }
+                    if station.iptv?.collection == .musicChoice {
+                        LabeledContent("Screen Text (Experimental)", value: KyroMusicChoiceOCRSettings.shared.enabled
+                                       ? player.musicChoiceStatus.message : "Off in Radio Settings")
+                    }
                     if station.iptv != nil {
                         KyroIPTVNowPlayingExtras(station: station, failed: { if case .failed = player.state { true } else { false } }())
                     }

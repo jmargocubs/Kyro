@@ -384,7 +384,7 @@ struct KyroRadioTrack: Equatable, Sendable {
             case .guide: "Programme guide"
             case .provider: "Station’s now-playing service"
             case .providerListing: "XMPlaylist broadcast listing (unconfirmed)"
-            case .visual: "Music Choice screen text"
+            case .visual: "Music Choice screen text (experimental, catalog-checked)"
             case .recognized: "Identified by Shazam"
             }
         }

@@ -4,9 +4,9 @@ import Vision
 import CoreGraphics
 import CoreVideo
 
+/// Experimental: reads Music Choice's on-screen song panel with Vision. Raw OCR is never shown
+/// or recorded; `KyroMusicChoiceCatalog` must validate the song identity first.
 enum KyroMusicChoiceOCR {
-    /// Acceptance failed on a known H.264-reencoded frame. Do not wire this into playback/history.
-    static let productionEnabled = false
     struct Line: Sendable {
         let text: String
         let confidence: Float
@@ -23,8 +23,8 @@ enum KyroMusicChoiceOCR {
     static func catalogCandidates(_ image: CGImage) throws -> ([Reading], [Line]) {
         try samples(VNImageRequestHandler(cgImage: image), catalog: true)
     }
-    static func recognize(_ buffer: CVPixelBuffer) throws -> (Reading?, [Line]) {
-        try recognize(VNImageRequestHandler(cvPixelBuffer: buffer))
+    static func catalogCandidates(_ buffer: CVPixelBuffer) throws -> ([Reading], [Line]) {
+        try samples(VNImageRequestHandler(cvPixelBuffer: buffer), catalog: true)
     }
     private static func recognize(_ handler: VNImageRequestHandler) throws -> (Reading?, [Line]) {
         let (readings, observed) = try samples(handler, catalog: false)
@@ -444,84 +444,137 @@ actor KyroMusicChoiceCatalogSearch {
 }
 #endif
 
-// Unshipped controller retained for review only. Accuracy acceptance failed; no app caller,
-// settings row or history/system-metadata integration is enabled in the normal build.
-#if os(iOS) && KYRO_MUSICCHOICE_OCR_RESEARCH
+// Experimental, opt-in, foreground-only Music Choice screen-text metadata.
+#if os(iOS)
 import AetherEngine
 import UIKit
 import Observation
 
+/// What the experimental screen-text reader is doing, for Station Info.
+enum KyroMusicChoiceOCRStatus: String, Equatable, Sendable {
+    case off, waiting, paused, noPanel, notInCatalog, ambiguous, deferred, identified, confirmed
+
+    var message: String {
+        switch self {
+        case .off: "Off."
+        case .waiting: "Waiting for a Music Choice video frame."
+        case .paused: "Paused while Kyro is in the background."
+        case .noPanel: "No readable song panel on screen."
+        case .notInCatalog: "Screen text didn’t match a catalog song, so nothing is shown."
+        case .ambiguous: "Screen text matched more than one song, so nothing is shown."
+        case .deferred: "Catalog check postponed (rate limit or offline). Retrying on a later frame."
+        case .identified: "Song identified from screen text. A second matching frame is needed for history."
+        case .confirmed: "Song confirmed from screen text."
+        }
+    }
+}
+
 @MainActor @Observable
 final class KyroMusicChoiceOCRSettings {
     static let shared = KyroMusicChoiceOCRSettings()
-    var onChange: (() -> Void)?
-    var enabled = UserDefaults.standard.bool(forKey: "kyrox.radio.musicChoiceOCRPrototype.v1") {
-        didSet { UserDefaults.standard.set(enabled, forKey: "kyrox.radio.musicChoiceOCRPrototype.v1"); onChange?() }
+    static let key = "kyrox.radio.musicChoiceOCRPrototype.v1"
+    @ObservationIgnored var onChange: (() -> Void)?
+    var enabled = UserDefaults.standard.bool(forKey: KyroMusicChoiceOCRSettings.key) {
+        didSet { UserDefaults.standard.set(enabled, forKey: Self.key); onChange?() }
     }
 }
 
 @MainActor final class KyroMusicChoiceOCRController {
-    var onReading: ((KyroMusicChoiceOCR.Reading?, Bool) -> Void)?
+    /// (validated song, confirmed for history, status). A nil song never clears what is shown;
+    /// the track's own expiry does that.
+    var onResult: ((KyroMusicChoiceCatalog.Identification?, Bool, KyroMusicChoiceOCRStatus) -> Void)?
     private var task: Task<Void, Never>?
-    private var isWorking = false
     private var tap: (() -> AsyncStream<MetadataVideoFrame>?)?
     private var detach: (() -> Void)?
     private var station: String?
     private var observers: [NSObjectProtocol] = []
-    init() {
+    private let search: KyroMusicChoiceCatalogSearch
+
+    init(search: KyroMusicChoiceCatalogSearch = .shared) {
+        self.search = search
         observers = [
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.suspend() }
+                Task { @MainActor in self?.suspend(status: .paused) }
             },
             NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.begin() }
-            }
+            },
         ]
     }
+
     func start(station: String, tap: @escaping () -> AsyncStream<MetadataVideoFrame>?, detach: @escaping () -> Void) {
         guard self.station != station else { begin(); return }
-        stop(); self.station = station; self.tap = tap; self.detach = detach; begin()
+        stop()
+        self.station = station; self.tap = tap; self.detach = detach
+        begin()
     }
+
     private func begin() {
-        guard KyroMusicChoiceOCR.productionEnabled, task == nil, station != nil, UIApplication.shared.applicationState == .active,
+        guard task == nil, station != nil, UIApplication.shared.applicationState == .active,
               KyroMusicChoiceOCRSettings.shared.enabled, let frames = tap?() else { return }
+        onResult?(nil, false, .waiting)
+        let search = search
         task = Task { [weak self] in
             var confirmation = KyroMusicChoiceOCR.Confirmation()
             for await frame in frames {
                 guard !Task.isCancelled else { break }
-                // The audio host reads ahead. Delay the image until its source PTS reaches the audio clock.
+                // The audio host reads ahead: wait until the frame's source time reaches the audio clock.
                 let due = frame.capturedUptime + frame.secondsAheadOfAudio
                 let remaining = due - ProcessInfo.processInfo.systemUptime
-                guard remaining >= -2 else {
-                    _ = confirmation.consume(nil, sourceTime: frame.sourceTime)
-                    self?.onReading?(nil, false)
-                    continue
-                }
+                guard remaining >= -2 else { continue }
                 try? await Task.sleep(for: .seconds(max(0, remaining)))
                 guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { break }
-                guard let self, !self.isWorking else { continue }
-                self.isWorking = true
-                let result = await Task.detached(priority: .utility) { () -> (KyroMusicChoiceOCR.Reading?, Double) in
-                    let start = ProcessInfo.processInfo.systemUptime
-                    let reading = try? KyroMusicChoiceOCR.recognize(frame.pixelBuffer).0
-                    return (reading ?? nil,
-                            (ProcessInfo.processInfo.systemUptime - start) * 1000)
+                let started = ProcessInfo.processInfo.systemUptime
+                let readings = await Task.detached(priority: .utility) {
+                    (try? KyroMusicChoiceOCR.catalogCandidates(frame.pixelBuffer).0) ?? []
                 }.value
-                self.isWorking = false
+                let visionMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                 guard !Task.isCancelled else { break }
-                guard ProcessInfo.processInfo.systemUptime - due <= 2.5 else {
+                var song: KyroMusicChoiceCatalog.Identification?
+                var confirmed = false
+                let status: KyroMusicChoiceOCRStatus
+                if readings.isEmpty {
                     _ = confirmation.consume(nil, sourceTime: frame.sourceTime)
-                    self.onReading?(nil, false)
-                    continue
+                    status = .noPanel
+                } else {
+                    switch await search.identify(readings) {
+                    case .identified(let id):
+                        confirmed = confirmation.consume(id.songKey, sourceTime: frame.sourceTime)
+                        song = id
+                        status = confirmed ? .confirmed : .identified
+                    case .refused(let refusal):
+                        _ = confirmation.consume(nil, sourceTime: frame.sourceTime)
+                        status = refusal == .ambiguousSong ? .ambiguous : .notInCatalog
+                    case .deferred:
+                        status = .deferred
+                    }
                 }
-                let confirmed = confirmation.consume(result.0, sourceTime: frame.sourceTime)
-                self.onReading?(result.0, confirmed)
-                KyroLifecycleJournal.record("radio", "musicchoice_ocr", "read=\(result.0 == nil ? 0 : 1) confirmed=\(confirmed ? 1 : 0) decode_ms=\(Int(frame.decodeMilliseconds)) vision_ms=\(Int(result.1)) packets=\(frame.packetCount)")
+                guard !Task.isCancelled, let self else { break }
+                // A result arriving long after its frame may describe the previous song.
+                if song != nil, ProcessInfo.processInfo.systemUptime - due > 10 {
+                    _ = confirmation.consume(nil, sourceTime: frame.sourceTime)
+                    self.onResult?(nil, false, .deferred)
+                } else {
+                    self.onResult?(song, confirmed, status)
+                }
+                KyroLifecycleJournal.record("radio", "musicchoice_ocr",
+                    "status=\(status.rawValue) readings=\(readings.count) album=\(song?.albumConfirmed == true ? 1 : 0) decode_ms=\(Int(frame.decodeMilliseconds)) vision_ms=\(visionMs) packets=\(frame.packetCount)")
             }
         }
     }
-    private func suspend() { task?.cancel(); task = nil; detach?(); onReading?(nil, false) }
-    func stop() { suspend(); station = nil; tap = nil; detach = nil }
+
+    private func suspend(status: KyroMusicChoiceOCRStatus) {
+        let wasRunning = task != nil
+        task?.cancel(); task = nil
+        detach?()
+        if wasRunning || status == .off { onResult?(nil, false, status) }
+    }
+
+    func stop() {
+        suspend(status: .off)
+        station = nil; tap = nil; detach = nil
+    }
+
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 }
 #endif
