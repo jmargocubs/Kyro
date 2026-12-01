@@ -1,4 +1,9 @@
 name: Silo
+configs:
+  Debug: debug
+  Release: release
+  Public: release
+  Personal: release
 options:
   bundleIdPrefix: com.cubbiestream.kyro
   deploymentTarget:
