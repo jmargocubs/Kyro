@@ -314,6 +314,7 @@ TESTFLIGHT_PLATFORMS = {
     match_platform:        "ios",
     build_number_platform: "ios",
     scheme:                "Silo",
+    configuration:         "Public",
     destination:           "generic/platform=iOS",
     output_directory:      "build/ios",
     output_name:           "Silo",
@@ -328,6 +329,7 @@ TESTFLIGHT_PLATFORMS = {
     match_platform:        "tvos",
     build_number_platform: "appletvos",
     scheme:                "SiloTV",
+    configuration:         "Release",
     destination:           "generic/platform=tvOS",
     output_directory:      "build/tvos",
     output_name:           "SiloTV",
@@ -341,6 +343,7 @@ TESTFLIGHT_PLATFORMS = {
     match_platform:        "macos",
     build_number_platform: "osx",
     scheme:                "SiloMac",
+    configuration:         "Release",
     destination:           "generic/platform=macOS",
     output_directory:      "build/macos",
     output_name:           "Silo",
@@ -442,6 +445,7 @@ def testflight_release(platform)
   build_app(
     project:          project,
     scheme:           config[:scheme],
+    configuration:    config[:configuration],
     destination:      config[:destination],
     export_method:    "app-store",
     output_directory: config[:output_directory],
@@ -469,6 +473,11 @@ def testflight_release(platform)
       provisioningProfiles: profiles
     }
   )
+
+  if platform == :ios
+    privacy_check = File.expand_path("../scripts/ci/check-public-ipa.py", __dir__)
+    sh("python3", privacy_check, package)
+  end
 
   # The validator reads .app and .ipa, not .pkg, so check the archived app on macOS.
   if config[:package] == :pkg
@@ -781,8 +790,8 @@ platform :ios do
 
   desc "Build an unsigned iOS IPA for third-party signing / sideloading (no upload)"
   lane :ipa_ios_unsigned do
-    ios_app_dir  = prepare_xcode_project(scheme: "Silo")
-    output_dir   = File.expand_path("../build/ios-unsigned", __dir__)
+    ios_app_dir  = prepare_xcode_project(scheme: "Kyro X Public")
+    output_dir   = File.expand_path("../build/public-ios-unsigned", __dir__)
     archive_path = "#{output_dir}/Silo.xcarchive"
 
     # Archive with signing disabled — no certs required. CURRENT_PROJECT_VERSION
@@ -790,9 +799,10 @@ platform :ios do
     xcodebuild(
       archive:      true,
       project:      "#{ios_app_dir}/Silo.xcodeproj",
-      scheme:       "Silo",
+      scheme:       "Kyro X Public",
       destination:  "generic/platform=iOS",
       archive_path: archive_path,
+      derived_data_path: "#{output_dir}/DerivedData",
       xcargs:       "#{locked_package_xcargs}-showBuildTimingSummary " \
                     "#{marketing_version_xcarg}#{build_number_xcarg}#{source_url_xcarg}" \
                     "#{SIDELOAD_CHANNEL_XCARG}" \
@@ -808,6 +818,27 @@ platform :ios do
       output_dir:   output_dir,
       output_ipa:   "Silo-unsigned.ipa"
     )
+  end
+
+  desc "Build a private unsigned Personal IPA (never uploaded by CI)"
+  lane :ipa_ios_personal do
+    UI.user_error!("Personal packaging is local-only; CI release jobs must not call this lane.") if ENV["CI"] == "true"
+    config = File.expand_path("../iosApp/Signing/Personal.local.xcconfig", __dir__)
+    UI.user_error!("Missing ignored Personal.local.xcconfig") unless File.file?(config)
+    ios_app_dir = prepare_xcode_project(scheme: "Kyro X Personal")
+    output_dir = File.expand_path("../iosApp/artifacts/personal", __dir__)
+    archive_path = "#{output_dir}/Kyro-Personal.xcarchive"
+    FileUtils.mkdir_p(output_dir)
+    xcodebuild(
+      archive: true, project: "#{ios_app_dir}/Silo.xcodeproj",
+      scheme: "Kyro X Personal", configuration: "Personal",
+      destination: "generic/platform=iOS", archive_path: archive_path,
+      derived_data_path: "#{output_dir}/DerivedData",
+      xcargs: "#{locked_package_xcargs}-showBuildTimingSummary MARKETING_VERSION=1.0.163 CURRENT_PROJECT_VERSION=163 " \
+              "CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=''"
+    )
+    package_unsigned_ipa(archive_path: archive_path, app_name: "Silo", output_dir: output_dir,
+                         output_ipa: "KyroX-Personal-1.0.163.ipa")
   end
 
   desc "Build an unsigned tvOS IPA for third-party signing / sideloading (no upload)"

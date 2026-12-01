@@ -92,6 +92,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Verify checked-out commit
@@ -104,13 +105,23 @@ jobs:
           esac
           echo "SOURCE_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+
+      - name: Scan public source history
+        run: |
+          python3 scripts/ci/check-public-source.py
+          go install github.com/gitleaks/gitleaks/v8@v8.30.1
+          "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --log-opts=HEAD .
+
       - name: Resolve target
         run: |
           set -euo pipefail
           if [ "$PLATFORM" = ios ]; then
-            { echo "SCHEME=Silo"; echo "APP=Silo"; echo "DEST=generic/platform=iOS"; echo "EXTRA="; } >> "$GITHUB_ENV"
+            { echo "SCHEME=Kyro X Public"; echo "CONFIGURATION=Public"; echo "APP=Silo"; echo "DEST=generic/platform=iOS"; echo "EXTRA="; } >> "$GITHUB_ENV"
           else
-            { echo "SCHEME=SiloTV"; echo "APP=SiloTV"; echo "DEST=generic/platform=tvOS"; echo "EXTRA=SILO_USER_INDEPENDENT_KEYCHAIN=NO"; } >> "$GITHUB_ENV"
+            { echo "SCHEME=SiloTV"; echo "CONFIGURATION=Release"; echo "APP=SiloTV"; echo "DEST=generic/platform=tvOS"; echo "EXTRA=SILO_USER_INDEPENDENT_KEYCHAIN=NO"; } >> "$GITHUB_ENV"
           fi
 
       - name: Select Xcode 27.1 and record environment
@@ -159,7 +170,7 @@ jobs:
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile
           echo "RESOLVE_SECONDS=$(( $(date +%s) - T0 ))" >> "$GITHUB_ENV"
 
-      - name: Archive (unsigned, Release) with resource sampling
+      - name: Archive (unsigned) with resource sampling
         working-directory: iosApp
         run: |
           set -euo pipefail
@@ -173,7 +184,7 @@ jobs:
           set +e
           # shellcheck disable=SC2086
           xcodebuild archive \
-            -project Silo.xcodeproj -scheme "$SCHEME" -configuration Release \
+            -project Silo.xcodeproj -scheme "$SCHEME" -configuration "$CONFIGURATION" \
             -destination "$DEST" -archivePath "$RUNNER_TEMP/$APP.xcarchive" \
             -clonedSourcePackagesDirPath .spm-packages \
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
@@ -199,6 +210,9 @@ jobs:
           IPA="Kyro-${VERSION}-${BUILD}-${PLATFORM}-unsigned-arm64.ipa"
           (cd "$OUT/stage" && zip -qry "$OUT/$IPA" Payload)
           rm -rf "$OUT/stage"
+          if [ "$PLATFORM" = ios ]; then
+            python3 scripts/ci/check-public-ipa.py "$OUT/$IPA"
+          fi
           unzip -l "$OUT/$IPA" | grep -q "Payload/$APP.app/Info.plist"
           if unzip -l "$OUT/$IPA" | grep -q embedded.mobileprovision; then echo "unexpected provisioning profile"; exit 1; fi
           PLIST="$APP_PATH/Info.plist"

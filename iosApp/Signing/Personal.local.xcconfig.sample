@@ -1,0 +1,4 @@
+// Copy to Personal.local.xcconfig (git-ignored). Store no credentials here.
+// The write-only telemetry token is entered in app settings and stored in Keychain.
+// Personal configuration only; Public configuration hard-clears this build setting.
+NORTHSIDE_TELEMETRY_ORIGIN = https://your-private-telemetry-host.example

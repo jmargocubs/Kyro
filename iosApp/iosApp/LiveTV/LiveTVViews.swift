@@ -691,6 +691,11 @@ struct LiveTVSettingsView: View {
                                 || username.isEmpty || password.isEmpty)
             }
 
+            #if os(iOS)
+            #if KYRO_PERSONAL_BUILD
+            LiveTVTelemetrySettingsSection()
+            #endif
+            #endif
         }
         .scrollContentBackground(.hidden)
         .background(Color.siloBackground)
@@ -741,3 +746,37 @@ struct LiveTVSettingsView: View {
         }
     }
 }
+
+#if os(iOS)
+#if KYRO_PERSONAL_BUILD
+private struct LiveTVTelemetrySettingsSection: View {
+    @State private var enabled = LiveTVTelemetrySettings.isEnabled
+    @State private var token = ""
+    @State private var message: String?
+
+    var body: some View {
+        Section("Northside IPTV telemetry (optional)") {
+            Toggle("Share IPTV playback telemetry", isOn: $enabled)
+            SecureField("Telemetry-only credential", text: $token)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Text("Shares channel, guide and playback diagnostics. IPTV credentials and stream URLs are never sent.")
+                .font(.footnote).foregroundStyle(Color.siloSecondaryText)
+            if let message {
+                Text(message).font(.footnote).foregroundStyle(Color.siloSecondaryText)
+            }
+            Button("Save telemetry settings") {
+                message = LiveTVTelemetrySettings.save(token: token, enabled: enabled)
+                enabled = LiveTVTelemetrySettings.isEnabled
+                token = ""
+            }
+            Button("Disable and clear credential", role: .destructive) {
+                let cleared = LiveTVTelemetrySettings.clear()
+                enabled = false
+                token = ""
+                message = cleared ? "Telemetry disabled and credential cleared." : "Telemetry disabled. Keychain deletion failed."
+            }
+        }
+    }
+}
+#endif
+#endif

@@ -63,6 +63,31 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
 
     func pause() { engine.pause() }
 
+    func telemetryMetrics() -> LiveTVTelemetryMetrics? {
+        let telemetry = engine.liveTelemetry
+        let activeAudio = engine.activeAudioTrackIndex.flatMap { id in engine.audioTracks.first { $0.id == id } }
+        func rate(_ value: Double?) -> Double? {
+            guard let value, value.isFinite, value >= 0 else { return nil }
+            return value * 1_000_000
+        }
+        let width = Int(engine.sourceVideoWidth)
+        let height = Int(engine.sourceVideoHeight)
+        let remote = engine.videoRoute == .remoteBypass
+        let declaredRate = engine.sourceVideoBitrate > 0 ? Double(engine.sourceVideoBitrate) : nil
+        return LiveTVTelemetryMetrics(
+            width: width > 0 ? width : nil,
+            height: height > 0 ? height : nil,
+            videoCodec: engine.sourceVideoCodecName,
+            audioCodec: activeAudio?.codec,
+            frameRate: telemetry?.observedFps ?? engine.sourceVideoFrameRate,
+            targetBitrateBps: remote ? rate(telemetry?.instantBitrateMbps) ?? declaredRate : declaredRate,
+            measuredBitrateBps: remote ? nil : rate(telemetry?.instantBitrateMbps),
+            throughputBps: engine.videoRoute == .loopback ? nil : rate(telemetry?.networkThroughputMbps),
+            bufferHealthSeconds: telemetry?.forwardBufferSeconds,
+            droppedFrames: telemetry?.droppedFrameCount
+        )
+    }
+
     func stop(final: Bool, releaseAudioSession: Bool) {
         finishRuntimeDiagnostics(phase: "stopped")
         // Silo's ownership rule: release only when no other Silo engine holds audio. Across

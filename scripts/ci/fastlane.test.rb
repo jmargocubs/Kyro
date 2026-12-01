@@ -127,6 +127,13 @@ class FastlaneReleaseTest < Minitest::Test
   def test_deferred_upload_never_waits_for_changelog_or_distributes
     ENV["SILO_DEFER_TESTFLIGHT_DISTRIBUTION"] = "true"
     @lane.run_lane(:beta_ios)
+    assert_equal "Public", action_options(:build_app)[:configuration]
+    privacy_check = @lane.actions.index do |action, args|
+      action == :sh && args.first == "python3" && args[1].end_with?("check-public-ipa.py")
+    end
+    upload_step = @lane.actions.index { |action, _| action == :testflight }
+    assert privacy_check && upload_step && privacy_check < upload_step,
+      "the Public IPA privacy check must run before TestFlight upload"
     options = action_options(:testflight)
     assert_equal "build/ios/Silo.ipa", options[:ipa]
     assert_nil options[:changelog]

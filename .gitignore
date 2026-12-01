@@ -80,8 +80,15 @@ docs/tvos-player/*
 !docs/livetv/
 docs/livetv/*
 !docs/livetv/epg-cache-format.md
+!docs/northside-iptv-telemetry.md
 
 # Local Seekr credentials (never commit)
 iosApp/Signing/SeekrSecrets.xcconfig
 iosApp/Signing/SeekrAPIKey
+iosApp/Signing/Personal.local.xcconfig
+iosApp/Signing/Personal.local.env
+iosApp/artifacts/personal/
+iosApp/artifacts/public/
+__pycache__/
+*.py[cod]
 /Packages/AetherEngine/

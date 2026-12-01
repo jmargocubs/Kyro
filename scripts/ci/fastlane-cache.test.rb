@@ -59,7 +59,7 @@ class FastlaneCacheTest < Minitest::Test
 
   def test_unsigned_archive_uses_the_same_locked_package_path_and_timing
     ENV["SILO_SOURCE_PACKAGES_PATH"] = File.expand_path("work/sideload packages")
-    { ipa_ios_unsigned: "Silo", ipa_tvos_unsigned: "SiloTV" }.each do |lane, scheme|
+    { ipa_ios_unsigned: "Kyro X Public", ipa_tvos_unsigned: "SiloTV" }.each do |lane, scheme|
       @lane = FastfileHarness.new
       @lane.define_singleton_method(:package_unsigned_ipa) { |**_options| }
       @lane.run_lane(lane)

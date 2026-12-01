@@ -185,7 +185,7 @@ private struct KyroDebugUnifiedShell: View {
                 if destination.id == .liveTV {
                     LiveTVView(service: service)
                 } else if case .kyroRoot(let page) = destination.id {
-                    KyroRootPageView(page: page)
+                    KyroRootPageView(page: page, radioBrowsing: { .shared }, podcastBrowsing: { .shared })
                 } else {
                     KyroDebugUnifiedMediaPage(title: destination.title) { path.append(1) }
                 }
