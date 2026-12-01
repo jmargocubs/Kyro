@@ -127,6 +127,14 @@ enum SettingsBackupLiveRegistry {
             label: { (value: ProfileLaunchBehavior) in AppLanguage.string(value.title) },
             read: { d.launch.behavior }, write: { d.launch.behavior = $0 }))
 
+        // Build 164: which way movies and episodes start on iPhone. Kyro-only and device-local; the
+        // server-synced rotation lock (`player.orientation_mode`) stays in the Player group.
+        settings.append(enumSetting(
+            "playback.startOrientation", .general, "Start movies & episodes in",
+            label: { (value: KyroPlaybackStartOrientation) in value.title },
+            read: { KyroPlaybackStartOrientation.load(from: d.defaults) },
+            write: { $0.save(to: d.defaults) }))
+
         // The Calendar screen stores only this preset. The visible week and selected day are memory.
         settings.append(enumSetting(
             "calendar.filter", .calendar, "Calendar filter",

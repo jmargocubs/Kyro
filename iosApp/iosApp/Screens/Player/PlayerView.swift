@@ -154,6 +154,8 @@ struct PlayerView: View {
                 ZStack {
                     if cinematicPhase != .hidden {
                         PlayerCinematicLoadingView(content: cinematicContent, phase: cinematicPhase,
+                                                   // Build 164: no portrait artwork before a landscape start turns.
+                                                   holdsArtwork: orientationCoordinator.isAwaitingRequestedLandscape,
                                                    onCancel: { dismissPlayer() })
                             .transition(.opacity)
                     }

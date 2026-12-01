@@ -11,7 +11,8 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_BUILD164_HOST_TESTS -parse-as-libr
   iosApp/Tests/KyroBuild164HostChecks.swift \
   "$ROOT"/Shell/Kyro{GlobalNavigation,SidebarModel}.swift \
   "$ROOT"/LiveTVNavigation/Kyro{LiveTVNavigationPreferences,LiveTVDestination,NavigationHandleTrace,LiveTVNavigationGeometry}.swift \
-  iosApp/iosApp/Screens/Player/PlayerCinematicHint.swift
+  iosApp/iosApp/Screens/Player/PlayerCinematicHint.swift \
+  "$ROOT"/Settings/KyroPlaybackStartOrientation.swift
 "$OUTPUT/build164"
 if [[ ${1:-} == --behavior-only ]]; then exit 0; fi
 bash scripts/run-build163-host-checks.sh

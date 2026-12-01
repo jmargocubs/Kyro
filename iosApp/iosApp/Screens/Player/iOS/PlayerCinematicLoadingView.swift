@@ -14,6 +14,9 @@ import UIKit
 struct PlayerCinematicLoadingView: View {
     let content: PlayerCinematicContent
     let phase: PlayerCinematicPhase
+    /// Build 164: while a landscape start is still turning the screen, only Kyro's dark finish
+    /// shows; artwork and title fade in once the screen is landscape.
+    var holdsArtwork = false
     let onCancel: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -36,19 +39,25 @@ struct PlayerCinematicLoadingView: View {
     var body: some View {
         ZStack {
             // Artwork and scrim reach the screen edges; text and controls stay in the safe area.
-            GeometryReader { proxy in
-                backdrop(size: proxy.size)
-            }
-            .ignoresSafeArea()
-            scrim
-                .ignoresSafeArea()
-            if phase == .preparing {
+            if holdsArtwork {
+                Color.black.ignoresSafeArea()
+            } else {
                 GeometryReader { proxy in
-                    titleBlock(size: proxy.size, isLandscape: proxy.size.width > proxy.size.height)
+                    backdrop(size: proxy.size)
                 }
+                .ignoresSafeArea()
                 .transition(.opacity)
+                scrim
+                    .ignoresSafeArea()
+                if phase == .preparing {
+                    GeometryReader { proxy in
+                        titleBlock(size: proxy.size, isLandscape: proxy.size.width > proxy.size.height)
+                    }
+                    .transition(.opacity)
+                }
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: holdsArtwork)
         .overlay(alignment: .topLeading) {
             if phase == .preparing { cancelButton }
         }

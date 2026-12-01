@@ -16,6 +16,8 @@ enum KyroBuild164HostChecks {
         gestureTrace()
         logoLookup()
         try stage1Contracts()
+        startOrientation()
+        try stage2Contracts()
         print("Build 164 navigation, playback orientation and logos: \(count) checks passed.")
     }
 
@@ -98,6 +100,80 @@ enum KyroBuild164HostChecks {
             hint: withLogo, presentedContentId: "e3", loadingContentId: "e3", metadataTitle: "", metadataSeries: nil,
             metadataEpisodeTag: nil, fallbackTitle: "", fallbackBackdropURL: nil, episodeTag: tag)
         check(known.logoLookupId == nil && known.logoURL == "https://x/l.png", "a passed logo needs no lookup")
+    }
+
+    // MARK: Stage 2 — start orientation
+
+    private static func startOrientation() {
+        typealias O = KyroPlaybackStartOrientation
+        typealias P = KyroPlaybackStartPlan
+        check(O.standard == .landscape && O.allCases.map(\.rawValue) == ["landscape", "portrait", "followDevice"],
+              "Landscape by default; three choices with stable stored values")
+        let defaults = UserDefaults(suiteName: "kyro.build164.\(UUID().uuidString)")!
+        check(O.load(from: defaults) == .landscape, "nothing stored reads as Landscape")
+        O.portrait.save(to: defaults)
+        check(O.load(from: defaults) == .portrait, "the choice persists")
+        defaults.set("sideways", forKey: O.defaultsKey)
+        check(O.load(from: defaults) == .landscape, "an unknown stored value falls back to Landscape")
+        check(O.defaultsKey != "player.orientation_mode", "never the shared rotation-lock key")
+
+        // The Build 163 recording: rotate-freely profile, phone upright.
+        let recorded = P.make(preference: .landscape, isPhone: true, landscapeLockPersisted: false, deviceIsLandscape: false)
+        check(recorded.target == .landscape && recorded.isPlayerRequested && !recorded.locksLandscape,
+              "a rotate-freely profile still starts in landscape, turned by the player, without a user lock")
+        let locked = P.make(preference: .landscape, isPhone: true, landscapeLockPersisted: true, deviceIsLandscape: false)
+        check(locked.target == .landscape && locked.locksLandscape, "the user's landscape lock still applies")
+        let portrait = P.make(preference: .portrait, isPhone: true, landscapeLockPersisted: true, deviceIsLandscape: true)
+        check(portrait.target == .portrait && !portrait.locksLandscape && !portrait.isPlayerRequested,
+              "Portrait starts portrait and unlocked, even with a landscape lock saved")
+        let followUpright = P.make(preference: .followDevice, isPhone: true, landscapeLockPersisted: true, deviceIsLandscape: false)
+        check(followUpright.target == .device && !followUpright.locksLandscape,
+              "Follow Device follows an upright phone, not the saved lock")
+        let followSideways = P.make(preference: .followDevice, isPhone: true, landscapeLockPersisted: true, deviceIsLandscape: true)
+        check(followSideways.target == .device && followSideways.locksLandscape,
+              "Follow Device sideways keeps the user's landscape lock")
+        for preference in O.allCases {
+            let pad = P.make(preference: preference, isPhone: false, landscapeLockPersisted: false, deviceIsLandscape: false)
+            check(pad == P(target: .device, locksLandscape: false, isPlayerRequested: false), "iPad keeps its earlier rule")
+            let padLocked = P.make(preference: preference, isPhone: false, landscapeLockPersisted: true, deviceIsLandscape: false)
+            check(padLocked == P(target: .landscape, locksLandscape: true, isPlayerRequested: false),
+                  "iPad with the lock keeps its earlier landscape start")
+        }
+    }
+
+    private static func stage2Contracts() throws {
+        let coordinator = try source("Screens/Player/iOS/PlayerOrientationCoordinator.swift")
+        check(coordinator.contains("preference: KyroPlaybackStartOrientation.load(from: .standard)"),
+              "movies and episodes read the Kyro start preference")
+        check(coordinator.contains("scene.requestGeometryUpdate(.iOS(interfaceOrientations: geometryMask))")
+              && !coordinator.contains("setValue(") && !coordinator.contains("forKey: \"orientation\""),
+              "only the public scene geometry API turns the screen")
+        check(coordinator.contains("rotationTransition.requested(.landscape, from: currentScreenOrientation())\n            beginAwaitingLandscape()"),
+              "the landscape start uses Live TV's unanimated turn")
+        check(coordinator.contains("if isHoldingStartLandscape { isHoldingStartLandscape = false } else { persistRotationLock() }"),
+              "the start's hold never rewrites the shared rotation lock")
+        check(coordinator.contains("self.endAwaitingLandscape()\n            self.releaseStartLandscapeHold()"),
+              "a refused turn shows the artwork and drops the hold")
+        check(coordinator.contains("if UIDevice.current.orientation.isLandscape { self.releaseStartLandscapeHold() }"),
+              "turning the phone sideways hands rotation back to the device")
+        let liveTV = coordinator.components(separatedBy: "func activateLiveTVPlayer()")[1]
+            .components(separatedBy: "func deactivatePlayer()")[0]
+        check(!liveTV.contains("KyroPlaybackStartOrientation"), "Live TV and Sports keep their own orientation rules")
+
+        let player = try source("Screens/Player/PlayerView.swift")
+        check(player.contains("holdsArtwork: orientationCoordinator.isAwaitingRequestedLandscape"),
+              "the loading screen waits for landscape before showing art")
+        check(player.contains("activeViewModel.applyArtworkURLHints(posterURL: posterURLHint, backdropURL: backdropURLHint)\n            activeViewModel.loadAndPlay("),
+              "playback still starts at once; turning never reloads it")
+        let loading = try source("Screens/Player/iOS/PlayerCinematicLoadingView.swift")
+        check(loading.contains("if holdsArtwork {\n                Color.black.ignoresSafeArea()"),
+              "only black shows until the turn lands")
+
+        let registry = try source("Kyro/Settings/Backup/SettingsBackupLiveRegistry.swift")
+        check(registry.contains("\"playback.startOrientation\", .general,"),
+              "Settings Backup carries the preference in a portable group")
+        let settings = try source("Screens/Settings/PlaybackSettingsView.swift")
+        check(settings.contains("KyroPlaybackStartOrientationSection()"), "Settings › Playback offers it")
     }
 
     // MARK: Contracts

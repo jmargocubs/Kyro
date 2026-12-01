@@ -30,6 +30,10 @@ struct PlaybackSettingsView: View {
             }
             audioVideoSection
             behaviorSection
+            #if os(iOS)
+            // Build 164: which way movies and episodes start on iPhone.
+            KyroPlaybackStartOrientationSection()
+            #endif
             // Hidden entirely on servers that do not serve the two keys.
             if spoilers.showsSettings {
                 EpisodeSpoilerSettingsSection(store: spoilers)

@@ -78,6 +78,11 @@ struct PlayerRotationState {
         guard isPlayerActive, isLocked else { return }
         lockedOrientation = orientation
     }
+
+    /// Build 164: ends the start's temporary landscape hold, leaving rotation free.
+    mutating func releaseLock() {
+        lockedOrientation = nil
+    }
 }
 
 /// Which interface rotation the player asked for itself, so that one rotation runs without UIKit's
@@ -130,10 +135,20 @@ final class PlayerOrientationCoordinator {
     private var rotationState = PlayerRotationState()
     @ObservationIgnored private var rotationTransition = PlayerRotationTransitionPolicy()
     /// Live TV full screen holds the scene in landscape because it asked to, not because the
-    /// device turned; leaving it rotates back the same way.
+    /// device turned; leaving it rotates back the same way. Build 164: a movie or episode that
+    /// starts in landscape by request sets it too, so closing returns to portrait as a cut.
     @ObservationIgnored private var isLiveTVLandscapeRequested = false
     @ObservationIgnored private var liveTVOrientationObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var isWatchScreenActive = false
+    /// Build 164: a movie or episode started in landscape by request. Landscape is held (both
+    /// sides) until the phone itself turns sideways or the user rotates or locks; the hold is never
+    /// written to `player.orientation_mode`.
+    @ObservationIgnored private var isHoldingStartLandscape = false
+    @ObservationIgnored private var startLandscapeTimeout: Task<Void, Never>?
+    /// Build 164: true from a landscape start until the screen is landscape (or the request
+    /// failed or timed out). The cinematic loading screen keeps its artwork hidden meanwhile, so
+    /// portrait artwork never shows before the turn.
+    private(set) var isAwaitingRequestedLandscape = false
     private(set) var suppressNaturalExpansionUntilUpright = false
     private(set) var observedOrientation: PlayerScreenOrientation = .portrait
     var isPlayerActive: Bool { rotationState.isPlayerActive }
@@ -198,13 +213,61 @@ final class PlayerOrientationCoordinator {
         refreshInterfaceOrientation()
         forgetRequestedRotation()
         isWatchScreenActive = false
-        // `player.orientation_mode` is the remote-persisted lock. Landscape
-        // locked means the session opens locked to the preferred landscape
-        // side; rotate freely means the lock starts off.
-        let persistedLock: UIInterfaceOrientationMask? =
-            PlayerSettings.shared.playerOrientationMode.isLandscapeLocked ? preferredLandscapeMask() : nil
-        rotationState.activate(lockedOrientation: persistedLock)
-        updateOrientationPolicy(preferredOrientation: persistedLock ?? deviceOrientationMask())
+        // Build 164: the Kyro start preference picks the first orientation on iPhone;
+        // `player.orientation_mode` stays the remote-persisted rotation lock (landscape locked
+        // means a landscape session opens locked to its side). iPad keeps the lock-only rule.
+        let plan = KyroPlaybackStartPlan.make(
+            preference: KyroPlaybackStartOrientation.load(from: .standard),
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            landscapeLockPersisted: PlayerSettings.shared.playerOrientationMode.isLandscapeLocked,
+            deviceIsLandscape: UIDevice.current.orientation.isLandscape)
+        let preferred: UIInterfaceOrientationMask = switch plan.target {
+        case .landscape: preferredLandscapeMask()
+        case .portrait: .portrait
+        case .device: deviceOrientationMask()
+        }
+        var lock: UIInterfaceOrientationMask? = plan.locksLandscape ? preferredLandscapeMask() : nil
+        if plan.isPlayerRequested, currentScreenOrientation() != .landscape {
+            // Turned by the player: a cut, not the system spin, and held while the phone is upright.
+            // A phone already held sideways keeps landscape by itself and stays free to rotate.
+            if lock == nil, !UIDevice.current.orientation.isLandscape {
+                lock = Self.liveTVLandscapeLock
+                isHoldingStartLandscape = true
+                observeLiveTVOrientationChanges()
+            }
+            isLiveTVLandscapeRequested = true
+            rotationTransition.requested(.landscape, from: currentScreenOrientation())
+            beginAwaitingLandscape()
+        }
+        rotationState.activate(lockedOrientation: lock)
+        updateOrientationPolicy(preferredOrientation: preferred)
+    }
+
+    /// Hides the cinematic artwork until the turn lands, at most for a moment.
+    private func beginAwaitingLandscape() {
+        isAwaitingRequestedLandscape = true
+        startLandscapeTimeout?.cancel()
+        startLandscapeTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            self?.endAwaitingLandscape()
+        }
+    }
+
+    private func endAwaitingLandscape() {
+        startLandscapeTimeout?.cancel()
+        startLandscapeTimeout = nil
+        if isAwaitingRequestedLandscape { isAwaitingRequestedLandscape = false }
+    }
+
+    /// The phone was turned sideways by hand, or the user took over rotation: the start's hold
+    /// has done its job and rotation is free again (unless the user's own lock applies).
+    private func releaseStartLandscapeHold() {
+        guard isHoldingStartLandscape else { return }
+        isHoldingStartLandscape = false
+        guard isPlayerActive, rotationState.lockedOrientation == Self.liveTVLandscapeLock else { return }
+        rotationState.releaseLock()
+        notifyActiveWindowsOfOrientationChange()
     }
 
     /// Live TV shares the app-level orientation bridge but deliberately does
@@ -251,6 +314,8 @@ final class PlayerOrientationCoordinator {
     }
 
     func deactivatePlayer() {
+        isHoldingStartLandscape = false
+        endAwaitingLandscape()
         // Callers deactivate more than once (the close control, then the cover's disappearance);
         // only the first, which still holds landscape, asks for the unanimated return.
         if isLiveTVLandscapeRequested {
@@ -289,6 +354,7 @@ final class PlayerOrientationCoordinator {
         guard let current = currentInterfaceOrientation(),
               let orientation = PlayerScreenOrientation(interfaceOrientation: current) else { return }
         observedOrientation = orientation
+        if orientation == .landscape, isAwaitingRequestedLandscape { endAwaitingLandscape() }
     }
 
     private func observeLiveTVOrientationChanges() {
@@ -299,6 +365,7 @@ final class PlayerOrientationCoordinator {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if UIDevice.current.orientation.isPortrait { self.suppressNaturalExpansionUntilUpright = false }
+                if UIDevice.current.orientation.isLandscape { self.releaseStartLandscapeHold() }
                 self.refreshInterfaceOrientation()
             }
         }
@@ -319,12 +386,15 @@ final class PlayerOrientationCoordinator {
         let target = nextPlayerOrientation
         let mask: UIInterfaceOrientationMask = target == .landscape ? preferredLandscapeMask() : .portrait
         rotationState.manuallyRotate(to: mask)
-        persistRotationLock()
+        // Build 164: rotating out of the start's hold is not a lock the user chose; keep it out of
+        // the shared `player.orientation_mode`.
+        if isHoldingStartLandscape { isHoldingStartLandscape = false } else { persistRotationLock() }
         updateOrientationPolicy(preferredOrientation: mask)
     }
 
     func toggleRotationLock() {
         guard isPlayerActive else { return }
+        isHoldingStartLandscape = false
         refreshInterfaceOrientation()
         let currentMask = currentInterfaceOrientation().flatMap(Self.exactMask) ?? observedOrientation.mask
         rotationState.toggleLock(at: currentMask)
@@ -350,6 +420,10 @@ final class PlayerOrientationCoordinator {
             guard let self else { return }
             // This handler runs only when the request fails: no rotation of ours will follow.
             self.rotationTransition.cancel()
+            // Build 164: a landscape start that cannot turn shows its artwork as it is and does
+            // not hold a lock the screen never reached.
+            self.endAwaitingLandscape()
+            self.releaseStartLandscapeHold()
             self.refreshInterfaceOrientation()
             for window in scene.windows {
                 guard let rootViewController = window.rootViewController else { continue }
