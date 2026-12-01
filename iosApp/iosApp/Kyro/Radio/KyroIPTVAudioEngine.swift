@@ -2,6 +2,7 @@
 import AetherEngine
 import Combine
 import Foundation
+import MediaPlayer
 import OSLog
 
 /// Build 140: plays IPTV music channels for Radio with AetherEngine, the
@@ -75,6 +76,21 @@ final class KyroIPTVAudioEngine {
 
     /// The engine reports the session's audio is being shaped.
     var levelingApplied: Bool { engine?.audioShapingState == .applied }
+
+    /// Build 162: Radio's latest system metadata, staged on every engine this wrapper creates.
+    private var nowPlayingInfo: [String: Any] = [:]
+
+    /// The audio AVPlayer route's own Now Playing session, while that route plays. iOS shows this
+    /// session instead of the shared centers, so Radio's commands and metadata must target it.
+    /// Nil on the FFmpeg audio route, which has no session.
+    var nowPlayingSession: MPNowPlayingSession? { engine?.audioNowPlayingSession }
+
+    /// Stages Radio's metadata on the engine's per-item channel (`setAudioNowPlayingInfo`). The
+    /// session merges it with the player's own rate and state. Survives reloads; empty clears it.
+    func setNowPlayingInfo(_ info: [String: Any]) {
+        nowPlayingInfo = info
+        engine?.setAudioNowPlayingInfo(info)
+    }
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.cubbiestream.kyro", category: "KyroRadio")
 
     var holdsAudio: Bool {
@@ -175,6 +191,7 @@ final class KyroIPTVAudioEngine {
         if let engine { return engine }
         let engine = try AetherEngine()
         engine.logTag = "radio-iptv"
+        if !nowPlayingInfo.isEmpty { engine.setAudioNowPlayingInfo(nowPlayingInfo) }
         self.engine = engine
         claim = AetherAudioSessionOwnership.Claim(engine: engine)
         engine.$playbackPhase
