@@ -1,170 +1,56 @@
-# Silo Apple
+# Kyro X
 
-Native Apple clients for the [Silo](https://github.com/Silo-Server/silo-server) self-hosted media server.
+<p align="center"><strong>Independent media for your Apple devices.</strong></p>
 
-This repo builds iOS, tvOS, and the early macOS target. It preserves the existing Apple bundle IDs, keychain groups, and signing IDs for TestFlight and install continuity, but user-facing names, docs, and server references now use Silo.
+Kyro X is an independent native client for iOS and tvOS with Silo Server integration. Connect to a Silo Server you control to browse and play your own media. The app does not include media, playlists, subscriptions, or provider credentials.
 
-## TestFlight
+> **Community beta:** iOS is available as an unsigned sideloadable IPA. tvOS remains in development. Kyro X is not an official Silo product and is not endorsed by Silo Server maintainers.
 
-Try the latest beta builds of the iOS and tvOS apps:
+## iOS beta download
 
-**[Join the Silo TestFlight beta](https://testflight.apple.com/join/XZy8cu5q)**
+The latest documented physically accepted iOS release is Build 157. Its published acceptance record reports iPhone 16 Plus testing and 18 checks passed. [Download the current Build 157 IPA](https://github.com/jmargocubs/Kyro/releases/download/kyro-ios-v1.0.157-build157-rc1/Kyro-iOS-v1.0.157-Build157-Unsigned.ipa) · [Release details and checksum](https://github.com/jmargocubs/Kyro/releases/tag/kyro-ios-v1.0.157-build157-rc1).
+
+The IPA is unsigned. You must use a sideloading method and signing identity of your choice; this is not an App Store or TestFlight install. iOS 18 or later is required. Release baseline is under review; see [Known limitations](docs/known-limitations.md).
+
+## Feature status
+
+### Documented in the current iOS beta
+
+- Silo Server connection, sign-in, profile selection, and library browsing.
+- Movie and TV series browsing, search, details, and playback.
+- Radio stations, discovery, background playback controls, listening history and statistics.
+- Personalization and settings backup.
+
+### Experimental / server-dependent
+
+- Live TV, electronic program guide (EPG), and Sports Hub. Availability and behavior depend on server configuration; these areas are not covered by Build 157's published acceptance checklist.
+- Playback varies by media format, network, and server configuration.
+
+### Planned
+
+No public roadmap or release schedule is promised. Feature proposals are welcome, but are not commitments.
+
+## Install and connect
+
+1. Confirm your device runs iOS 18 or later and obtain the IPA from the release link above.
+2. Choose a reputable iOS sideloading tool and follow its current instructions to sign and install the unsigned IPA with an Apple account/developer signing identity. Signing validity and refresh requirements depend on your signing method.
+3. Open Kyro X and enter the address of your own reachable Silo Server.
+4. Sign in with your server account, select a profile if prompted, then browse services enabled for that account.
+
+Kyro X does not provide a server or account. Never post passwords, tokens, server addresses, playlist URLs, or private media details in public reports.
 
 ## Screenshots
 
-### iOS
+Screenshots will be added after current-build captures have been taken and privacy-reviewed. No mockups or unverified older screenshots are presented as current release evidence.
 
-<p>
-  <img src="project-images/silo-apple-native/04-home.png" width="260" alt="iOS home screen" />
-  <img src="project-images/silo-apple-native/09-movie-detail.png" width="260" alt="iOS movie detail" />
-  <img src="project-images/silo-apple-native/12-series-detail.png" width="260" alt="iOS series detail" />
-  <img src="project-images/silo-apple-native/05-libraries.png" width="260" alt="iOS movies library" />
-  <img src="project-images/silo-apple-native/13-tv-library.png" width="260" alt="iOS TV shows library" />
-</p>
+## Community
 
-### tvOS
+- [Report a bug](https://github.com/jmargocubs/Kyro/issues/new?template=bug-report.yml)
+- [Request a feature](https://github.com/jmargocubs/Kyro/issues/new?template=feature-request.yml)
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
-<p>
-  <img src="project-images/silo-tvos/05-tv-home.png" width="800" alt="tvOS home screen" />
-</p>
+This is a volunteer community project. There is no guaranteed support response or release schedule.
 
-## Layout
+## License and acknowledgments
 
-- `iosApp/iosApp/` - shared SwiftUI app code for iOS, tvOS, and macOS
-- `iosApp/TopShelf/` - tvOS Top Shelf extension
-- `iosApp/Tests/` - XCTest targets
-- `iosApp/Resources/` - shared Apple resources
-- `iosApp/Signing/` - checked-in signing defaults plus local override sample
-- `iosApp/project.yml` - XcodeGen project source of truth
-- `fastlane/` - iOS/tvOS release automation
-- `docs/tvos-player/` - Apple TV playback notes
-
-## Prerequisites
-
-- Xcode 26+
-- `xcodegen`
-- Ruby 3.2 with Bundler for release automation
-- A running Silo server for local auth, browsing, and playback validation
-
-## Build
-
-Generate the Xcode project from the checked-in XcodeGen spec:
-
-```sh
-cd iosApp
-xcodegen generate
-open Silo.xcodeproj
-```
-
-Build without local signing:
-
-```sh
-cd iosApp
-xcodebuild build \
-  -project Silo.xcodeproj \
-  -scheme Silo \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-  CODE_SIGN_IDENTITY='' CODE_SIGNING_ALLOWED=NO
-
-xcodebuild build \
-  -project Silo.xcodeproj \
-  -scheme SiloTV \
-  -destination 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation)' \
-  CODE_SIGN_IDENTITY='' CODE_SIGNING_ALLOWED=NO
-
-xcodebuild build \
-  -project Silo.xcodeproj \
-  -scheme SiloMac \
-  -destination 'platform=macOS' \
-  CODE_SIGN_IDENTITY='' CODE_SIGNING_ALLOWED=NO
-```
-
-## VS Code
-
-The checked-in `.vscode` configuration provides recommended extensions,
-unsigned build tasks, ad-hoc-signed simulator test tasks, and SweetPad integration for building, running,
-debugging, simulator management, and Swift code intelligence without using the
-Xcode UI.
-
-1. Install Xcode and select its command-line toolchain:
-
-   ```sh
-   sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
-   sudo xcodebuild -runFirstLaunch
-   ```
-
-2. Install XcodeGen:
-
-   ```sh
-   brew install xcodegen
-   ```
-
-3. Open the repository root in VS Code and accept its extension
-   recommendations.
-4. Run `Tasks: Run Task` → `Silo: Generate Xcode project`.
-5. In the SweetPad sidebar, select a scheme and an installed destination.
-6. Run `SweetPad: Set up Swift code intelligence (BSP)` once from the command
-   palette, then open a Swift file. The generated `buildServer.json` is
-   machine-specific and intentionally ignored.
-
-Use `Cmd+Shift+B` for the default unsigned iOS build. Use the Testing sidebar
-or `Tasks: Run Test Task` for XCTest. The test task prompts for a simulator
-destination so each developer can use an installed device without committing
-machine-specific configuration.
-
-SweetPad uses Xcode's compiler, SDKs, signing tools, and simulators under the
-hood, so the full Xcode application remains required even when its UI is not
-part of the daily workflow.
-
-## Signing
-
-Local signing overrides are intentionally ignored.
-
-1. Copy `iosApp/Signing/Local.xcconfig.sample` to `iosApp/Signing/Local.xcconfig`.
-2. Override bundle identifiers, entitlements, or development team values as needed.
-3. Run `xcodegen generate` from `iosApp/`.
-
-Personal Apple Developer teams cannot join the production App Group, so Top Shelf rows stay empty under that setup.
-
-## Release Flow
-
-Fastlane lanes are defined in `fastlane/Fastfile`. All Apple IDs, team IDs, signing repo URLs, and App Store Connect credentials must come from CI environment variables.
-
-## Contributing
-
-Right now, the most helpful way to contribute is a clear, accurate issue. We
-implement and review changes through our own workflow, and pull request volume
-has outgrown what we can review carefully, so a good issue usually helps us
-more than a pull request.
-
-Feature ideas go in
-[Discussions → Ideas](https://github.com/Silo-Server/silo-apple/discussions/categories/ideas),
-not issues.
-
-Pull requests are still welcome from contributors who've had one merged in a
-Silo repository, or when a maintainer asks for one; a feature pull request also
-needs an issue in this repository that a maintainer has labeled `accepted`.
-Other pull requests are closed automatically without review; when a maintainer
-asked for one, they reopen it. [CONTRIBUTING.md](CONTRIBUTING.md) explains what
-makes an issue useful.
-
-## License & Trademarks
-
-Silo Apple is licensed under `AGPL-3.0-or-later` with an additional
-permission under AGPL section 7 allowing distribution through the Apple App
-Store and TestFlight despite those platforms' signing, DRM, and
-redistribution terms. See [LICENSE](LICENSE) and
-[APPSTORE-EXCEPTION.md](APPSTORE-EXCEPTION.md). A second additional
-permission allows combining it with platform SDKs; see
-[PLATFORM-EXCEPTION.md](PLATFORM-EXCEPTION.md).
-
-The **Silo name, logo, and wordmark are trademarks of Silo Media L.L.C.** and
-are **not** covered by the AGPL. You're free to fork and redistribute the code,
-but forks and redistributions must not use the Silo brand as their identity and
-must remove or replace the brand assets. Publishing a Silo-branded app to an app
-store requires written permission. See [TRADEMARK.md](TRADEMARK.md) for what's
-permitted — including referential use like "compatible with Silo."
-
-Media playback is built on [AetherEngine](https://github.com/superuser404notfound/AetherEngine)
-by Vincent Herbst, used under LGPL-3.0 with its Apple Store / DRM exception.
-AetherEngine, FFmpeg, Nuke, fastlane, and other third-party dependencies retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Source is licensed under AGPL-3.0-or-later with additional permissions described in [LICENSE](LICENSE), [APPSTORE-EXCEPTION.md](APPSTORE-EXCEPTION.md), and [PLATFORM-EXCEPTION.md](PLATFORM-EXCEPTION.md). Silo marks remain subject to [TRADEMARK.md](TRADEMARK.md). Required upstream and third-party notices, including AetherEngine attribution, are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
