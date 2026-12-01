@@ -47,3 +47,7 @@ d47d4da37030d03850dd521554fc76846e47b7b0:iosApp/iosApp/Kyro/Settings/KyroAppAppe
 e7b82570cc1f3c1920d74fc17fe50efe874bb5ff:iosApp/Tests/Fixtures/PlaybackV3/native-decision_response.json:generic-api-key:105
 fa3bbe4a447275493391cd4fa3c97ec019e2399d:iosApp/Tests/Fixtures/PlaybackV3/decision_response.json:generic-api-key:95
 fa3bbe4a447275493391cd4fa3c97ec019e2399d:iosApp/Tests/Fixtures/PlaybackV3/subtitle_inventory.json:generic-api-key:73
+Packages/AetherEngine/Tests/AetherEngineTests/EngineTLSHandshakeTests.swift:private-key:351
+Packages/AetherEngine/Tests/AetherEngineTests/CompositionOffsetRepairFirstSeekTests.swift:square-access-token:133
+Packages/AetherEngine/Tests/AetherEngineTests/HLSOriginRelayTests.swift:generic-api-key:35
+Packages/AetherEngine/Tests/AetherEngineTests/LogRedactionTests.swift:generic-api-key:13
