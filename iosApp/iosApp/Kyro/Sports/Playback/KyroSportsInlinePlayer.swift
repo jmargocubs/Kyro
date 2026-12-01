@@ -20,6 +20,8 @@ struct KyroSportsInlinePlayer: View {
     @Binding var isShowingOtherStreams: Bool
 
     @State private var controls = LiveTVControlsVisibility(scheduler: LiveTVTaskScheduler())
+    @State private var isShowingPlayerSettings = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     @State private var orientationCoordinator = PlayerOrientationCoordinator.shared
     /// Build 70: the strip's bottom edge, for Other Streams. Not observed, so measuring it (the
@@ -102,8 +104,10 @@ struct KyroSportsInlinePlayer: View {
         .onChange(of: isShowingOtherStreams) { syncControls() }
         .onAppear {
             orientationCoordinator.watchScreenDidAppear()
+            controls.setAccessibilityPinned(isVoiceOverEnabled)
             syncControls()
         }
+        .onChange(of: isVoiceOverEnabled) { _, enabled in controls.setAccessibilityPinned(enabled) }
         .onChange(of: orientationCoordinator.observedOrientation) { _, orientation in
             if orientation == .landscape { expandForDeviceRotation() }
         }
@@ -192,7 +196,10 @@ struct KyroSportsInlinePlayer: View {
         } trailing: {
             if let aether = (session.engine as? AetherLiveTVEngine)?.engine {
                 LiveTVBasicControlsButton(engine: aether) { presenting in
-                    controls.update(state: session.state, isOverlayPresented: presenting)
+                    isShowingPlayerSettings = presenting
+                    syncControls()
+                    // Build 162: closing settings brings the controls back for a full idle period.
+                    if !presenting { controls.interact() }
                 }
             }
             LiveTVInlineIconButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Full screen",
@@ -431,7 +438,7 @@ struct KyroSportsInlinePlayer: View {
     // MARK: Helpers
 
     private func syncControls() {
-        controls.update(state: session.state, isOverlayPresented: isShowingOtherStreams)
+        controls.update(state: session.state, isOverlayPresented: isShowingOtherStreams || isShowingPlayerSettings)
     }
 }
 

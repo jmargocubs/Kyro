@@ -1,35 +1,5 @@
 import SwiftUI
 
-/// The transport control a Live TV player shows for the session's state. Pause only while there is
-/// something to pause; play only when paused. Connecting and failed show none, so a failure never
-/// looks like active playback. Shared by the full-screen player and both inline players.
-enum LiveTVTransportControl: Equatable {
-    case pause
-    case resume
-
-    init?(state: LiveTVPlaybackState) {
-        switch state {
-        case .playing, .buffering: self = .pause
-        case .paused: self = .resume
-        case .connecting, .failed, .stopped: return nil
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .pause: "pause.fill"
-        case .resume: "play.fill"
-        }
-    }
-
-    var accessibilityLabel: String {
-        switch self {
-        case .pause: "Pause live stream"
-        case .resume: "Resume live stream"
-        }
-    }
-}
-
 /// Sizes shared by the two inline players (the iPhone watch screen and Sports Hub), so their
 /// controls match: small glass circles at the corners and one transport control in the middle,
 /// with nothing written over the picture.

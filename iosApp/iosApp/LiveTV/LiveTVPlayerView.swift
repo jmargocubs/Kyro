@@ -273,6 +273,13 @@ struct LiveTVPlayerView: View {
     @State private var orientationCoordinator = PlayerOrientationCoordinator.shared
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
+    /// Stream facts for the title row (resolution, frame rate); no telemetry polling.
+    @State private var quality = LiveTVWatchQualityMonitor()
+    /// Audio, subtitles and picture settings (or the AirPlay picker) are open.
+    @State private var isShowingPlayerSettings = false
+    /// The latest channel up/down lookup. A newer press cancels it, so only one retune happens.
+    @State private var channelStep: Task<Void, Never>?
     #endif
     /// Fixed when the cover opens: full screen from an inline player is landscape on iPhone.
     @State private var orientation: LiveTVFullScreenOrientation
@@ -343,6 +350,13 @@ struct LiveTVPlayerView: View {
                 .ignoresSafeArea()
                 .onTapGesture { controls.toggle() }
 
+            #if os(iOS)
+            // Build 162: one chrome for Live TV and Sports. Status stays outside it, so connecting,
+            // buffering and failure always show, whatever the controls are doing.
+            fullScreenChrome
+            statusOverlay
+                .allowsHitTesting(session.state == .failed)
+            #else
             VStack(spacing: 0) {
                 HStack {
                     if let onCollapse {
@@ -509,6 +523,7 @@ struct LiveTVPlayerView: View {
                 }
             }
             .foregroundStyle(.white)
+            #endif
         }
         .animation(.easeInOut(duration: 0.2), value: controls.isVisible)
         #if os(iOS)
@@ -532,8 +547,19 @@ struct LiveTVPlayerView: View {
             case .landscapeLocked: orientationCoordinator.activateLiveTVLandscapePlayer()
             case .rotatesFreely: orientationCoordinator.activateLiveTVPlayer()
             }
+            controls.setAccessibilityPinned(isVoiceOverEnabled)
             #endif
+            // Build 162: this cover usually opens over a stream that is already playing (expanded
+            // from the watch screen or Sports Hub). No state change follows, so read it now or the
+            // controls never hide and a tap does nothing.
+            syncControls()
         }
+        #if os(iOS)
+        .onChange(of: isVoiceOverEnabled) { _, enabled in controls.setAccessibilityPinned(enabled) }
+        .task(id: qualityKey) {
+            quality.attach(to: (session.engine as? AetherLiveTVEngine)?.engine, channelID: channel.id)
+        }
+        #endif
         .onChange(of: channel) { oldValue, newValue in
             guard oldValue.id != newValue.id else { return }
             controls.channelChanged()
@@ -587,6 +613,10 @@ struct LiveTVPlayerView: View {
         .onChange(of: isShowingOtherStreams) { syncControls() }
         .onDisappear {
             controls.cancel()
+            #if os(iOS)
+            channelStep?.cancel()
+            channelStep = nil
+            #endif
             // Close stops the session itself; this only catches the cover being taken down some
             // other way. A cover closed for Picture in Picture leaves the stream playing in the
             // window, and one collapsed into Sports Hub's inline player leaves it playing there.
@@ -628,8 +658,182 @@ struct LiveTVPlayerView: View {
     }
 
     private func syncControls() {
-        controls.update(state: session.state, isOverlayPresented: isShowingChannelPicker || isShowingOtherStreams)
+        #if os(iOS)
+        let settingsOpen = isShowingPlayerSettings
+        #else
+        let settingsOpen = false
+        #endif
+        controls.update(state: session.state,
+                        isOverlayPresented: isShowingChannelPicker || isShowingOtherStreams || settingsOpen)
     }
+
+    #if os(iOS)
+    // MARK: Build 162 chrome
+
+    private var qualityKey: String {
+        let engineID = (session.engine as? AetherLiveTVEngine).map { ObjectIdentifier($0.engine) }
+        return "\(channel.id):\(engineID.map(String.init(describing:)) ?? "none")"
+    }
+
+    private var chromeLayout: LiveTVPlayerChromeLayout {
+        let context: LiveTVPlayerChromeLayout.Context
+        if let sports = service?.sportsPlayback, sports.phase == .presented, let event = sports.context {
+            context = .sports(streamCount: event.alternatives.count + event.broadcasters.count)
+        } else {
+            context = .liveTV
+        }
+        return LiveTVPlayerChromeLayout(
+            context: context, state: session.state, canStepChannels: service != nil,
+            supportsPictureInPicture: pictureInPicture.isSupported && pictureInPicture.hasSource,
+            showsRotate: orientation.showsRotateControl)
+    }
+
+    /// The event for Sports; the channel for Live TV.
+    private var chromeTitle: String {
+        if let sports = service?.sportsPlayback, sports.phase == .presented, let event = sports.context {
+            return event.game.inlineMatchupTitle
+        }
+        return LiveTVChannel.displayName(channel.name)
+    }
+
+    /// The stream for Sports; what is on now for Live TV. A provider's placeholder listing
+    /// ("No EVENT Today") is not shown as a programme.
+    private var chromeSubtitle: String? {
+        if let sports = service?.sportsPlayback, sports.phase == .presented, sports.context != nil {
+            return LiveTVChannel.displayName(channel.name)
+        }
+        guard let service, !service.isGuideStale,
+              let current = service.programPair(for: channel).current,
+              !LiveTVEventChannel.isPlaceholderTitle(current.title) else { return nil }
+        return current.title
+    }
+
+    private var fullScreenChrome: some View {
+        let layout = chromeLayout
+        return LiveTVFullScreenChrome(
+            title: chromeTitle, subtitle: chromeSubtitle, badges: quality.badges,
+            isVisible: controls.isVisible,
+            transport: LiveTVTransportControl(state: session.state),
+            showsChannelStep: layout.showsChannelStep,
+            onTransport: {
+                controls.interact()
+                session.togglePlayback()
+            },
+            onStep: stepChannel
+        ) {
+            leadingChromeButton
+        } topTrailing: {
+            if let aether = (session.engine as? AetherLiveTVEngine)?.engine {
+                LiveTVBasicControlsButton(engine: aether) { presenting in
+                    isShowingPlayerSettings = presenting
+                    syncControls()
+                    // Closing settings brings the controls back for a full idle period.
+                    if !presenting { controls.interact() }
+                }
+            }
+        } bottom: { isCompact in
+            ForEach(layout.bottomActions, id: \.self) { action in
+                bottomAction(action, isCompact: isCompact)
+            }
+        }
+    }
+
+    /// Back to the watch screen or Sports Hub, or Stop for a bare player. Unchanged actions and
+    /// identifiers from Build 161.
+    @ViewBuilder
+    private var leadingChromeButton: some View {
+        if let onCollapse {
+            Button {
+                controls.cancel()
+                orientationCoordinator.manualInlineCollapseRequested()
+                orientationCoordinator.deactivatePlayer()
+                onCollapse()
+            } label: {
+                LiveTVPlayerCircle(symbol: "chevron.down")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Exit Full Screen")
+            .accessibilityHint("Returns to the channel details and guide; the channel keeps playing")
+            .accessibilityIdentifier("liveTVWatchCollapsePlayer")
+        } else if let service, service.presentation.canCollapseToInline {
+            Button {
+                controls.cancel()
+                orientationCoordinator.manualInlineCollapseRequested()
+                orientationCoordinator.deactivatePlayer()
+                LiveTVCoverTransition.immediate { service.presentation.collapseToInline() }
+            } label: {
+                LiveTVPlayerCircle(symbol: "chevron.down")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to Sports")
+            .accessibilityHint("Keeps the game playing above the Sports Hub")
+            .accessibilityIdentifier("kyroSportsCollapsePlayer")
+        } else {
+            Button {
+                controls.cancel()
+                session.stop()
+                orientationCoordinator.deactivatePlayer()
+                dismiss()
+            } label: {
+                LiveTVPlayerCircle(symbol: "xmark")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Stop Live TV")
+            .accessibilityIdentifier("liveTVPlayerStop")
+        }
+    }
+
+    @ViewBuilder
+    private func bottomAction(_ action: LiveTVPlayerChromeLayout.BottomAction, isCompact: Bool) -> some View {
+        switch action {
+        case .otherStreams:
+            LiveTVPlayerActionPill(title: "Other Streams", symbol: "sportscourt",
+                                   identifier: "kyroSportsOtherStreamsButton", isCompact: isCompact) {
+                controls.interact()
+                isShowingOtherStreams = true
+            }
+        case .channels:
+            LiveTVPlayerActionPill(title: "Channels", symbol: "list.bullet",
+                                   identifier: "liveTVPlayerChannels", isCompact: isCompact) {
+                controls.interact()
+                isShowingChannelPicker = true
+            }
+            .accessibilityHint("Switch channel")
+        case .pictureInPicture:
+            LiveTVPlayerActionPill(title: pictureInPicture.isActive ? "Exit Picture in Picture" : "Picture in Picture",
+                                   symbol: pictureInPicture.isActive ? "pip.exit" : "pip.enter",
+                                   identifier: "liveTVPlayerPictureInPicture", isCompact: isCompact) {
+                controls.interact()
+                pictureInPicture.toggle()
+            }
+            .disabled(!pictureInPicture.isPossible && !pictureInPicture.isActive)
+        case .rotate:
+            let isLandscape = orientationCoordinator.observedOrientation == .landscape
+            LiveTVPlayerActionPill(title: isLandscape ? "Portrait" : "Landscape",
+                                   symbol: isLandscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
+                                   identifier: "liveTVPlayerRotate", isCompact: isCompact) {
+                controls.interact()
+                orientationCoordinator.toggleLiveTVOrientation()
+            }
+            .accessibilityHint("Changes Live TV orientation without stopping playback")
+        }
+    }
+
+    /// Channel up/down within the playing channel's category. Rapid presses cancel the previous
+    /// lookup before it can retune, so the session only ever connects to the last choice.
+    private func stepChannel(_ step: Int) {
+        guard let service else { return }
+        controls.interact()
+        channelStep?.cancel()
+        let from = channel
+        channelStep = Task { @MainActor in
+            guard let next = await LiveTVChannelStepper.adjacent(to: from, step: step, source: service),
+                  !Task.isCancelled, channel.id == from.id else { return }
+            guard service.playFromPlayerPicker(next) else { return }
+            channel = next
+        }
+    }
+    #endif
 
     private var shouldStopOnDisappear: Bool {
         guard let service else { return true }
