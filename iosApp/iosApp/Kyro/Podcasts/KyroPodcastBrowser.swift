@@ -538,14 +538,13 @@ struct KyroPodcastShowView: View {
         } message: {
             Text("Choose where listening starts. Only New Episodes treats existing episodes as caught up, for shows you already follow elsewhere.")
         }
-        .confirmationDialog(pendingShowMark.map(KyroPodcastListeningStatusMenu.confirmTitle) ?? "",
+        .kyroPopupConfirmation(pendingShowMark.map(KyroPodcastListeningStatusMenu.confirmTitle) ?? "",
                             isPresented: Binding(get: { pendingShowMark != nil }, set: { if !$0 { pendingShowMark = nil } }),
-                            titleVisibility: .visible) {
+                            message: pendingShowMark.map(KyroPodcastListeningStatusMenu.confirmMessage),
+                            confirm: pendingShowMark.map(KyroPodcastListeningStatusMenu.confirmTitle) ?? "") {
             if let source = pendingShowMark {
-                Button(KyroPodcastListeningStatusMenu.confirmTitle(source)) { library.markShow(show, source: source) }
+                library.markShow(show, source: source)
             }
-        } message: {
-            Text(pendingShowMark.map(KyroPodcastListeningStatusMenu.confirmMessage) ?? "")
         }
         .task {
             if !appliedSavedSort {

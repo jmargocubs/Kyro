@@ -326,21 +326,43 @@ struct KyroPodcastListeningStatusMenu: View {
     @Binding var beforeDate: Bool
     @Binding var selecting: Bool
     @Binding var selection: Set<String>
+    @State private var isPresented = false
+    @State private var afterDismiss: (() -> Void)?
 
     var body: some View {
-        Menu {
-            Button("Select Episodes", systemImage: "checkmark.circle") { selection = []; selecting = true }
-            Divider()
-            Button("Mark All as Played", systemImage: "checkmark.circle.fill") { pending = .played }
-            Button("Mark All as Caught Up", systemImage: "arrow.uturn.forward.circle") { pending = .caughtUp }
-            Button("Mark All as Unplayed", systemImage: "circle") { pending = .unplayed }
-            Button("Mark Episodes Before a Date…", systemImage: "calendar") { beforeDate = true }
+        Button {
+            isPresented = true
         } label: {
             Image(systemName: "checklist").font(.body.weight(.semibold)).foregroundStyle(.white)
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(KyroPodcastPalette.chip))
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Listening Status")
+        .popover(isPresented: $isPresented) {
+            KyroPopupOptions {
+                option("Select Episodes", icon: "checkmark.circle") { selection = []; selecting = true }
+                Divider()
+                option(Self.confirmTitle(.played), icon: "checkmark.circle.fill") { pending = .played }
+                option(Self.confirmTitle(.caughtUp), icon: "arrow.uturn.forward.circle") { pending = .caughtUp }
+                option(Self.confirmTitle(.unplayed), icon: "circle") { pending = .unplayed }
+                option("Mark Episodes Before a Date…", icon: "calendar") { beforeDate = true }
+            }
+            .onDisappear {
+                let action = afterDismiss
+                afterDismiss = nil
+                action?()
+            }
+        }
+    }
+
+    private func option(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            afterDismiss = action
+            isPresented = false
+        } label: {
+            KyroPopupOptionLabel(title: title, icon: icon)
+        }
     }
 
     static func confirmTitle(_ source: PodcastMarkSource) -> String {
@@ -481,13 +503,11 @@ struct KyroPodcastCatchUpAllRow: View {
     var body: some View {
         Button("Mark All Podcasts as Caught Up", systemImage: "arrow.uturn.forward.circle") { confirming = true }
             .disabled(library.shows.isEmpty)
-            .confirmationDialog("Mark All Podcasts as Caught Up?", isPresented: $confirming, titleVisibility: .visible) {
-                Button("Mark \(library.shows.count) \(library.shows.count == 1 ? "Podcast" : "Podcasts") Caught Up") {
-                    library.markShows(library.shows, source: .caughtUp)
-                    KyroPodcastPlaylists.shared.markSeen(library.shows.map(\.id))
-                }
-            } message: {
-                Text("Every existing episode in every followed show stops counting as new or unplayed. In-progress episodes keep their place. Listening history and statistics are unchanged. Use Mark All as Unplayed on a show to undo.")
+            .kyroPopupConfirmation("Mark All Podcasts as Caught Up?", isPresented: $confirming,
+                message: "Every existing episode in every followed show stops counting as new or unplayed. In-progress episodes keep their place. Listening history and statistics are unchanged. Use Mark All as Unplayed on a show to undo.",
+                confirm: "Mark \(library.shows.count) \(library.shows.count == 1 ? "Podcast" : "Podcasts") Caught Up") {
+                library.markShows(library.shows, source: .caughtUp)
+                KyroPodcastPlaylists.shared.markSeen(library.shows.map(\.id))
             }
     }
 }

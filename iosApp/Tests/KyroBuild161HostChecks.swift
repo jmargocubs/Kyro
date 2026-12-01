@@ -453,7 +453,15 @@ enum KyroBuild161HostChecks {
         let settings = try source("KyroPodcastSettingsHub")
         check(settings.contains("KyroPodcastCatchUpAllRow()"), "Settings has Mark All Podcasts as Caught Up")
         let status = try source("KyroPodcastListeningStatus")
-        check(status.contains("confirmationDialog(\"Mark All Podcasts as Caught Up?\""), "and it is confirmation-gated")
+        check(status.contains("kyroPopupConfirmation(\"Mark All Podcasts as Caught Up?\""), "and it is confirmation-gated")
+        check(status.contains(".popover(isPresented: $isPresented)") && status.contains("KyroPopupOptions")
+              && status.contains("action?()"), "listening actions use the readable popup and run after dismissal")
+        let popup = try String(contentsOfFile: "iosApp/iosApp/DesignSystem/SiloGlass.swift", encoding: .utf8)
+        check(popup.contains("surface.opacity(reduceTransparency ? 1 : 0.97)")
+              && popup.contains("@Environment(\\.accessibilityReduceTransparency)"),
+              "popup fill is near opaque or fully opaque with Reduce Transparency")
+        check(popup.contains("Button(\"Cancel\", role: .cancel) { dismiss() }")
+              && popup.contains("Button(role: role)"), "cancel and destructive semantics are preserved")
         let library = try source("KyroPodcastLibrary")
         check(!library.contains("PodcastActivityStore"), "the library never writes listening statistics")
         check(try source("KyroPodcastListening").contains("cleared: kind == .markedPlayed || kind == .caughtUp"),

@@ -287,11 +287,9 @@ struct KyroRadioStatisticsSettingsSection: View {
             Text("Radio activity stays on this device and is not backed up. A reset does not change Podcast statistics, favorites, collections, or listening history.")
         }
         .kyroSettingsRowSurface()
-        .confirmationDialog("Reset Radio statistics?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Reset Radio Statistics", role: .destructive, action: reset)
-        } message: {
-            Text("This permanently removes your measured Radio listening time and rankings.")
-        }
+        .kyroPopupConfirmation("Reset Radio statistics?", isPresented: $confirming,
+            message: "This permanently removes your measured Radio listening time and rankings.",
+            confirm: "Reset Radio Statistics", role: .destructive, action: reset)
         .alert("Couldn’t Reset Radio Statistics", isPresented: $failed) {
             Button("OK", role: .cancel) { }
         }
