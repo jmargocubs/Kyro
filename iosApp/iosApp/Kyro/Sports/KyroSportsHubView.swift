@@ -753,7 +753,15 @@ struct KyroSportsStreamDiscovery: Identifiable {
         if result.choiceDidNotPlay {
             return "The stream you chose didn't start. Choose another or search your channels."
         }
-        let tried = result.attemptStatuses.values.filter { $0 == .failed }.count
+        let failedIDs = result.attemptStatuses.filter { $0.value == .failed }.map(\.key)
+        let tried = failedIDs.count
+        // Build 162: every tried stream was answered "not found" by the provider. Say what that
+        // means instead of a generic failure (Villanova at Temple, Build 161 device session).
+        if tried > 0, failedIDs.allSatisfy(result.unavailableAtSourceIDs.contains) {
+            return tried == 1
+                ? "Your provider isn't serving the matched event channel right now. Event channels often go live close to the start. Choose another or search your channels."
+                : "Your provider isn't serving the \(tried) matched event channels right now. Event channels often go live close to the start. Choose another or search your channels."
+        }
         if tried > 0 {
             return tried == 1
                 ? "The best stream for this game didn't start. Choose another or search your channels."
@@ -814,7 +822,8 @@ private struct KyroSportsStreamMatchSheet: View {
                             matches: result.matches, overflow: result.overflowMatches,
                             broadcasters: result.possibleBroadcasters,
                             status: { result.attemptStatuses[$0] ?? .untested }, currentChannelID: nil,
-                            currentProgrammes: currentProgrammes),
+                            currentProgrammes: currentProgrammes,
+                            unavailableAtSource: result.unavailableAtSourceIDs),
                         select: { channelID in
                             if let match = (result.matches + result.overflowMatches + result.possibleBroadcasters)
                                 .first(where: { $0.channel.id == channelID }) { choose(match) }

@@ -35,13 +35,15 @@ struct KyroSportsStreamRowModel: Identifiable, Equatable {
     /// One short reason, instead of the matcher's scoring notes.
     let evidence: String
     let isCurrent: Bool
+    /// Build 162: it did not play because the provider answered "not found" for it.
+    var isUnavailableAtSource = false
 
     var statusLabel: String {
         switch status {
         case .nowPlaying: "Now playing"
         case .connecting: "Connecting"
         case .played: "Played"
-        case .didNotPlay: "Didn't play"
+        case .didNotPlay: isUnavailableAtSource ? "Not live at provider" : "Didn't play"
         case .eventMatch: "Event match"
         case .possibleMatch: "Possible"
         case .fromSearch: "From search"
@@ -190,14 +192,18 @@ struct KyroSportsStreamSection: Identifiable, Equatable {
         broadcasters: [KyroSportsStreamMatch],
         status: (String) -> KyroSportsStreamStatus,
         currentChannelID: String?,
-        currentProgrammes: [String: EPGProgram] = [:]
+        currentProgrammes: [String: EPGProgram] = [:],
+        unavailableAtSource: Set<String> = []
     ) -> [KyroSportsStreamSection] {
         var seen = Set<String>()
         func row(_ match: KyroSportsStreamMatch) -> KyroSportsStreamRowModel? {
             guard seen.insert(match.channel.id).inserted else { return nil }
-            return KyroSportsStreamRowModel(match: match, status: status(match.channel.id),
-                                            isCurrent: match.channel.id == currentChannelID,
-                                            currentProgramme: currentProgrammes[match.channel.id])
+            var model = KyroSportsStreamRowModel(match: match, status: status(match.channel.id),
+                                                 isCurrent: match.channel.id == currentChannelID,
+                                                 currentProgramme: currentProgrammes[match.channel.id])
+            model.isUnavailableAtSource = model.status == .didNotPlay
+                && unavailableAtSource.contains(match.channel.id)
+            return model
         }
         let strong = matches.filter { $0.isAutoPlayEligible && $0.source != .manual }.compactMap(row)
         let possible = matches.filter { !$0.isAutoPlayEligible || $0.source == .manual }.compactMap(row)

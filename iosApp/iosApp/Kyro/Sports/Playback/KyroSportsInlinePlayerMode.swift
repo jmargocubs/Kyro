@@ -187,14 +187,6 @@ struct KyroSportsInlineStrip: Equatable {
     }
 }
 
-extension KyroSportsGame {
-    /// "Spartans at Wolverines", or "Sinner vs Alcaraz" for tennis.
-    var inlineMatchupTitle: String {
-        let joiner = league == .atp || league == .wta ? "vs" : "at"
-        return "\(away.team.nickname) \(joiner) \(home.team.nickname)"
-    }
-}
-
 extension LiveTVChannel {
     /// A catalog name with runs of whitespace collapsed, for one-line display.
     static func displayName(_ name: String) -> String {

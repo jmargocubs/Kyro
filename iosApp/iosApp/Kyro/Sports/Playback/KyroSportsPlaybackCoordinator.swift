@@ -12,6 +12,8 @@ protocol KyroSportsPlaybackDriving: AnyObject {
     /// The session failed for a reason another channel cannot fix (another app video owns
     /// Picture in Picture). Trying more streams would only fail the same way.
     var sportsPlaybackFailureIsTerminal: Bool { get }
+    /// Build 162: the session failed because the provider answered "not found" for the stream.
+    var sportsPlaybackFailureIsUnavailableAtSource: Bool { get }
     /// Revalidates the channel against the current catalog. Nil when it is gone or unplayable.
     func sportsResolve(_ channel: LiveTVChannel) -> LiveTVChannel?
     /// Starts or retunes the session without presenting the player.
@@ -22,6 +24,22 @@ protocol KyroSportsPlaybackDriving: AnyObject {
     /// Retunes the presented player through its own channel-switch route.
     func sportsRetunePresentedPlayer(_ channel: LiveTVChannel) -> Bool
     func sportsStopPlayback()
+}
+
+extension KyroSportsPlaybackDriving {
+    var sportsPlaybackFailureIsUnavailableAtSource: Bool { false }
+}
+
+/// Build 162: reads the session's privacy-safe failure token ("sourceRefused 404"). Not found
+/// and gone mean the provider is not serving that stream now; every other refusal (account,
+/// connection limits) stays an ordinary failure.
+enum KyroSportsSourceFailure {
+    static func isUnavailableAtSource(detail: String?) -> Bool {
+        guard let detail else { return false }
+        let parts = detail.split(separator: " ")
+        guard parts.count == 2, parts[0] == "sourceRefused" else { return false }
+        return parts[1] == "404" || parts[1] == "410"
+    }
 }
 
 /// A stream's standing for the selected event.
@@ -46,6 +64,8 @@ struct KyroSportsPlaybackContext: Equatable, Sendable {
     /// Listed-broadcaster channels with no event evidence. Offered, never tried automatically.
     let broadcasters: [KyroSportsStreamMatch]
     private(set) var statuses: [String: KyroSportsStreamStatus] = [:]
+    /// Failed streams the provider reported as not found. Cleared when one later plays.
+    private(set) var unavailableAtSource: Set<String> = []
     var currentChannelID: String?
 
     init(game: KyroSportsGame, alternatives: [KyroSportsStreamMatch], overflow: [KyroSportsStreamMatch] = [],
@@ -63,6 +83,12 @@ struct KyroSportsPlaybackContext: Equatable, Sendable {
 
     mutating func setStatus(_ status: KyroSportsStreamStatus, for channelID: String) {
         statuses[channelID] = status
+        if status != .failed { unavailableAtSource.remove(channelID) }
+    }
+
+    mutating func markFailed(_ channelID: String, unavailableAtSource isUnavailable: Bool) {
+        statuses[channelID] = .failed
+        if isUnavailable { unavailableAtSource.insert(channelID) } else { unavailableAtSource.remove(channelID) }
     }
 
     /// Adds a channel picked from channel search so it stays listed after a switch.
@@ -264,7 +290,9 @@ final class KyroSportsPlaybackCoordinator {
             context.setStatus(.verified, for: channelID)
             if switchingChannelID == channelID { switchingChannelID = nil }
         case .failed:
-            if context.match(for: channelID) != nil { context.setStatus(.failed, for: channelID) }
+            if context.match(for: channelID) != nil {
+                context.markFailed(channelID, unavailableAtSource: driver.sportsPlaybackFailureIsUnavailableAtSource)
+            }
             if switchingChannelID == channelID { switchingChannelID = nil }
         case .connecting, .buffering:
             if switchingChannelID == channelID { context.setStatus(.connecting, for: channelID) }
@@ -361,7 +389,10 @@ final class KyroSportsPlaybackCoordinator {
     }
 
     private func attemptFailed(_ channelID: String) {
-        context?.setStatus(.failed, for: channelID)
+        // A timeout reaches here with the session still connecting: not a provider answer.
+        let isUnavailable = driver?.sportsPlaybackState == .failed
+            && driver?.sportsPlaybackFailureIsUnavailableAtSource == true
+        context?.markFailed(channelID, unavailableAtSource: isUnavailable)
         attemptChannelID = nil
         tryNext()
     }
@@ -406,6 +437,7 @@ final class KyroSportsPlaybackCoordinator {
         let channelIDs = (result.matches + result.overflowMatches + result.possibleBroadcasters + context.alternatives).map(\.channel.id)
         result.attemptStatuses = Dictionary(channelIDs.map { ($0, context.status(of: $0)) },
                                             uniquingKeysWith: { first, _ in first })
+        result.unavailableAtSourceIDs = context.unavailableAtSource
         result.choiceDidNotPlay = chosenChannelID.map { context.status(of: $0) == .failed } ?? false
         return result
     }
