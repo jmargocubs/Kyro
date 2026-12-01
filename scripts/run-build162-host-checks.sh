@@ -9,8 +9,8 @@ cd "$(dirname "$0")/.."
 OUTPUT="$(mktemp -d /private/tmp/kyro-build162-checks.XXXXXX)"
 LIVE=iosApp/iosApp/LiveTV
 SPORTS=iosApp/iosApp/Kyro/Sports
-# Build 161's paged model, compiled as the "before" for measurements.
-git show HEAD:iosApp/iosApp/LiveTV/LiveTVPagedChannelModel.swift \
+# Build 161's paged model (the commit before Build 162), compiled as the "before" for measurements.
+git show 15509618^:iosApp/iosApp/LiveTV/LiveTVPagedChannelModel.swift \
   | sed -e 's/^#if os(iOS)$/#if true/' \
         -e 's/final class LiveTVPagedChannelModel/final class LegacyLiveTVPagedChannelModel/' \
         -e 's/service: LiveTVService/service: any LiveTVChannelPageSource/g' \
