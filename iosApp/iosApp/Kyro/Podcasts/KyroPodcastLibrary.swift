@@ -686,6 +686,13 @@ final class KyroPodcastLibrary {
     /// Played, completed or caught up, by playback or by hand.
     func isDone(_ entry: PodcastEntry) -> Bool { listeningKind(entry, isNew: false).isDone }
 
+    /// Automatic download cleanup removes finished or marked-played episodes,
+    /// never caught-up or in-progress ones: catching up must not delete files.
+    func allowsAutomaticCleanup(_ entry: PodcastEntry) -> Bool {
+        let kind = listeningKind(entry, isNew: false)
+        return kind == .completed || kind == .markedPlayed
+    }
+
     /// Selected episodes. Played and Unplayed also update the played flag the
     /// player and backup read; nothing touches listening time or history.
     /// In-progress positions are kept unless `resetPositions` is set.
@@ -787,8 +794,18 @@ final class KyroPodcastLibrary {
         if let data = try? JSONEncoder().encode(listening) { defaults.set(data, forKey: Self.listeningKey) }
         #if os(iOS)
         KyroWidgetPublisher.shared.invalidate()
+        // Download eligibility follows status changes; one pass per burst.
+        listeningCleanup?.cancel()
+        listeningCleanup = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            KyroPodcastAutoDownloads.shared.cleanUp()
+        }
         #endif
     }
+    #if os(iOS)
+    @ObservationIgnored private var listeningCleanup: Task<Void, Never>?
+    #endif
 
     #if KYRO_PODCAST_HOST_TESTS
     func flushProgressWrites() async { await progressWriter.flush() }
