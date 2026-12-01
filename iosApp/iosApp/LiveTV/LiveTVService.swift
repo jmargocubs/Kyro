@@ -2240,3 +2240,8 @@ extension LiveTVService {
     }
 }
 #endif
+
+#if os(iOS)
+/// Build 162: the paged channel lists read the catalog through this narrow interface.
+extension LiveTVService: LiveTVChannelPageSource {}
+#endif

@@ -76,6 +76,12 @@ final class LiveTVBrowseModel {
     // MARK: Saved browser positions
 
     @ObservationIgnored private var browsingContextToRestore: LiveTVBrowsingContext?
+    /// The saved position a restore task is applying, so a second `updateSearch` does not start
+    /// another one for the same context.
+    @ObservationIgnored private var restoringContext: LiveTVBrowsingContext?
+    /// The catalog revision `catalogDidChange` last handled. Home and the pushed browser both
+    /// report a change; only the first may act.
+    @ObservationIgnored private var handledCatalogRevision: Int?
     @ObservationIgnored private var restoredContextProviderID: UUID?
     /// Per-provider browser snapshots. `LiveTVView` mirrors this into its scene storage.
     private(set) var savedBrowsingContexts = ""
@@ -119,9 +125,29 @@ final class LiveTVBrowseModel {
                                               channelCount: service.selectedChannelCount)
     }
 
+    /// Build 162: whether the paged rows answer the browser's current filters. The title, the
+    /// category picker and the rows all follow `selectedCategory`; rows that belong to another
+    /// query are never drawn under them.
+    var browserShowsCurrentResults: Bool {
+        #if os(iOS)
+        pagedChannels.isShowingResults(providerID: service.selectedProviderID,
+                                       catalogRevision: service.channelCatalogRevision,
+                                       category: selectedCategory, favoritesOnly: favoritesOnly)
+        #else
+        true
+        #endif
+    }
+
+    /// Everything a browser query depends on. The visible browser screen reloads whenever it
+    /// changes, so a filter changed there never depends on Home (beneath the pushed route) to run.
+    var browserQueryKey: String {
+        let favorites = favoritesOnly ? service.favoriteChannelIDs.hashValue : 0
+        return "\(browserListIdentity)|\(service.channelCatalogRevision)|\(favorites)"
+    }
+
     var browserResultCount: Int {
         #if os(iOS)
-        pagedChannels.resultCount
+        browserShowsCurrentResults ? pagedChannels.resultCount : 0
         #else
         searchModel.resultCount
         #endif
@@ -129,7 +155,7 @@ final class LiveTVBrowseModel {
 
     var browserIsSearching: Bool {
         #if os(iOS)
-        pagedChannels.isLoading
+        pagedChannels.isLoading || !browserShowsCurrentResults
         #else
         searchModel.isSearching
         #endif
@@ -138,6 +164,7 @@ final class LiveTVBrowseModel {
     var browserSections: [LiveTVChannelBrowserSection] {
         #if os(iOS)
         var result: [LiveTVChannelBrowserSection] = []
+        guard browserShowsCurrentResults else { return result }
         for channel in pagedChannels.channels {
             if result.last?.category == channel.category {
                 result[result.count - 1].channels.append(channel)
@@ -157,7 +184,7 @@ final class LiveTVBrowseModel {
 
     var browserMatches: [LiveTVChannel] {
         #if os(iOS)
-        pagedChannels.channels
+        browserShowsCurrentResults ? pagedChannels.channels : []
         #else
         searchModel.matches
         #endif
@@ -301,6 +328,8 @@ final class LiveTVBrowseModel {
     // MARK: Service changes (observed by LiveTVView, as in Build 80)
 
     func catalogDidChange() {
+        guard handledCatalogRevision != service.channelCatalogRevision else { return }
+        handledCatalogRevision = service.channelCatalogRevision
         if browserOpenedFromCategories, let selectedCategory,
            let providerID = service.selectedProviderID, service.hasCatalog(for: providerID),
            !service.categories.contains(selectedCategory) {
@@ -332,14 +361,18 @@ final class LiveTVBrowseModel {
         let filters = LiveTVCategoryNavigation.browserFilters(for: choice)
         let changed = filters.category != selectedCategory || filters.favoritesOnly != favoritesOnly
         if changed {
-            // Clear before `selectedCategory` changes: LiveTVView's onChange calls updateSearch,
-            // which must not re-apply a prior category's pending scroll restore.
+            // Clear before `selectedCategory` changes: updateSearch must not re-apply a prior
+            // category's pending scroll restore.
             browsingContextToRestore = nil
             resetBrowserListPosition()
         }
         selectedCategory = filters.category
         favoritesOnly = filters.favoritesOnly
         isShowingBrowserCategories = false
+        // Build 162: the browser is pushed over Home, and Home's onChange does not run while it is
+        // covered. Before this call the title changed and the rows stayed on the old category
+        // (device recording, 3:44 and 4:08). Reload here; the screen's task backs it up.
+        updateSearch()
     }
 
     func rememberBrowserCategoryPosition(_ position: LiveTVGuideCategoryPickerID?) {
@@ -385,8 +418,11 @@ final class LiveTVBrowseModel {
         #endif
         guard let context = browsingContextToRestore,
               context.providerID == service.selectedProviderID,
-              let providerID = service.selectedProviderID else { return }
+              let providerID = service.selectedProviderID,
+              restoringContext != context else { return }
+        restoringContext = context
         Task { @MainActor in
+            defer { if restoringContext == context { restoringContext = nil } }
             #if os(iOS)
             await pagedChannels.waitForCurrentQuery()
             if let channelID = context.channelID {
@@ -662,13 +698,19 @@ struct LiveTVChannelBrowserScreen: View {
             }
     }
 
-    @ViewBuilder
     private var browserPage: some View {
-        if browse.favoritesOnly && browse.searchText.isEmpty {
-            favoritesList
-        } else {
-            browserList
+        Group {
+            if browse.favoritesOnly && browse.searchText.isEmpty {
+                favoritesList
+            } else {
+                browserList
+            }
         }
+        // Build 162: the screen on top owns its query. Search, category, Favorites and a catalog
+        // refresh reload here, so nothing depends on Home's handlers while Home is covered.
+        // Repeating an unchanged query is a no-op in the paged model.
+        .task(id: browse.browserQueryKey) { browse.updateSearch() }
+        .onChange(of: service.channelCatalogRevision) { browse.catalogDidChange() }
     }
 
     private var browserList: some View {
