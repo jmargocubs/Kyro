@@ -96,6 +96,10 @@ struct KyroSportsStreamMatchResult: Equatable, Sendable {
     var diagnostics = KyroSportsStreamMatchDiagnostics()
     /// Filled after automatic playback ran: which streams were tried and how they did.
     var attemptStatuses: [String: KyroSportsStreamStatus] = [:]
+    /// Build 162: failed streams the provider answered with "not found" (HTTP 404/410). The
+    /// stream address exists in the catalog but is not being served now, which is how inactive
+    /// event channels fail. A subset of the `.failed` entries in `attemptStatuses`.
+    var unavailableAtSourceIDs: Set<String> = []
     /// The stream the viewer picked on the discovery screen did not play, so the screen can say
     /// so instead of describing an automatic "best stream" attempt.
     var choiceDidNotPlay = false

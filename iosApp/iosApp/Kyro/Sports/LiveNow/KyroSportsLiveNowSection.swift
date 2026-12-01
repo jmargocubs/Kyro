@@ -187,7 +187,8 @@ struct KyroSportsLiveNowCard: View {
             return side.team.nickname.split(separator: " ").last.map(String.init) ?? side.team.nickname
         }
         if isWide { return KyroSportsMatchupArtwork.columnName(for: side) }
-        return side.team.nickname
+        // Build 162: schools for college teams; a narrow card truncates rather than guesses.
+        return KyroSportsMatchupArtwork.readableName(for: side.team)
     }
 
     /// Tennis has no running score: each player's games per set, e.g. `6 3 2`.

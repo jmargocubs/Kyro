@@ -34,18 +34,32 @@ struct LiveTVHomeSections: Equatable, Sendable {
     }
 
     /// `recents` is newest first. History order is kept as-is; the rails only split it.
-    init(recents: [LiveTVChannel], favorites: [LiveTVChannel], isPlayable: (LiveTVChannel) -> Bool) {
+    ///
+    /// Build 162: an event channel whose name dates an event that is over (two or more calendar
+    /// days ago) is history, not something to continue. It moves to Recently Watched, in its
+    /// history position, and stays out of the hero. Undated channels and today's events are kept.
+    init(recents: [LiveTVChannel], favorites: [LiveTVChannel], isPlayable: (LiveTVChannel) -> Bool,
+         now: Date = Date()) {
         let recentRail = LiveTVHomeSelection.recents(from: recents)
-        let split = min(Self.continueWatchingLimit, recentRail.count)
+        let isOver = { (channel: LiveTVChannel) in LiveTVEventChannel.isPastEvent(name: channel.name, now: now) }
+        var continuing: [LiveTVChannel] = []
+        var history: [LiveTVChannel] = []
+        for channel in recentRail {
+            if continuing.count < Self.continueWatchingLimit, !isOver(channel) {
+                continuing.append(channel)
+            } else {
+                history.append(channel)
+            }
+        }
         var seen = Set<String>()
         var featured: [LiveTVHomeCard] = []
         for channel in recentRail + favorites where featured.count < Self.featuredLimit {
-            guard seen.insert(channel.id).inserted, isPlayable(channel) else { continue }
+            guard seen.insert(channel.id).inserted, isPlayable(channel), !isOver(channel) else { continue }
             featured.append(LiveTVHomeCard(channel: channel))
         }
         self.init(featured: featured,
-                  continueWatching: recentRail[..<split].map { LiveTVHomeCard(channel: $0) },
-                  recentlyWatched: recentRail[split...].map { LiveTVHomeCard(channel: $0) },
+                  continueWatching: continuing.map { LiveTVHomeCard(channel: $0) },
+                  recentlyWatched: history.map { LiveTVHomeCard(channel: $0) },
                   lineup: LiveTVHomeSelection.lineup(from: favorites).map { LiveTVHomeCard(channel: $0) })
     }
 }

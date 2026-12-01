@@ -36,7 +36,8 @@ struct KyroSportsOtherStreamsSheet: View {
                             matches: context.alternatives, overflow: context.overflow,
                             broadcasters: context.broadcasters,
                             status: { context.status(of: $0) }, currentChannelID: context.currentChannelID,
-                            currentProgrammes: currentProgrammes)),
+                            currentProgrammes: currentProgrammes,
+                            unavailableAtSource: context.unavailableAtSource)),
                         showsEvidence: false,
                         select: { channelID in
                             if let match = context.match(for: channelID) { select(match) }

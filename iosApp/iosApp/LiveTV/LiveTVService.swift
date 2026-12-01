@@ -2106,6 +2106,11 @@ extension LiveTVService: KyroSportsPlaybackDriving {
         playerSession.state == .failed && playerSession.errorMessage == LiveTVPlaybackFailure.otherVideoActive.message
     }
 
+    var sportsPlaybackFailureIsUnavailableAtSource: Bool {
+        playerSession.state == .failed
+            && KyroSportsSourceFailure.isUnavailableAtSource(detail: playerSession.failureDetail)
+    }
+
     func sportsResolve(_ channel: LiveTVChannel) -> LiveTVChannel? {
         guard let providerID = selectedProviderID,
               LiveTVRecentChannel.belongs(channel.id, to: providerID), canPlay(channel) else { return nil }

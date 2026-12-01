@@ -426,7 +426,12 @@ struct LiveTVView: View {
 
     private var homeEPG: LiveTVHomeEPG {
         LiveTVHomeEPG { [service] channel, date in
-            service.isGuideStale ? nil : service.programPair(for: channel, at: date).current
+            guard !service.isGuideStale,
+                  let current = service.programPair(for: channel, at: date).current,
+                  // Build 162: "No EVENT Today" is the provider's filler, not a programme. The
+                  // card shows the event channel's own name instead.
+                  !LiveTVEventChannel.isPlaceholderTitle(current.title) else { return nil }
+            return current
         }
     }
 

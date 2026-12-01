@@ -261,8 +261,10 @@ struct KyroSportsInlinePlayer: View {
     private func scoreLine(_ strip: KyroSportsInlineStrip) -> some View {
         if let awayScore = strip.awayScore, let homeScore = strip.homeScore {
             ViewThatFits(in: .horizontal) {
-                scoreboard(strip, away: strip.game.away.team.nickname, awayScore: awayScore,
-                           home: strip.game.home.team.nickname, homeScore: homeScore, showsLogos: true)
+                scoreboard(strip, away: KyroSportsMatchupArtwork.readableName(for: strip.game.away.team),
+                           awayScore: awayScore,
+                           home: KyroSportsMatchupArtwork.readableName(for: strip.game.home.team),
+                           homeScore: homeScore, showsLogos: true)
                 scoreboard(strip, away: strip.game.away.team.abbreviation, awayScore: awayScore,
                            home: strip.game.home.team.abbreviation, homeScore: homeScore, showsLogos: true)
                 scoreboard(strip, away: strip.game.away.team.abbreviation, awayScore: awayScore,

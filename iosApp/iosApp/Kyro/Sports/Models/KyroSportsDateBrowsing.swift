@@ -515,15 +515,25 @@ struct KyroSportsMatchupArtwork: Equatable, Sendable {
     /// The short name a matchup column shows: the school for college teams ("Ohio State"), the
     /// nickname for pro teams ("Browns"), with a rank when there is one.
     static func columnName(for side: KyroGameTeam) -> String {
-        let team = side.team
-        let base: String
-        if team.league == .collegeFootball, let location = team.location, !location.isEmpty {
-            base = location
-        } else {
-            base = team.nickname
-        }
+        let base = readableName(for: side.team)
         guard let rank = side.rank, rank > 0 else { return base }
         return "#\(rank) \(base)"
+    }
+
+    /// Build 162: college teams by school, because a mascot alone is ambiguous across hundreds of
+    /// programs ("Wildcats", "Eagles"). Covers college basketball as well as football; Build 161
+    /// showed "Screaming Eagles / Wolves" for Southern Indiana at West Georgia. Pro teams and
+    /// players keep their nickname. Falls back to the nickname when ESPN sends no location.
+    static func readableName(for team: KyroSportsTeam) -> String {
+        switch team.league {
+        case .collegeFootball, .collegeBasketballMen, .collegeBasketballWomen:
+            if let location = team.location?.trimmingCharacters(in: .whitespaces), !location.isEmpty {
+                return location
+            }
+            return team.nickname
+        case .nfl, .nba, .mlb, .nhl, .atp, .wta, .soccer:
+            return team.nickname
+        }
     }
 
     /// The provider's flag image for a tennis player. Never derived from a country code.
@@ -533,5 +543,15 @@ struct KyroSportsMatchupArtwork: Equatable, Sendable {
 
     private static func isWebURL(_ url: URL) -> Bool {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+    }
+}
+
+extension KyroSportsGame {
+    /// "Bears at Packers", "Villanova at Temple" for college, or "Sinner vs Alcaraz" for tennis.
+    /// Build 162: moved beside `readableName` from KyroSportsInlinePlayerMode.swift.
+    var inlineMatchupTitle: String {
+        let joiner = league == .atp || league == .wta ? "vs" : "at"
+        return "\(KyroSportsMatchupArtwork.readableName(for: away.team)) \(joiner) "
+            + KyroSportsMatchupArtwork.readableName(for: home.team)
     }
 }
