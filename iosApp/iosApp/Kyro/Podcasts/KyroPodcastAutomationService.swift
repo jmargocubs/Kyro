@@ -17,7 +17,7 @@ enum KyroPodcastAutoplayController {
     static func engine(now: Date = Date()) -> PodcastAutoplayEngine {
         let library = KyroPodcastLibrary.shared
         return KyroPodcastAutomation.shared.engine(shows: library.shows, episodes: library.episodes, progress: library.progress,
-                                                    queue: library.queue.entries.map(\.id), now: now)
+                                                    queue: library.queue.entries.map(\.id), listening: library.listening, now: now)
     }
 
     /// What plays after `entry` when Up Next is empty.
@@ -143,7 +143,7 @@ final class KyroPodcastAutoDownloads {
         for (showID, entries) in Dictionary(grouping: downloaded, by: \.episode.showID) {
             let remove = PodcastDownloadPlanner.toRemove(entries, keep: automation.keepDownloads(for: showID), automatic: automatic,
                                                          saved: library.saved, playing: playing,
-                                                         played: { library.progress[$0.id]?.played == true })
+                                                         played: library.allowsAutomaticCleanup)
             for entry in remove {
                 downloads.remove(entry)
                 automation.unmarkAutoDownloaded(entry.id)

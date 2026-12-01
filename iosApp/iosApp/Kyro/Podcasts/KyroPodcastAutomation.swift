@@ -344,6 +344,9 @@ struct PodcastAutoplayEngine {
     var showPreferences: [String: PodcastShowPreferences]
     var now: Date
     var seed: UInt64
+    /// Build 161: manual marks. With Skip Completed on, episodes marked played
+    /// or caught up are skipped like ones finished in Kyro.
+    var listening = PodcastListeningLedger()
 
     func mode(for showID: String) -> PodcastAutoplayMode {
         showPreferences[showID]?.autoplayMode ?? settings.mode
@@ -388,7 +391,9 @@ struct PodcastAutoplayEngine {
 
     private func eligible(_ episode: PodcastEpisode, current: PodcastEntry) -> Bool {
         guard episode.id != current.id, !excluded.contains(episode.id), episode.media != current.episode.media else { return false }
-        if settings.skipCompleted, progress[episode.id]?.played == true { return false }
+        if settings.skipCompleted,
+           listening.kind(id: episode.id, showID: episode.showID, published: episode.published,
+                          progress: progress[episode.id], isNew: false).isDone { return false }
         return true
     }
 
@@ -595,10 +600,10 @@ final class KyroPodcastAutomation {
     }
 
     func engine(shows: [PodcastShow], episodes: [String: [PodcastEpisode]], progress: [String: PodcastProgress],
-                queue: [String], now: Date = Date()) -> PodcastAutoplayEngine {
+                queue: [String], listening: PodcastListeningLedger = .init(), now: Date = Date()) -> PodcastAutoplayEngine {
         PodcastAutoplayEngine(shows: shows, episodes: episodes, progress: progress,
                               excluded: dismissed.union(history).union(queue), settings: autoplay,
-                              showPreferences: showPreferences, now: now, seed: seed)
+                              showPreferences: showPreferences, now: now, seed: seed, listening: listening)
     }
 
     /// An episode autoplay started; never chosen again this session.
