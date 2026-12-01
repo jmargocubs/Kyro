@@ -3082,6 +3082,8 @@ struct MainTabView: View {
     @State private var kyroNavigation = KyroGlobalNavigationStore.shared
     /// Scroll state per global destination, shared by the shell's one header (`KyroAppHeader`).
     @State private var kyroShellScrollStates = KyroShellScrollStates()
+    /// Build 163: the universal sidebar's open state and saved order.
+    @State private var kyroSidebar = KyroSidebarStore.shared
     private func radioBrowsing() -> KyroRadioBrowsing { .shared }
     private func podcastBrowsing() -> KyroPodcastBrowsing { .shared }
     #endif
@@ -3599,6 +3601,10 @@ struct MainTabView: View {
             #endif
             .navigationDestination(for: Route.self) { route in
                 routeContent(for: route)
+                    #if os(iOS)
+                    // Build 163: a pushed destination root carries the sidebar button after Back.
+                    .kyroSidebarToolbarButton(isDestinationRoot: KyroSidebarNavigator.item(for: route) != nil)
+                    #endif
             }
             #if os(iOS)
             // The one Kyro header, over the tab bar's content and under every pushed screen.
@@ -3630,9 +3636,74 @@ struct MainTabView: View {
             // a registration there is invisible to this stack (Build 81's blank pushes).
             .liveTVShellRoutes(service: .shared, path: $router.path)
         }
+        #if os(iOS)
+        // Build 163: the universal sidebar, over the stack, its header, the tab bar and the
+        // mini-player, and under every presented screen.
+        .modifier(KyroSidebarShellAttachment(
+            isActive: usesGlobalClassicNavigation,
+            store: kyroSidebar,
+            isAvailable: { [router] in
+                router.path.isEmpty && router.presentedItemDetail == nil && router.presentedPlayer == nil
+            },
+            content: sidebarContent
+        ))
+        #endif
     }
 
     #if os(iOS)
+    /// Saved sidebar stacks belong to this server and profile.
+    private var sidebarOwner: String {
+        "\(serverRegistry.activeServerId ?? "-")|\(serverRegistry.activeProfileId ?? "-")"
+    }
+
+    /// Library roots More offers that are not one of the sidebar's fixed destinations.
+    private var sidebarExtras: [KyroSidebarExtra] {
+        kyroMoreDestinations(
+            from: projectedDestinations,
+            downloadsEnabled: DownloadManager.shared.downloadsEnabled,
+            availableLibraries: librarySnapshot.availableLibraries(for: currentLibraryAuthority)
+        ).compactMap { destination in
+            guard let routeID = kyroSecondaryRouteID(for: destination.id) else { return nil }
+            let route = Route.secondaryDestination(routeID)
+            guard let item = KyroSidebarNavigator.item(for: route), case .extra = item else { return nil }
+            return KyroSidebarExtra(id: item, title: destination.title, systemImage: destination.icon, route: route)
+        }
+    }
+
+    private func sidebarContent() -> KyroSidebarContent {
+        let navigator = KyroSidebarNavigator.shared
+        let extras = sidebarExtras
+        let owner = sidebarOwner
+        let profileRow = ProfileMenuRow.row(for: AccountDirectory.shared.openAccount)
+        let sidebar = kyroSidebar
+        func closing(_ action: @escaping () -> Void) -> () -> Void {
+            {
+                withAnimation(.snappy(duration: 0.28)) { sidebar.close() }
+                action()
+            }
+        }
+        return KyroSidebarContent(
+            destinations: sidebar.preferences.visible { destination in
+                switch destination {
+                case .downloads: DownloadManager.shared.downloadsEnabled
+                case .requests: RequestsFeatureStore.shared.isEnabled
+                default: true
+                }
+            },
+            extras: extras,
+            current: navigator.current(router: router, navigation: kyroNavigation),
+            select: { [router, kyroNavigation] item in
+                closing {
+                    navigator.open(item, extraRoute: extras.first { $0.id == item }?.route,
+                                   router: router, navigation: kyroNavigation, owner: owner)
+                }()
+            },
+            switchProfile: profileRow == .switchProfile ? closing { [router] in router.switchProfile() } : nil,
+            addProfile: profileRow == .addProfile ? closing { [router] in router.beginAddProfile() } : nil,
+            changeAccount: closing { [router] in router.showChangeAccount() }
+        )
+    }
+
     private func statusColumnBar(_ layout: StatusColumnLayout) -> some View {
         // Fill the page first, then grow into the safe area, so the bar
         // lands inside the column rather than at the edge of the page.

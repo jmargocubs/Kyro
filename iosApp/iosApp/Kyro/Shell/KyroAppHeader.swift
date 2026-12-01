@@ -114,6 +114,10 @@ struct KyroAppHeader: View {
         let destination = store.selectedDestination
         let state = scrollStates.state(for: destination)
         HStack(alignment: .center, spacing: 12) {
+            // Build 163: the universal sidebar, on every tab's header.
+            KyroSidebarMenuButton()
+                .padding(.leading, -10)
+                .padding(.trailing, -6)
             AppWordmarkView(placement: .compactHeader)
                 .frame(height: SiloTheme.topBarIconHitSize)
                 .pageChromeBacking(

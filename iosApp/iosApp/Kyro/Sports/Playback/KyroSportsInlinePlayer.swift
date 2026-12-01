@@ -62,6 +62,8 @@ struct KyroSportsInlinePlayer: View {
             .frame(maxWidth: .infinity)
             .background(Color.siloPageCanvas)
             .transition(.move(edge: .top).combined(with: .opacity))
+            // Build 163: the edge swipe never opens the sidebar over the playing video.
+            .kyroSidebarEdgeSwipeSuppressed()
             // Build 70: where the strip ends, read when Other Streams opens.
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.frame(in: .global).maxY.rounded()

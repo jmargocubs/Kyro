@@ -7,7 +7,7 @@ enum KyroNavigationSettingsEntry {
     static let systemImage = "square.grid.3x1.below.line.grid.1x2"
 
     /// Words that find this row in the Settings search field.
-    static let searchTerms = ["navigation", "tab", "tab bar", "primary destinations", "movies", "series", "live tv", "sports", "for you", "favorites", "radio", "podcasts"]
+    static let searchTerms = ["navigation", "tab", "tab bar", "primary destinations", "sidebar", "menu", "movies", "series", "live tv", "sports", "for you", "favorites", "radio", "podcasts"]
 
     static func matches(_ query: String) -> Bool {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -104,6 +104,17 @@ struct KyroNavigationSettingsView: View {
             Section {
                 Button("Reset to Default") { store.preferences.primaryTabs = .standard }
                     .disabled(store.preferences.primaryTabs == .standard)
+            }
+            // Build 163: the universal sidebar lists every destination; its order is separate.
+            Section {
+                NavigationLink {
+                    KyroSidebarEditor(store: KyroSidebarStore.shared)
+                } label: {
+                    Label("Sidebar Order", systemImage: "sidebar.leading")
+                }
+                .accessibilityIdentifier("kyroSettingsSidebarOrder")
+            } header: { Text("Sidebar") } footer: {
+                Text("Open the sidebar with the menu button or by swiping in from the left edge on a tab. Choose which destinations it lists and their order.")
             }
         }
         .scrollContentBackground(.hidden)

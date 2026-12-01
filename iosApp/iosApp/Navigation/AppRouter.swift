@@ -257,6 +257,26 @@ final class AppRouter {
         pushedRoutes.prefix(path.count).map(\.route)
     }
 
+    /// The app stack as a value, with its route mirror, so Kyro's sidebar can put a destination's
+    /// pages away and bring them back later (Build 163). Same pairing as `SessionReturnPoint`.
+    struct StackSnapshot {
+        let path: NavigationPath
+        let pushedRoutes: [PushedRoute]
+    }
+
+    /// Nil when nothing is pushed.
+    func stackSnapshot() -> StackSnapshot? {
+        guard !path.isEmpty else { return nil }
+        return StackSnapshot(path: path, pushedRoutes: Array(pushedRoutes.prefix(path.count)))
+    }
+
+    /// Installs a saved stack, or an empty one.
+    func restoreStack(_ snapshot: StackSnapshot?) {
+        recordScreenBreadcrumb(target: snapshot == nil ? "root" : "savedStack", action: "sidebarSwitch")
+        pushedRoutes = snapshot?.pushedRoutes ?? []
+        path = snapshot?.path ?? NavigationPath()
+    }
+
     private func recordPush(_ route: Route, replacingTop: Bool = false, fromRelatedRail: Bool = false) {
         let kept = max(0, path.count - (replacingTop ? 1 : 0))
         pushedRoutes = Array(pushedRoutes.prefix(kept)) + [PushedRoute(route: route, fromRelatedRail: fromRelatedRail)]
