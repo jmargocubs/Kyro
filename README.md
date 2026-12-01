@@ -4,7 +4,7 @@
 
 Kyro X is an independent native client for iOS and tvOS with Silo Server integration. Connect to a Silo Server you control to browse and play your own media. The app does not include media, playlists, subscriptions, or provider credentials.
 
-> **Community beta:** iOS is available as an unsigned sideloadable IPA. tvOS remains in development. Kyro X is not an official Silo product and is not endorsed by Silo Server maintainers.
+> **Community beta candidate:** iOS Build 163 is being prepared for unsigned sideloading; no IPA is available yet. tvOS remains in development. Kyro X is not an official Silo product and is not endorsed by Silo Server maintainers.
 
 ## iOS Public Beta 1
 
