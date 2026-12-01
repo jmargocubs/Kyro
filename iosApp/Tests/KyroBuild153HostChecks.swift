@@ -127,7 +127,7 @@ enum KyroBuild153PodcastChecks {
         check(counts == ["a": 2, "b": 1], "new-episode counts per show")
         let shelves = source("iosApp/iosApp/Kyro/Podcasts/KyroPodcastLibraryShelves.swift")
         let cell = shelves.components(separatedBy: "struct KyroPodcastRecentShowCell").dropFirst().first?
-            .components(separatedBy: "struct KyroPodcastMostListenedShelf").first ?? ""
+            .components(separatedBy: "struct KyroPodcastContinueListeningShelf").first ?? ""
         check(cell.contains("Color(hex: \"#30D158\")") && cell.contains(".foregroundStyle(.black)"),
               "one bright-green dot or a numbered badge with dark text")
         check(cell.contains("if newCount > 0") && cell.contains("if newCount > 1") && cell.contains("Circle()"),
@@ -305,8 +305,8 @@ enum KyroBuild153AlertChecks {
         check(widgetView.contains("kind != .podcastLauncher") && widgetView.contains("kind == .radio || kind == .podcastLauncher"),
               "launchers do not depend on the shared container")
         let project = source("iosApp/project.yml")
-        check(project.components(separatedBy: "CURRENT_PROJECT_VERSION: 159").count == 5, "four iOS products are Build 159")
-        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.159\"").count == 5, "version 1.0.159")
+        check(project.components(separatedBy: "CURRENT_PROJECT_VERSION: 161").count == 5, "four iOS products are Build 161")
+        check(project.components(separatedBy: "MARKETING_VERSION: \"1.0.161\"").count == 5, "version 1.0.161")
 
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try status(.needsProfile).write(to: folder)

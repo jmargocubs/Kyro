@@ -1100,7 +1100,7 @@ struct KyroPodcastLibraryHome: View {
             case .statistics: "Listening time, streaks and time saved"
             }
         }
-        static let shortcuts: [Shelf] = [.latest, .continueListening, .downloads, .saved, .playlists, .history, .statistics]
+        static let shortcuts: [Shelf] = [.latest, .downloads, .saved, .playlists, .history, .statistics]
     }
 
     @Binding var shelf: Shelf
@@ -1117,8 +1117,7 @@ struct KyroPodcastLibraryHome: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 18) {
-            // Build 153: Recently Listened and Most Listened Shows, customizable.
-            KyroPodcastLibraryPersonalSections()
+            KyroPodcastLibraryPersonalSections { shelf = .continueListening }
             shortcuts
             if library.isRefreshing { ProgressView("Refreshing feeds…").tint(.white).padding(.horizontal, 20) }
             if let message { Text(message).font(.footnote).foregroundStyle(KyroModernStyle.secondary).padding(.horizontal, 20) }

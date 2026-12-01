@@ -798,7 +798,9 @@ final class KyroPodcastPlayer {
         let position = PodcastProgress.clamped(time, duration: clock.duration)
         measurePlayback()
         if clock.position != position { clock.position = position }
-        if wantsPlayback && abs(clock.position - lastSavedPosition) >= 15 { save(publish: false) }
+        // Refresh Library resume cards at the existing checkpoint cadence,
+        // not on every playback tick.
+        if wantsPlayback && abs(clock.position - lastSavedPosition) >= 15 { save(publish: true) }
         if sleep.shouldPause(at: Date()) { expireSleep(); return }
         if wantsPlayback { checkSkips(position) }
     }

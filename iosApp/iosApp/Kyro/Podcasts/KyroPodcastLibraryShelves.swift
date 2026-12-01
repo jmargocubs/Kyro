@@ -2,12 +2,6 @@
 import NukeUI
 import SwiftUI
 
-// Build 153: Library-first Podcasts. Recently Listened (two-column grid) and
-// Most Listened Shows (large artwork shelf) sit above the existing Library
-// shortcuts. Rankings come from listening history and the Listening
-// Statistics database, computed when the Library appears or its inputs
-// change, never during playback.
-
 @MainActor @Observable
 final class KyroPodcastLibraryLayoutStore {
     static let shared = KyroPodcastLibraryLayoutStore()
@@ -31,49 +25,61 @@ final class KyroPodcastLibraryLayoutStore {
     func reset() { update { $0 = PodcastLibraryLayout() } }
 }
 
-/// Most Listened ranking, refreshed only when listening history or
-/// subscriptions change. One bounded statistics query per change.
+/// Refresh on grid appearance or when the history/subscriptions change,
+/// not for every playback checkpoint.
 @MainActor @Observable
 final class KyroPodcastMostListenedModel {
     static let shared = KyroPodcastMostListenedModel()
     private(set) var ids: [String] = []
-    @ObservationIgnored private var key: [String]?
+
+    struct Inputs: Equatable {
+        let history: [String]
+        let mostRecentStart: Date?
+        let subscriptions: [String]
+
+        @MainActor init(library: KyroPodcastLibrary) {
+            history = library.history.map(\.id)
+            mostRecentStart = history.first.flatMap { library.historyDate(for: $0) }
+            subscriptions = library.shows.map(\.id)
+        }
+    }
 
     func refresh(library: KyroPodcastLibrary) async {
-        let current = [String(library.history.count), library.history.first?.id ?? "", String(library.shows.count)]
-        guard current != key else { return }
-        key = current
-        let measured = (try? await PodcastActivityStore.shared.report(.all))?.topShows.map { (id: $0.id, seconds: $0.elapsed) } ?? []
-        guard !Task.isCancelled else { key = nil; return }
+        let current = Inputs(library: library)
+        let subscribed = Set(current.subscriptions)
+        let limit = PodcastLibraryShelves.recentLimit
+        let report = try? await PodcastActivityStore.shared.report(.all, rankedShowIDs: subscribed, showRankLimit: limit)
+        let measured = report?.topShows.map { (id: $0.id, seconds: $0.elapsed) } ?? []
+        guard !Task.isCancelled, current == Inputs(library: library) else { return }
         ids = PodcastLibraryShelves.mostListened(measured: measured, history: library.history,
-                                                 available: Set(library.shows.map(\.id)))
+                                                 available: subscribed, limit: limit)
     }
 }
 
 struct KyroPodcastLibraryPersonalSections: View {
+    let openContinueListening: () -> Void
     private let layout = KyroPodcastLibraryLayoutStore.shared
-    private let library = KyroPodcastLibrary.shared
-    private let mostListened = KyroPodcastMostListenedModel.shared
 
     var body: some View {
         ForEach(layout.layout.visible) { section in
             switch section {
-            case .recent: KyroPodcastRecentShowsGrid()
-            case .mostListened: KyroPodcastMostListenedShelf(ids: mostListened.ids)
+            case .recent: KyroPodcastMostListenedGrid()
+            case .mostListened: KyroPodcastContinueListeningShelf(seeAll: openContinueListening)
             }
         }
-        .task(id: [library.history.count, library.shows.count]) { await mostListened.refresh(library: library) }
     }
 }
 
-/// Up to eight recently listened shows, two per row, Spotify-style shortcuts.
-struct KyroPodcastRecentShowsGrid: View {
+/// Up to eight subscribed shows, two per row.
+private struct KyroPodcastMostListenedGrid: View {
     private let library = KyroPodcastLibrary.shared
+    private let mostListened = KyroPodcastMostListenedModel.shared
 
     var body: some View {
-        let ids = PodcastLibraryShelves.recent(history: library.history, available: Set(library.shows.map(\.id)))
-        let counts = PodcastLibraryShelves.newCounts(library.newReleases())
+        let inputs = KyroPodcastMostListenedModel.Inputs(library: library)
+        let ids = PodcastLibraryShelves.compactShows(ranked: mostListened.ids, subscriptions: inputs.subscriptions)
         if !ids.isEmpty {
+            let counts = PodcastLibraryShelves.newCounts(KyroPodcastEpisodePool.newEntries())
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(ids, id: \.self) { id in
                     if let show = library.show(for: id) {
@@ -86,7 +92,8 @@ struct KyroPodcastRecentShowsGrid: View {
             }
             .padding(.horizontal, 20)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Recently Listened")
+            .accessibilityLabel("Most Listened Shows")
+            .task(id: inputs) { await mostListened.refresh(library: library) }
         }
     }
 }
@@ -134,42 +141,58 @@ private struct KyroPodcastRecentShowCell: View {
     }
 }
 
-/// The five most-listened shows, large artwork.
-struct KyroPodcastMostListenedShelf: View {
-    let ids: [String]
+private struct KyroPodcastContinueListeningShelf: View {
+    let seeAll: () -> Void
     private let library = KyroPodcastLibrary.shared
 
     var body: some View {
-        let shows = ids.compactMap { library.show(for: $0) }
-        if !shows.isEmpty {
+        let entries = library.continuing().prefix(12)
+        if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                KyroAudioShelfHeader(title: PodcastLibrarySection.mostListened.title)
+                KyroAudioShelfHeader(title: "Continue Listening", seeAll: seeAll)
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(shows) { show in
-                            NavigationLink { KyroPodcastShowView(initialShow: show, needsPageShelf: true) } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    KyroPodcastArtwork(url: show.artwork, size: 156, decodeSize: 312)
-                                        .padding(.bottom, 4)
-                                    let category = PodcastLibraryShelves.headline(categories: show.categories, episodes: 0)
-                                    if !category.isEmpty {
-                                        Text(category).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
-                                    }
-                                    Text(show.title).font(.subheadline.weight(.bold)).lineLimit(2)
-                                    if !show.publisher.isEmpty {
-                                        Text(show.publisher).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
-                                    }
-                                }
-                                .frame(width: 156, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        ForEach(entries) { entry in KyroPodcastResumeTile(entry: entry) }
                     }
                     .padding(.horizontal, 20)
                 }
                 .scrollIndicators(.hidden)
             }
         }
+    }
+}
+
+private struct KyroPodcastResumeTile: View {
+    let entry: PodcastEntry
+    private let size: CGFloat = 156
+
+    var body: some View {
+        Button(action: resume) {
+            VStack(alignment: .leading, spacing: 4) {
+                KyroPodcastEpisodeThumbnail(entry: entry, height: size, square: true)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "play.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(KyroModernStyle.crimson, in: Circle())
+                            .padding(8)
+                            .accessibilityHidden(true)
+                    }
+                KyroPodcastStatusProgress(entry: entry)
+                Text(entry.episode.title).font(.subheadline.weight(.bold)).lineLimit(2)
+                Text(entry.showTitle).font(.caption).foregroundStyle(KyroModernStyle.secondary).lineLimit(1)
+            }
+            .frame(width: size, alignment: .leading)
+            .multilineTextAlignment(.leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Resumes from your saved position")
+    }
+
+    private func resume() {
+        KyroPodcastPlayer.shared.play(entry)
     }
 }
 
@@ -196,7 +219,7 @@ struct KyroPodcastLibraryLayoutSettingsSection: View {
         } header: {
             Text("Library Layout")
         } footer: {
-            Text("Library opens first. These sections appear above New Releases, Continue Listening and Your Shows.")
+            Text("Choose which sections appear above the Library shortcuts and Your Shows.")
         }
         .kyroSettingsRowSurface()
     }
@@ -264,25 +287,27 @@ struct KyroPodcastShowTabBar: View {
 struct KyroPodcastEpisodeThumbnail: View {
     let entry: PodcastEntry
     var height: CGFloat = 64
+    var square = false
     @Environment(\.displayScale) private var scale
 
     var body: some View {
         if let url = entry.episode.artwork, url != entry.showArtwork {
-            LazyImage(request: PosterImageCache.displayRequest(url: url, pointSize: CGSize(width: height * 16 / 9, height: height * 16 / 9), scale: scale)) { state in
+            let decodeSize = square ? height * 2 : height * 16 / 9
+            LazyImage(request: PosterImageCache.displayRequest(url: url, pointSize: CGSize(width: decodeSize, height: decodeSize), scale: scale)) { state in
                 if let image = state.image, let size = state.imageContainer?.image.size, size.height > 0 {
-                    let ratio = KyroPodcastEpisodeThumbnail.ratio(size)
+                    let ratio = square ? 1 : KyroPodcastEpisodeThumbnail.ratio(size)
                     image.resizable().scaledToFill().frame(width: height * ratio, height: height).clipped()
                 } else if state.error != nil {
-                    KyroPodcastArtwork(url: entry.showArtwork, size: height)
+                    KyroPodcastArtwork(url: entry.showArtwork, size: height, decodeSize: square ? height * 2 : nil)
                 } else {
                     KyroPodcastArtwork(url: nil, size: height)
                 }
             }
             .onDisappear(.cancel)
-            .clipShape(.rect(cornerRadius: 8))
+            .clipShape(.rect(cornerRadius: square ? height * 0.11 : 8))
             .accessibilityHidden(true)
         } else {
-            KyroPodcastArtwork(url: entry.showArtwork, size: height)
+            KyroPodcastArtwork(url: entry.showArtwork, size: height, decodeSize: square ? height * 2 : nil)
         }
     }
 
