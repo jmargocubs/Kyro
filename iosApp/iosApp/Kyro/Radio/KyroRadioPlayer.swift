@@ -72,6 +72,9 @@ final class KyroRadioPlayer {
     @ObservationIgnored private var commandTargets: [(MPRemoteCommand, Any)] = []
     @ObservationIgnored private var commandBinding = UUID()
     @ObservationIgnored private var isBoundToSystemMedia = false
+    /// Build 162: the command center Radio's targets are on: the shared one, or the IPTV engine
+    /// session's own. Republishing moves them when the route changes.
+    @ObservationIgnored private weak var boundCommandCenter: MPRemoteCommandCenter?
     @ObservationIgnored private var waitingForIPTVAudio = false
     /// Tells Silo's other engines whether radio holds the shared audio session.
     @ObservationIgnored private var audioClaim: AetherAudioSessionOwnership.Claim?
@@ -1020,12 +1023,30 @@ final class KyroRadioPlayer {
         guard isBoundToSystemMedia else { return }
         removeCommandTargets()
         isBoundToSystemMedia = false
+        // Build 162: an explicit stop leaves no Radio card behind on the IPTV engine's session.
+        iptvEngine?.setNowPlayingInfo([:])
         SharedNowPlayingArbiter.shared.releaseSharedCenters(self)
+    }
+
+    /// Build 162: where system media goes for the playing route.
+    private var nowPlayingRoute: KyroRadioNowPlayingRoute {
+        .resolve(isIPTV: station?.iptv != nil, hasEngineSession: iptvEngine?.nowPlayingSession != nil)
+    }
+
+    private var routeCommandCenter: MPRemoteCommandCenter {
+        switch nowPlayingRoute {
+        case .engineSession: iptvEngine?.nowPlayingSession?.remoteCommandCenter ?? .shared()
+        case .sharedCenters: .shared()
+        }
     }
 
     private func registerCommandTargets() {
         guard SharedNowPlayingArbiter.shared.isCurrentClaimant(self) else { return }
-        let center = MPRemoteCommandCenter.shared()
+        let center = routeCommandCenter
+        boundCommandCenter = center
+        if nowPlayingRoute == .engineSession {
+            iptvEngine?.nowPlayingSession?.becomeActiveIfPossible(completion: { _ in })
+        }
         let binding = commandBinding
         func add(_ command: MPRemoteCommand, _ action: @escaping @MainActor (KyroRadioPlayer) -> Void) {
             command.isEnabled = true
@@ -1042,44 +1063,85 @@ final class KyroRadioPlayer {
         add(center.playCommand) { $0.resume() }
         add(center.pauseCommand) { $0.pause() }
         add(center.togglePlayPauseCommand) { $0.togglePlayPause() }
+        // Build 162: previous and next station from the station's list (headphones, car, Lock
+        // Screen). Enabled per station in `updateStationCommands`.
+        add(center.nextTrackCommand) { _ in KyroRadioStationNavigator.shared.step(1) }
+        add(center.previousTrackCommand) { _ in KyroRadioStationNavigator.shared.step(-1) }
         // Exposing Stop alongside Pause lets system live controls present
         // a destructive Stop affordance. Keep Stop explicit in the player.
         center.stopCommand.isEnabled = false
-        center.nextTrackCommand.isEnabled = false
-        center.previousTrackCommand.isEnabled = false
         // No seeking, skipping or scrubbing on a live stream.
         center.changePlaybackPositionCommand.isEnabled = false
         center.skipForwardCommand.isEnabled = false
         center.skipBackwardCommand.isEnabled = false
+        updateStationCommands()
+    }
+
+    private func updateStationCommands() {
+        guard let center = boundCommandCenter else { return }
+        let navigator = KyroRadioStationNavigator.shared
+        let commands = KyroRadioRemoteCommands(hasPrevious: navigator.neighbor(-1) != nil,
+                                               hasNext: navigator.neighbor(1) != nil)
+        center.nextTrackCommand.isEnabled = commands.nextStation
+        center.previousTrackCommand.isEnabled = commands.previousStation
     }
 
     private func removeCommandTargets() {
         commandBinding = UUID()
         for (command, target) in commandTargets { command.removeTarget(target) }
         commandTargets = []
+        // An engine session's center is Radio's alone: leave nothing advertised on it. The
+        // shared center's teardown order belongs to `SharedNowPlayingArbiter`.
+        if let center = boundCommandCenter, center !== MPRemoteCommandCenter.shared() {
+            SharedNowPlayingArbiter.disableTransportCommands(on: center)
+            center.previousTrackCommand.isEnabled = false
+        }
+        boundCommandCenter = nil
     }
 
     private func publishNowPlayingInfo() {
         guard isBoundToSystemMedia, SharedNowPlayingArbiter.shared.isCurrentClaimant(self), let station else { return }
+        let route = nowPlayingRoute
+        // Build 162: the IPTV engine's session appears only once its audio route starts. Move the
+        // commands onto it (or back) as soon as the route changes.
+        if boundCommandCenter !== routeCommandCenter {
+            removeCommandTargets()
+            registerCommandTargets()
+            KyroLifecycleJournal.record("nowplaying", "radio_route",
+                                        "route=\(route == .engineSession ? "engine_session" : "shared") iptv=\(station.iptv != nil ? 1 : 0)")
+        } else {
+            updateStationCommands()
+        }
         let isPlayingAudio = machine.state == .playing && !waitingForIPTVAudio
-        // Build 155: the song when one is known, with the station kept as
-        // the album line so the Lock Screen never mistakes one for the other.
-        let shown = KyroRadioStationPresentation.track(track, station: station)
-        let stationTitle = KyroRadioStationPresentation.title(station)
+        // Build 155: the song when one is known, with the station kept as the album line so the
+        // Lock Screen never mistakes one for the other. Build 162: never blank; the station and
+        // its source fill the card until a song is known.
+        let text = KyroRadioNowPlayingText.make(station: station, track: track)
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: shown?.title ?? stationTitle,
-            MPMediaItemPropertyArtist: shown.map { $0.artist ?? stationTitle } ?? station.location,
-            MPMediaItemPropertyAlbumTitle: shown == nil ? KyroRadioStationPresentation.source(station)
-                : (shown?.source == .visual ? (shown?.album ?? stationTitle) : stationTitle),
+            MPMediaItemPropertyTitle: text.title,
+            MPMediaItemPropertyArtist: text.artist,
             MPNowPlayingInfoPropertyIsLiveStream: true,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlayingAudio ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
         ]
+        if let album = text.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
-        // On iOS the system derives playback state from its audio session
-        // and the metadata's playback rate, not the macOS playbackState API.
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        switch route {
+        case .engineSession:
+            // The session publishes the player's own rate and state; writing its info center or
+            // a rate here would fight it (AetherEngine `setAudioNowPlayingInfo` contract).
+            iptvEngine?.setNowPlayingInfo(info)
+            // Nothing stale may surface on the shared center if the session gives way.
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        case .sharedCenters:
+            // On iOS the system derives playback state from its audio session
+            // and the metadata's playback rate, not the macOS playbackState API.
+            info[MPNowPlayingInfoPropertyPlaybackRate] = isPlayingAudio ? 1.0 : 0.0
+            info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+            // Staged too, so an IPTV session that starts later begins with the station card; an
+            // ordinary station clears what an earlier IPTV station left on the engine.
+            iptvEngine?.setNowPlayingInfo(station.iptv != nil ? info : [:])
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        }
     }
 
     private func loadArtwork(for station: KyroRadioStation) {
