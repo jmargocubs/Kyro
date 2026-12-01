@@ -20,10 +20,12 @@ try:
         if bad:
             raise SystemExit(f"invalid IPA ZIP member: {bad}")
         names = archive.namelist()
-        plist_names = [name for name in names if name.startswith("Payload/") and name.endswith("/Info.plist")]
-        if not plist_names:
+        # Resource bundles and embedded frameworks also carry Info.plist files.
+        # Only a plist directly inside a top-level Payload/*.app is the host app.
+        app_plists = [name for name in names
+                      if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
+        if not app_plists:
             raise SystemExit("missing app Info.plist")
-        app_plists = [name for name in plist_names if "/PlugIns/" not in name and "/Watch/" not in name]
         if len(app_plists) != 1:
             raise SystemExit("expected exactly one host app Info.plist")
         try:

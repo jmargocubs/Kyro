@@ -14,6 +14,10 @@ with tempfile.TemporaryDirectory() as temp:
     with zipfile.ZipFile(clean, "w") as archive:
         archive.writestr("Payload/App.app/Info.plist", info)
         archive.writestr("Payload/App.app/App", b"public client")
+        # Nested resource and framework bundles have their own Info.plists;
+        # neither may be mistaken for another host application.
+        archive.writestr("Payload/App.app/Resources/Fixtures.bundle/Info.plist", plistlib.dumps({"Name": "fixture"}))
+        archive.writestr("Payload/App.app/Frameworks/Media.framework/Info.plist", plistlib.dumps({"Name": "media"}))
     subprocess.run(["python3", str(checker), str(clean)], check=True)
     private = temp / "private.ipa"
     with zipfile.ZipFile(private, "w") as archive:
