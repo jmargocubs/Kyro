@@ -1,9 +1,27 @@
-#if os(iOS)
+#if os(iOS) || KYRO_LIVETV_HOST_TESTS
 import Foundation
 import Observation
 
+/// What a paged channel list reads from Live TV. `LiveTVService` is the production source; host
+/// checks use an in-memory catalog of the same size as the device's.
+@MainActor
+protocol LiveTVChannelPageSource: AnyObject {
+    var selectedProviderID: UUID? { get }
+    var channelCatalogRevision: Int { get }
+    var favoriteChannelIDs: Set<String> { get }
+    func channelPage(providerID: UUID, query: String, category: String?, favoritesOnly: Bool,
+                     offset: Int, limit: Int) async -> [LiveTVChannel]
+    func channelCount(providerID: UUID, query: String, category: String?, favoritesOnly: Bool) async -> Int
+    func channelOffset(providerID: UUID, channelID: String, query: String, category: String?,
+                       favoritesOnly: Bool) async -> Int?
+}
+
 /// Bounded iOS projection of one provider catalog query. It retains only pages the viewer has
 /// reached and cancels stale work when provider, catalog generation, or filters change.
+///
+/// Build 162: `loadedIdentity` names the query the published rows answer. A list shows rows only
+/// while that identity matches its own filters (`isShowingResults`), so a category title can no
+/// longer sit over another category's channels while a reload is pending or was never started.
 @MainActor
 @Observable
 final class LiveTVPagedChannelModel {
@@ -15,9 +33,13 @@ final class LiveTVPagedChannelModel {
     private(set) var isLoading = false
     private(set) var hasMoreBefore = false
     private(set) var hasMoreAfter = false
+    /// The query `channels` and `totalCount` belong to. Nil until a first page publishes.
+    private(set) var loadedIdentity: Identity?
 
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var identity: Identity?
+    /// True while the first page of `identity` is still being fetched.
+    @ObservationIgnored private var isFirstPagePending = false
     @ObservationIgnored private var startOffset = 0
 
     struct Identity: Equatable, Sendable {
@@ -26,7 +48,19 @@ final class LiveTVPagedChannelModel {
         let query: String
         let category: String?
         let favoritesOnly: Bool
+        /// Only a Favorites list changes when a star changes. Every other list keeps its rows and
+        /// scroll position; its stars read the service directly.
         let favoritesSignature: Int
+
+        init(providerID: UUID, catalogRevision: Int, query: String, category: String?,
+             favoritesOnly: Bool, favoriteIDs: Set<String>) {
+            self.providerID = providerID
+            self.catalogRevision = catalogRevision
+            self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.category = category
+            self.favoritesOnly = favoritesOnly
+            favoritesSignature = favoritesOnly ? favoriteIDs.hashValue : 0
+        }
     }
 
     var resultCount: Int { totalCount }
@@ -40,12 +74,25 @@ final class LiveTVPagedChannelModel {
         return channels.compactMap { seen.insert($0.category).inserted ? $0.category : nil }
     }
 
-    func reset(service: LiveTVService, providerID: UUID?, catalogRevision: Int,
+    /// Whether the published rows answer these filters. The search text may lag by one debounce
+    /// (typing keeps the last results up); provider, catalog, category and Favorites never may.
+    func isShowingResults(providerID: UUID?, catalogRevision: Int, category: String?,
+                          favoritesOnly: Bool) -> Bool {
+        guard let loadedIdentity, let providerID else { return false }
+        return loadedIdentity.providerID == providerID
+            && loadedIdentity.catalogRevision == catalogRevision
+            && loadedIdentity.category == category
+            && loadedIdentity.favoritesOnly == favoritesOnly
+    }
+
+    func reset(service: any LiveTVChannelPageSource, providerID: UUID?, catalogRevision: Int,
                query: String, category: String?, favoritesOnly: Bool) {
         guard let providerID else {
             request?.cancel()
             request = nil
             identity = nil
+            loadedIdentity = nil
+            isFirstPagePending = false
             channels = []
             totalCount = 0
             hasMoreBefore = false
@@ -54,16 +101,18 @@ final class LiveTVPagedChannelModel {
             isLoading = false
             return
         }
-        let next = Identity(providerID: providerID, catalogRevision: catalogRevision,
-                            query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+        let next = Identity(providerID: providerID, catalogRevision: catalogRevision, query: query,
                             category: category, favoritesOnly: favoritesOnly,
-                            favoritesSignature: service.favoriteChannelIDs.hashValue)
+                            favoriteIDs: service.favoriteChannelIDs)
         // SwiftUI can call updateSearch from both the home tab and its pushed destination.
         // A repeated update for the same query must not cancel the in-flight request: doing so
         // left `isLoading` true forever because the cancelled task correctly refused publication.
-        guard next != identity else { return }
+        // Build 162: the same identity is still reloaded when its first page never published
+        // (a `cancel()` dropped it), which previously left the list empty until filters changed.
+        if next == identity, isFirstPagePending || loadedIdentity == next { return }
         request?.cancel()
         identity = next
+        isFirstPagePending = true
         isLoading = true
         request = Task { [weak self, weak service] in
             guard let self, let service else { return }
@@ -87,11 +136,13 @@ final class LiveTVPagedChannelModel {
             self.startOffset = 0
             self.hasMoreBefore = false
             self.hasMoreAfter = loaded.count < total
+            self.loadedIdentity = next
+            self.isFirstPagePending = false
             self.isLoading = false
         }
     }
 
-    func loadPageIfNeeded(around channel: LiveTVChannel, service: LiveTVService) {
+    func loadPageIfNeeded(around channel: LiveTVChannel, service: any LiveTVChannelPageSource) {
         if channels.last?.id == channel.id, hasMoreAfter {
             loadNext(service: service)
         } else if channels.first?.id == channel.id, hasMoreBefore {
@@ -103,7 +154,7 @@ final class LiveTVPagedChannelModel {
     /// channel's offset under the current filters, so restoration does not walk every preceding
     /// page and remains valid when a refreshed generation moves the channel.
     @discardableResult
-    func restoreAnchor(channelID: String, service: LiveTVService) async -> Bool {
+    func restoreAnchor(channelID: String, service: any LiveTVChannelPageSource) async -> Bool {
         guard let identity else { return false }
         let expected = identity
         guard let anchorOffset = await service.channelOffset(
@@ -123,12 +174,14 @@ final class LiveTVPagedChannelModel {
         startOffset = offset
         hasMoreBefore = offset > 0
         hasMoreAfter = offset + loaded.count < totalCount
+        loadedIdentity = expected
+        isFirstPagePending = false
         isLoading = false
         return true
     }
 
-    private func loadNext(service: LiveTVService) {
-        guard hasMoreAfter, !isLoading, let identity else { return }
+    private func loadNext(service: any LiveTVChannelPageSource) {
+        guard hasMoreAfter, !isLoading, let identity, loadedIdentity == identity else { return }
         isLoading = true
         let offset = startOffset + channels.count
         request = Task { [weak self, weak service] in
@@ -153,8 +206,8 @@ final class LiveTVPagedChannelModel {
         }
     }
 
-    private func loadPrevious(service: LiveTVService) {
-        guard hasMoreBefore, !isLoading, let identity else { return }
+    private func loadPrevious(service: any LiveTVChannelPageSource) {
+        guard hasMoreBefore, !isLoading, let identity, loadedIdentity == identity else { return }
         isLoading = true
         let offset = max(0, startOffset - Self.pageSize)
         let limit = startOffset - offset
@@ -182,6 +235,11 @@ final class LiveTVPagedChannelModel {
     func cancel() {
         request?.cancel()
         request = nil
+        // A first page that never published must be fetched again by the next identical reset.
+        if isFirstPagePending {
+            isFirstPagePending = false
+            identity = loadedIdentity
+        }
         isLoading = false
     }
 
