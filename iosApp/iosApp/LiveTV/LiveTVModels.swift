@@ -1302,17 +1302,34 @@ final class LiveTVControlsVisibility {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var state: LiveTVPlaybackState = .stopped
     @ObservationIgnored private var isOverlayPresented = false
+    /// Build 162: VoiceOver is running. Controls that vanish under a VoiceOver cursor cannot be
+    /// reached, so they stay up and a tap does not hide them.
+    @ObservationIgnored private var isAccessibilityPinned = false
 
     init(scheduler: any LiveTVScheduling) {
         self.scheduler = scheduler
     }
 
-    private var mayAutoHide: Bool { state == .playing && !isOverlayPresented }
+    private var mayAutoHide: Bool { state == .playing && !isOverlayPresented && !isAccessibilityPinned }
 
-    /// Call when the playback state or the presence of a sheet changes.
+    /// Call when the playback state or the presence of a sheet changes, and when a player appears.
+    /// A player opened over a stream that is already playing sees no state change; without this
+    /// call on appear the model stays `stopped`, never hides and ignores taps (Build 161 full
+    /// screen, device recording 2:49–2:58).
     func update(state: LiveTVPlaybackState, isOverlayPresented: Bool) {
         self.state = state
         self.isOverlayPresented = isOverlayPresented
+        reevaluate()
+    }
+
+    /// Call when VoiceOver starts or stops.
+    func setAccessibilityPinned(_ pinned: Bool) {
+        guard pinned != isAccessibilityPinned else { return }
+        isAccessibilityPinned = pinned
+        reevaluate()
+    }
+
+    private func reevaluate() {
         if mayAutoHide {
             if isVisible, hideTimer == nil { armHideTimer() }
         } else {

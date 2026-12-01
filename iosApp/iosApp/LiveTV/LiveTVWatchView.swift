@@ -19,6 +19,8 @@ struct LiveTVWatchView: View {
     /// search survive switching to Details and back.
     @State private var hasOpenedGuide = false
     @State private var controls = LiveTVControlsVisibility(scheduler: LiveTVTaskScheduler())
+    @State private var isShowingPlayerSettings = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     @State private var orientationCoordinator = PlayerOrientationCoordinator.shared
     /// Lightweight stream metadata for Details badges; it does not read live diagnostics.
@@ -68,8 +70,10 @@ struct LiveTVWatchView: View {
             KyroLifecycleJournal.record("livetv", "watch_appear",
                                         "\(LiveTVPresentation.journalName(presentation.phase)) epoch=\(presentedEpoch ?? -1) pip_engaged=\(pictureInPicture.ownsEngagedSession(session)) app=\(KyroLifecycleJournal.applicationStateName())")
             attachQualityObservation()
+            controls.setAccessibilityPinned(isVoiceOverEnabled)
             syncControls()
         }
+        .onChange(of: isVoiceOverEnabled) { _, enabled in controls.setAccessibilityPinned(enabled) }
         .onChange(of: orientationCoordinator.observedOrientation) { _, orientation in
             if orientation == .landscape {
                 expandForDeviceRotation()
@@ -234,7 +238,10 @@ struct LiveTVWatchView: View {
         } trailing: {
             if let aether = (session.engine as? AetherLiveTVEngine)?.engine {
                 LiveTVBasicControlsButton(engine: aether) { presenting in
-                    controls.update(state: session.state, isOverlayPresented: presenting)
+                    isShowingPlayerSettings = presenting
+                    syncControls()
+                    // Build 162: closing settings brings the controls back for a full idle period.
+                    if !presenting { controls.interact() }
                 }
             }
             if pictureInPicture.isSupported, pictureInPicture.hasSource {
@@ -352,8 +359,10 @@ struct LiveTVWatchView: View {
         LiveTVCoverTransition.immediate { presentation.expandWatch(byRotation: true) }
     }
 
+    /// Build 162: a playback-state change while settings are open no longer arms the hide timer
+    /// under the sheet.
     private func syncControls() {
-        controls.update(state: session.state, isOverlayPresented: false)
+        controls.update(state: session.state, isOverlayPresented: isShowingPlayerSettings)
     }
 
     private func attachQualityObservation() {
