@@ -9,8 +9,9 @@ enum PodcastLibrarySection: String, CaseIterable, Codable, Identifiable, Sendabl
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .recent: "Recently Listened"
-        case .mostListened: "Most Listened Shows"
+        // Keep the persisted keys: they identify the compact and artwork slots.
+        case .recent: "Most Listened Shows"
+        case .mostListened: "Continue Listening"
         }
     }
 }
@@ -84,6 +85,19 @@ struct PodcastLibraryLayout: Codable, Equatable, Sendable {
 enum PodcastLibraryShelves {
     static let recentLimit = 8
     static let mostListenedLimit = 5
+
+    /// Fill spare grid slots with subscriptions, newest first. This only
+    /// changes the display; unplayed shows never enter the listening ranking.
+    static func compactShows(ranked: [String], subscriptions: [String]) -> [String] {
+        let available = Set(subscriptions)
+        var seen = Set<String>()
+        var result: [String] = []
+        for id in ranked + Array(subscriptions.reversed()) where available.contains(id) && seen.insert(id).inserted {
+            result.append(id)
+            if result.count == recentLimit { break }
+        }
+        return result
+    }
 
     /// Shows from listening history, most recent first, each once. Only shows
     /// Kyro can open (`available`); nothing is invented.

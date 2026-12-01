@@ -489,17 +489,26 @@ final class KyroPodcastLibrary {
     func continuing() -> [PodcastEntry] {
         var seen = Set<String>()
         let positions = progress
-        var recent = (history + retainedEntries).filter { seen.insert($0.id).inserted && (positions[$0.id]?.resumable ?? 0) > 0 }
+        let resumable = Set(positions.lazy.filter { $0.value.resumable > 0 }.map(\.key))
+        guard !resumable.isEmpty else { return [] }
+        let recent = history.filter { resumable.contains($0.id) && seen.insert($0.id).inserted }
         // Progress restored on a new device has no listening-history row.
-        let missing = Set(positions.filter { $0.value.resumable > 0 }.keys).subtracting(seen)
+        var undated = retainedEntries.filter { resumable.contains($0.id) && seen.insert($0.id).inserted }
+        let missing = resumable.subtracting(seen)
         if !missing.isEmpty {
             for show in shows {
                 for episode in episodes[show.id] ?? [] where missing.contains(episode.id) {
-                    recent.append(PodcastEntry(episode, show: show))
+                    undated.append(PodcastEntry(episode, show: show))
                 }
             }
         }
-        return recent
+        // Without a listening timestamp, use release date only as a stable
+        // fallback after every episode with known listening recency.
+        return recent + undated.sorted {
+            let left = $0.episode.published ?? .distantPast
+            let right = $1.episode.published ?? .distantPast
+            return left == right ? $0.id < $1.id : left > right
+        }
     }
 
     var retainedEntries: [PodcastEntry] {
@@ -713,7 +722,7 @@ final class KyroPodcastLibrary {
                 listening.episodes[entry.id] = .init(source: .caughtUp, at: now)
             case .unplayed:
                 if let prior, prior.played || resetPositions {
-                    state.progress[entry.id] = .init(position: 0, duration: prior.duration, played: false)
+                    state.progress[entry.id] = unplayedProgress(prior, id: entry.id, reset: resetPositions)
                     progressChanged = true
                 }
                 listening.episodes[entry.id] = covered(entry) ? .init(source: .unplayed, at: now) : nil
@@ -727,6 +736,15 @@ final class KyroPodcastLibrary {
         persistListening()
         // The playing episode keeps the listener's choice (Build 146).
         if source != .caughtUp, let onMark { for entry in entries { onMark(entry, source == .played) } }
+    }
+
+    private func unplayedProgress(_ prior: PodcastProgress, id: String, reset: Bool) -> PodcastProgress {
+        // Undoing a manual Played mark restores its saved position; undoing
+        // an actual completion still restarts the episode.
+        guard !reset, listening.episodes[id]?.source == .played else {
+            return .init(position: 0, duration: prior.duration, played: false)
+        }
+        return .init(position: prior.position, duration: prior.duration, played: false)
     }
 
     /// Whole show (`before == nil`) or everything published before a date.
@@ -743,7 +761,6 @@ final class KyroPodcastLibrary {
             let cached = Dictionary(cachedEpisodes.map { ($0.id, $0.published) }, uniquingKeysWith: { first, _ in first })
             let latest = cachedEpisodes.compactMap(\.published).max() ?? now
             let through = before ?? max(now, latest)
-            listening.setShow(show.id, source: source, through: through, undated: before == nil, at: now, cached: cached)
             if source == .unplayed {
                 // Back to unplayed: finished episodes start over; positions of
                 // in-progress ones are kept.
@@ -752,10 +769,11 @@ final class KyroPodcastLibrary {
                     if let before {
                         guard let date = cached[id] ?? nil, date <= before else { continue }
                     }
-                    state.progress[id] = .init(position: 0, duration: value.duration, played: false)
+                    state.progress[id] = unplayedProgress(value, id: id, reset: false)
                     progressChanged = true
                 }
             }
+            listening.setShow(show.id, source: source, through: through, undated: before == nil, at: now, cached: cached)
         }
         if progressChanged {
             persistProgress()

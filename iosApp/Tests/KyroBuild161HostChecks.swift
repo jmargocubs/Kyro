@@ -16,6 +16,7 @@ enum KyroBuild161HostChecks {
         try await following()
         try await bulkActions()
         try await refreshAndRelaunch()
+        try await libraryLayout()
         try await largeCatalog()
         backup()
         try await autoplay()
@@ -23,6 +24,73 @@ enum KyroBuild161HostChecks {
         trimSuspended()
         try contracts()
         print("Build 161: \(count) checks passed.")
+    }
+
+    private static func libraryLayout() async throws {
+        let f = try await fixture(count: 3, start: .beginning)
+        let library = f.library
+        let e = f.entries
+        let subscriptions = (0..<10).map { "s\($0)" } + [f.show.id]
+        let ranking = PodcastLibraryShelves.mostListened(
+            measured: [("s0", 60), ("s1", 180), ("unsubscribed", 1_800)],
+            history: [e[0]], available: Set(subscriptions), limit: 8)
+        check(ranking == ["s1", "s0", f.show.id], "rank by measured time, then genuine episode history")
+        check(PodcastLibraryShelves.compactShows(ranked: ranking, subscriptions: subscriptions)
+              == ranking + ["s9", "s8", "s7", "s6", "s5"], "fill only unused slots, newest subscriptions first")
+        check(PodcastLibraryShelves.compactShows(ranked: ranking, subscriptions: []).isEmpty, "empty library has no grid")
+        check(library.continuing().isEmpty, "unstarted episodes never appear on the shelf")
+
+        let calendar = PodcastActivityDay.calendar()
+        var batch = PodcastActivityBatch()
+        for (index, id) in (subscriptions + ["unsubscribed"]).enumerated() {
+            let show = PodcastShow(id: id, feed: f.feed, title: id)
+            let episode = try episodes(show: id, count: 1)[0]
+            var amounts = PodcastActivityAmounts()
+            amounts.elapsed = Double(index + 1) * 120
+            batch.add(amounts, day: PodcastActivityDay.key(now, calendar: calendar),
+                      episode: PodcastActivityEpisode(PodcastEntry(episode, show: show)))
+        }
+        let stats = PodcastActivityReport(batch: batch, since: now, period: .all, now: now, calendar: calendar)
+        let grid = PodcastActivityReport(batch: batch, since: now, period: .all, now: now, calendar: calendar,
+                                        rankedShowIDs: Set(subscriptions), showRankLimit: 8)
+        check(grid.topShows.map(\.id) == Array(subscriptions.reversed().prefix(8)), "statistics rank eight after filtering subscriptions")
+        check(stats.topShows.first?.id == "unsubscribed" && stats.topShows.count == 5
+              && stats.totals.elapsed == grid.totals.elapsed, "the Library ranking does not change Listening Statistics")
+
+        library.recordStart(e[0], at: now)
+        library.checkpoint(e[0], position: 450, duration: 1_800, played: false, publish: true)
+        library.recordStart(e[1], at: now.addingTimeInterval(30))
+        library.checkpoint(e[1], position: 60, duration: 0, played: false, publish: true)
+        check(library.continuing().map(\.id) == [e[1].id, e[0].id], "same-show episodes resume independently, most recent first")
+        check(PodcastEpisodeStatus(progress: library.progress[e[0].id], isNew: false) == .inProgress(fraction: 0.25, remaining: 1_350)
+              && PodcastEpisodeStatus(progress: library.progress[e[1].id], isNew: false) == .inProgress(fraction: 0, remaining: nil),
+              "remaining time for known and unknown durations")
+        library.markShow(f.show, source: .caughtUp, now: now)
+        check(library.continuing().count == 2 && library.resumePosition(for: e[0].id) == 450, "catching up keeps unfinished episodes")
+        library.mark(e[0], played: true)
+        check(library.continuing().map(\.id) == [e[1].id] && library.progress[e[0].id]?.position == 450, "explicit Played hides but retains progress")
+        library.mark(e[0], played: false)
+        check(library.resumePosition(for: e[0].id) == 450, "undoing manual Played restores the resume position")
+        library.checkpoint(e[1], position: 1_800, duration: 1_800, played: true, publish: true)
+        check(library.continuing().map(\.id) == [e[0].id], "completion removes only the completed episode")
+        await library.flushProgressWrites()
+        let relaunched = KyroPodcastLibrary(defaults: f.defaults, base: f.base)
+        check(relaunched.continuing().map(\.id) == [e[0].id] && relaunched.resumePosition(for: e[0].id) == 450,
+              "shelf resumes from persisted progress without a feed refresh")
+
+        let root = "iosApp/iosApp/Kyro/Podcasts/"
+        let shelves = try String(contentsOfFile: root + "KyroPodcastLibraryShelves.swift", encoding: .utf8)
+        let home = try String(contentsOfFile: root + "KyroPodcastDiscoverHome.swift", encoding: .utf8)
+        let player = try String(contentsOfFile: root + "KyroPodcastPlayer.swift", encoding: .utf8)
+        check(shelves.contains("NavigationLink { KyroPodcastShowView(initialShow: show, needsPageShelf: true) }"),
+              "compact cards link to the selected show")
+        check(shelves.contains("KyroPodcastPlayer.shared.play(entry)")
+              && player.contains("available ?? PodcastAddress.url(entry.episode.media.absoluteString)")
+              && player.contains("initialPosition = library.resumePosition(for: entry.id)"),
+              "resume uses the selected episode, with the same downloaded/streamed playback path")
+        check(home.contains("KyroPodcastLibraryPersonalSections { shelf = .continueListening }")
+              && !home.contains("static let shortcuts: [Shelf] = [.latest, .continueListening"),
+              "See All routes to the existing destination without the duplicate row")
     }
 
     // MARK: Fixtures

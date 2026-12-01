@@ -238,7 +238,8 @@ struct PodcastActivityReport: Sendable {
     var dayCount: Int { max(1, (calendar.dateComponents([.day], from: start, to: end).day ?? 0) + 1) }
     var average: Double { totals.elapsed / Double(dayCount) }
 
-    init(batch: PodcastActivityBatch, since: Date, period: PodcastActivityPeriod, now: Date, calendar: Calendar) {
+    init(batch: PodcastActivityBatch, since: Date, period: PodcastActivityPeriod, now: Date, calendar: Calendar,
+         rankedShowIDs: Set<String>? = nil, showRankLimit: Int = 5) {
         self.since = since
         self.calendar = calendar
         start = period.start(now: now, since: since, calendar: calendar)
@@ -265,7 +266,7 @@ struct PodcastActivityReport: Sendable {
         }
         completed = completions.count
         shows = showRanks.count
-        topShows = Self.rank(showRanks)
+        topShows = Self.rank(showRanks.filter { rankedShowIDs?.contains($0.key) ?? true }, limit: showRankLimit)
         topEpisodes = Self.rank(episodeRanks)
         let days = lifetimeDays.sorted()
         var prior: Date?
@@ -278,10 +279,10 @@ struct PodcastActivityReport: Sendable {
         if let prior, (calendar.dateComponents([.day], from: prior, to: end).day ?? 2) <= 1 { currentStreak = run }
     }
 
-    private static func rank(_ ranks: [String: Rank]) -> [Rank] {
+    private static func rank(_ ranks: [String: Rank], limit: Int = 5) -> [Rank] {
         Array(ranks.values.sorted {
             $0.elapsed == $1.elapsed ? $0.id < $1.id : $0.elapsed > $1.elapsed
-        }.prefix(5))
+        }.prefix(limit))
     }
 }
 
@@ -317,7 +318,8 @@ final class PodcastActivityStore: @unchecked Sendable {
     }
 
     func report(_ period: PodcastActivityPeriod, now: Date = Date(),
-                calendar: Calendar = PodcastActivityDay.calendar()) async throws -> PodcastActivityReport {
+                calendar: Calendar = PodcastActivityDay.calendar(), rankedShowIDs: Set<String>? = nil,
+                showRankLimit: Int = 5) async throws -> PodcastActivityReport {
         try await perform {
             try self.withDatabase { db in
                 try self.writePending(db)
@@ -352,7 +354,8 @@ final class PodcastActivityStore: @unchecked Sendable {
                     }
                     return batch
                 }
-                return PodcastActivityReport(batch: batch, since: since, period: period, now: now, calendar: calendar)
+                return PodcastActivityReport(batch: batch, since: since, period: period, now: now, calendar: calendar,
+                                             rankedShowIDs: rankedShowIDs, showRankLimit: showRankLimit)
             }
         }
     }
