@@ -106,7 +106,8 @@ final class KyroPodcastPlayer {
     // MARK: Build 145 audio processing
 
     private var showID: String? { current?.episode.showID }
-    var audioProfile: PodcastAudioProfile { KyroPodcastAutomation.shared.audioProfile(for: showID) }
+    /// The saved profile; `applyAudioSettings` plays `forPlayback`.
+    var audioProfile: PodcastAudioProfile { KyroPodcastAutomation.shared.audioProfile(for: showID).forPlayback }
     var skipPolicy: PodcastSkipPolicy { KyroPodcastAutomation.shared.skipPolicy(for: showID) }
 
     /// Applies the current profile to the playing item. Attaches the tap the
@@ -130,7 +131,9 @@ final class KyroPodcastPlayer {
                 guard let self, self.generation == expected, self.engine.currentItem === item else { return }
                 item.audioMix = mix
                 self.audioProcessing = true
-                self.journal("audio_tap", "attached voice=\(profile.voiceBoost) normalize=\(profile.normalize) trim=\(profile.trimSilence.rawValue)")
+                let saved = KyroPodcastAutomation.shared.audioProfile(for: self.showID).trimSilence
+                self.journal("audio_tap", "attached voice=\(profile.voiceBoost) normalize=\(profile.normalize) trim=\(profile.trimSilence.rawValue)"
+                             + (saved != profile.trimSilence ? " trim_saved=\(saved.rawValue) trim_suspended=1" : ""))
             }
         }
         if profile.trimSilence != .off, wantsPlayback { startTrimTimer() } else { stopTrimTimer() }
@@ -456,6 +459,28 @@ final class KyroPodcastPlayer {
 
     /// Build 143: device evidence for Background and Lock Screen reports. One
     /// line per transition (never per tick) in the existing lifecycle journal.
+    /// Build 161: what the listener's "Report Audio Glitch" records. Position,
+    /// speed, source, processing and output route only; never audio.
+    var audioSummary: String {
+        let saved = KyroPodcastAutomation.shared.audioProfile(for: showID)
+        let profile = audioProfile
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue).joined(separator: "+")
+        let source = playingURL?.isFileURL == true ? "download" : "stream"
+        return "source=\(source) speed=\(effectiveSpeed) rate=\(engine.rate) voice=\(profile.voiceBoost) normalize=\(profile.normalize)"
+            + " trim=\(profile.trimSilence.rawValue) trim_saved=\(saved.trimSilence.rawValue) tap=\(audioProcessing)"
+            + " gain=\(String(format: "%.1f", audioContext.meter.normalizationGain)) output=\(outputs)"
+    }
+
+    /// Build 161: the listener marks the moment they heard a glitch.
+    func reportGlitch() {
+        guard hasSession else { return }
+        let item = engine.currentItem
+        let stalls = item?.accessLog()?.events.reduce(0) { $0 + $1.numberOfStalls } ?? 0
+        let errors = item?.errorLog()?.events.count ?? 0
+        let buffered = item?.loadedTimeRanges.first.map { Int(CMTimeGetSeconds(CMTimeRangeGetEnd($0.timeRangeValue)) - clock.position) } ?? -1
+        journal("glitch_marked", "at=\(Int(clock.position)) episode=\(current?.id.suffix(12) ?? "-") stalls=\(stalls) errors=\(errors) ahead=\(buffered)s \(audioSummary)")
+    }
+
     private func journal(_ event: String, _ detail: String = "") {
         let session = AVAudioSession.sharedInstance()
         let category = session.category.rawValue.replacingOccurrences(of: "AVAudioSessionCategory", with: "")
@@ -899,9 +924,21 @@ final class KyroPodcastPlayer {
                     }
                 }
             },
+            // Build 161: stalls (buffer underruns) are journaled with the
+            // episode position, to tell network starvation from processing.
+            center.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, self.hasSession, (note.object as AnyObject?) === self.engine.currentItem else { return }
+                    self.journal("stalled", "at=\(Int(self.clock.position)) \(self.audioSummary)")
+                }
+            },
             center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
                 let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 MainActor.assumeIsolated {
+                    if let reason, self?.hasSession == true {
+                        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue).joined(separator: "+")
+                        self?.journal("route", "reason=\(reason) output=\(outputs)")
+                    }
                     if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue, self?.hasSession == true {
                         self?.journal("route_lost")
                         self?.pause(reason: "route_lost")

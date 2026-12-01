@@ -18,6 +18,9 @@ enum KyroBuild161HostChecks {
         try await refreshAndRelaunch()
         try await largeCatalog()
         backup()
+        try await autoplay()
+        try await downloads()
+        trimSuspended()
         try contracts()
         print("Build 161: \(count) checks passed.")
     }
@@ -281,6 +284,91 @@ enum KyroBuild161HostChecks {
               "restore maps to the local subscription")
         check(PodcastListeningBackup.decode(.record(["shows": .array([.array([.string("x|c|0|1|-")])]),
                                                          "episodes": .array([])])) == nil, "malformed rows are rejected")
+    }
+
+    // MARK: Autoplay (Build 161 follow-up)
+
+    private static func autoplay() async throws {
+        let f = try await fixture(count: 10, start: .beginning)
+        let library = f.library
+        let e = f.entries // newest first; e[k] released k days ago
+        func engine(_ mode: PodcastAutoplayMode, skip: Bool = true, queue: [String] = []) -> PodcastAutoplayEngine {
+            var settings = PodcastAutoplaySettings()
+            settings.mode = mode
+            settings.fallback = .stop
+            settings.skipCompleted = skip
+            settings.windowDays = 30
+            return PodcastAutoplayEngine(shows: library.shows, episodes: library.episodes, progress: library.progress,
+                                         excluded: Set(queue), settings: settings, showPreferences: [:], now: now,
+                                         seed: 1, listening: library.listening)
+        }
+        // Older from e[0]: e[1] completed, e[2] marked played, e[3] caught up, e[4] in progress.
+        library.checkpoint(e[1], position: 1_800, duration: 1_800, played: true, publish: true)
+        library.mark(e[2], played: true)
+        library.setMark([e[3]], source: .caughtUp, now: now)
+        library.checkpoint(e[4], position: 300, duration: 1_800, played: false, publish: true)
+        check(engine(.older).next(after: e[0])?.entry.id == e[4].id,
+              "Older skips completed, marked-played and caught-up episodes and keeps the in-progress one")
+        check(engine(.older, skip: false).next(after: e[0])?.entry.id == e[1].id, "Skip Completed off keeps the old order")
+        // A show-wide caught-up watermark.
+        library.markShow(f.show, source: .caughtUp, before: now.addingTimeInterval(-5 * 86_400 + 1), now: now)
+        check(engine(.older).next(after: e[4])?.entry == nil, "caught-up history is never autoplayed")
+        check(engine(.newer).next(after: e[9])?.entry.id == e[4].id, "Newer lands on the in-progress episode")
+        check(engine(.newestSubscriptions).next(after: e[9])?.entry.id == e[0].id, "Newest from subscriptions still picks the newest unfinished")
+        check(engine(.older).upcoming(after: e[0], count: 3).map(\.entry.id) == [e[4].id], "Up Next prediction agrees")
+        check(engine(.older, queue: [e[4].id]).next(after: e[0])?.entry == nil, "queued episodes stay with the queue")
+        // Explicit playback of a caught-up episode still works: the library
+        // records nothing until the player checkpoints it.
+        library.checkpoint(e[7], position: 30, duration: 1_800, played: false, publish: true)
+        check(library.listeningKind(e[7], isNew: false) == .inProgress, "playing a caught-up episode by hand resumes like any other")
+        library.checkpoint(e[7], position: 1_800, duration: 1_800, played: true, publish: true)
+        check(library.listeningKind(e[7], isNew: false) == .completed, "and finishing it is a real completion")
+    }
+
+    // MARK: Automatic downloads
+
+    private static func downloads() async throws {
+        let f = try await fixture(count: 8, start: .beginning)
+        let library = f.library
+        let e = f.entries
+        library.checkpoint(e[1], position: 1_800, duration: 1_800, played: true, publish: true) // completed
+        library.mark(e[2], played: true)                                                     // marked played
+        library.setMark([e[3]], source: .caughtUp, now: now)                                // caught up
+        library.checkpoint(e[4], position: 300, duration: 1_800, played: false, publish: true) // in progress
+        let all = Set(e.map(\.id))
+        let removed = PodcastDownloadPlanner.toRemove(Array(e.prefix(6)), keep: 10, automatic: all, saved: [],
+                                                      playing: nil, played: library.allowsAutomaticCleanup).map(\.id)
+        check(Set(removed) == [e[1].id, e[2].id], "cleanup removes completed and marked-played downloads only")
+        library.markShow(f.show, source: .caughtUp, now: now)
+        let afterCatchUp = PodcastDownloadPlanner.toRemove([e[0], e[5]], keep: 10, automatic: all, saved: [],
+                                                          playing: nil, played: library.allowsAutomaticCleanup)
+        check(afterCatchUp.isEmpty, "marking a show caught up deletes no downloads")
+        check(PodcastDownloadPlanner.toRemove([e[2]], keep: 10, automatic: [], saved: [], playing: nil,
+                                              played: library.allowsAutomaticCleanup).isEmpty, "manual downloads stay")
+        check(PodcastDownloadPlanner.toRemove([e[2]], keep: 10, automatic: all, saved: [e[2].id], playing: nil,
+                                              played: library.allowsAutomaticCleanup).isEmpty, "saved downloads stay")
+        // Eligibility: caught-up history is never "fresh".
+        let playlists = KyroPodcastPlaylists(defaults: UserDefaults(suiteName: "kyro.161.dl.\(UUID())")!)
+        playlists.reconcile(subscribed: [f.show.id], now: now.addingTimeInterval(-30 * 86_400))
+        let fresh = e.filter { playlists.isNew($0, progress: library.progress[$0.id], now: now) && !library.isDone($0) }
+        check(fresh.isEmpty, "caught-up episodes are not downloaded as new")
+        let service = try String(contentsOfFile: "iosApp/iosApp/Kyro/Podcasts/KyroPodcastAutomationService.swift", encoding: .utf8)
+        check(service.contains("played: library.allowsAutomaticCleanup") && service.contains("!library.isDone($0)"),
+              "the download service uses effective status")
+    }
+
+    // MARK: Trim Silence suspension (audio dropout fix)
+
+    private static func trimSuspended() {
+        check(PodcastTrimSilence.isSuspended, "live Trim Silence is suspended")
+        let saved = PodcastAudioProfile(trimSilence: .gentle, voiceBoost: true, normalize: true)
+        check(saved.forPlayback == PodcastAudioProfile(trimSilence: .off, voiceBoost: true, normalize: true),
+              "playback keeps Voice Boost and normalization, without rate switching")
+        check(!PodcastAudioProfile(trimSilence: .standard).forPlayback.needsTap, "Trim Silence alone no longer attaches the tap")
+        check(PodcastAudioPreset.matching(saved) == .enhancedVoice, "the saved preset is unchanged")
+        let player = (try? String(contentsOfFile: "iosApp/iosApp/Kyro/Podcasts/KyroPodcastPlayer.swift", encoding: .utf8)) ?? ""
+        check(player.contains("audioProfile(for: showID).forPlayback"), "the player applies the playback profile")
+        check(player.contains("item.audioTimePitchAlgorithm = .timeDomain"), "speed processing is otherwise unchanged")
     }
 
     // MARK: Source contracts (SwiftUI wiring can't render here)

@@ -228,6 +228,12 @@ struct KyroPodcastAudioEffectsSections: View {
             })) {
                 ForEach(PodcastTrimSilence.allCases) { Text($0.title).tag($0) }
             }
+            .disabled(PodcastTrimSilence.isSuspended)
+            if PodcastTrimSilence.isSuspended {
+                // Build 161: see PodcastTrimSilence.isSuspended.
+                Text("Trim Silence is paused in this build. Speeding through pauses caused brief audio dropouts at the first word after each pause. Your choice is kept.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Toggle("Voice Boost", isOn: Binding(get: { profile.voiceBoost }, set: { value in
                 if let showID { automation.updateShow(showID) { $0.voiceBoost = value } } else { automation.updateAudio { $0.voiceBoost = value } }
                 KyroPodcastPlayer.shared.applyAudioSettings()
