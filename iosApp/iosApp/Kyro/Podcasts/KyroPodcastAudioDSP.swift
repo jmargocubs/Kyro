@@ -24,6 +24,15 @@ enum PodcastTrimSilence: String, Codable, CaseIterable, Identifiable, Sendable {
     var minimumSilence: Double { self == .gentle ? 1.0 : 0.6 }
     /// Rate multiplier during silence, on top of the listener's speed.
     var factor: Double { self == .gentle ? 1.6 : 2.5 }
+
+    /// Build 161: live Trim Silence is suspended. Changing AVPlayer's rate
+    /// mid-playback drops about 110–180 ms of audio and can click; the return
+    /// to normal speed always lands on the first word after a pause, which
+    /// listeners heard as frequent brief dropouts. Measured on the real
+    /// AVPlayer + tap pipeline (timeDomain and spectral alike); with Trim
+    /// Silence off the same audio had no dropouts. The saved setting is kept so
+    /// a dropout-free method can bring it back.
+    static let isSuspended = true
 }
 
 enum PodcastAudioPreset: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -50,6 +59,13 @@ struct PodcastAudioProfile: Equatable, Sendable {
 
     /// Voice Boost, normalization and silence metering need the audio tap.
     var needsTap: Bool { voiceBoost || normalize || trimSilence != .off }
+
+    /// What playback actually applies (Build 161: Trim Silence suspended).
+    var forPlayback: Self {
+        var value = self
+        if PodcastTrimSilence.isSuspended { value.trimSilence = .off }
+        return value
+    }
 }
 
 /// Tap parameters, written by the main thread and read on the audio thread.

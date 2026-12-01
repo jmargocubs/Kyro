@@ -260,6 +260,11 @@ struct KyroPodcastModernPlayer: View {
                     library.mark(entry, played: !library.isDone(entry))
                 }
                 downloadAction
+                // Build 161: marks the moment of an audible glitch in the
+                // diagnostics journal (position and settings, no audio).
+                Button("Report Audio Glitch", systemImage: "waveform.badge.exclamationmark") {
+                    KyroPodcastPlayer.shared.reportGlitch()
+                }
                 Button("Episode Queue", systemImage: "list.number") { panel = .queue }
                 if !chapters.isEmpty { Button("Chapters", systemImage: "list.bullet.rectangle") { panel = .chapters } }
                 Divider()
