@@ -117,10 +117,10 @@ struct KyroLiveTVNavigationSettingsView: View {
         .tint(KyroTheme.accentInk)
         .navigationTitle("Navigation")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Reset navigation to its defaults?", isPresented: $isConfirmingReset, titleVisibility: .visible) {
-            Button("Reset Navigation", role: .destructive) { store.resetAll() }
-        } message: {
-            Text("Style, position, behavior and destinations return to their original settings.")
+        .kyroPopupConfirmation("Reset navigation to its defaults?", isPresented: $isConfirmingReset,
+            message: "Style, position, behavior and destinations return to their original settings.",
+            confirm: "Reset Navigation", role: .destructive) {
+            store.resetAll()
         }
     }
 

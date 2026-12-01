@@ -291,6 +291,7 @@ struct ProfileAvatarMenu: View {
                 }
             )
             .presentationCompactAdaptation(.popover)
+            .kyroPopupPopoverBackground()
             // Profiles added or removed elsewhere change the profile row.
             .task { _ = try? await StartupContentPrefetcher.fetchProfiles() }
             // The panel disappears once the popover has finished closing;

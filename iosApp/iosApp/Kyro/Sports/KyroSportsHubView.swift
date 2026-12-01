@@ -1017,42 +1017,73 @@ private struct KyroSportsScheduleHeader: View {
 private struct KyroSportsSportMenu: View {
     let selection: KyroSportsCategory
     let action: (KyroSportsCategory) -> Void
+    #if os(iOS)
+    @State private var showingOptions = false
+    #endif
+
+    private var categories: [KyroSportsCategory] {
+        let dashboard = KyroSportsDashboardSettings.shared.value
+        return [.all] + dashboard.order.filter { !dashboard.hidden.contains($0) }.map { KyroSportsCategory(league: $0) }
+    }
 
     var body: some View {
+        control
+            .accessibilityLabel("Sport")
+            .accessibilityValue(selection.menuName)
+            .accessibilityHint("Chooses which sport to show")
+            .accessibilityIdentifier("kyroSportsCategoryFilter")
+    }
+
+    private var control: some View {
+        #if os(iOS)
+        Button { showingOptions = true } label: { label }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showingOptions) {
+                KyroPopupOptions {
+                    ForEach(categories) { category in
+                        Button {
+                            showingOptions = false
+                            action(category)
+                        } label: {
+                            KyroPopupOptionLabel(title: category.menuName, icon: category.symbolName,
+                                                 selected: category == selection)
+                        }
+                        .accessibilityIdentifier("kyroSportsCategory-\(category.rawValue)")
+                    }
+                }
+            }
+        #else
         Menu {
             Picker("Sport", selection: Binding(get: { selection }, set: { action($0) })) {
-                ForEach([KyroSportsCategory.all] + KyroSportsDashboardSettings.shared.value.order.filter {
-                    !KyroSportsDashboardSettings.shared.value.hidden.contains($0)
-                }.map { KyroSportsCategory(league: $0) }) { category in
+                ForEach(categories) { category in
                     Label(category.menuName, systemImage: category.symbolName)
                         .tag(category)
                         .accessibilityIdentifier("kyroSportsCategory-\(category.rawValue)")
                 }
             }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: selection.symbolName)
-                    .font(.caption)
-                    .accessibilityHidden(true)
-                Text(selection.menuName)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(KyroTheme.accentInk)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background { Capsule().fill(KyroTheme.selectedFill) }
-            .overlay { Capsule().strokeBorder(KyroTheme.selectedBorder, lineWidth: 1) }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+        } label: { label }
+        #endif
+    }
+
+    private var label: some View {
+        HStack(spacing: 6) {
+            Image(systemName: selection.symbolName)
+                .font(.caption)
+                .accessibilityHidden(true)
+            Text(selection.menuName)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.caption2.weight(.bold))
+                .accessibilityHidden(true)
         }
-        .accessibilityLabel("Sport")
-        .accessibilityValue(selection.menuName)
-        .accessibilityHint("Chooses which sport to show")
-        .accessibilityIdentifier("kyroSportsCategoryFilter")
+        .foregroundStyle(KyroTheme.accentInk)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background { Capsule().fill(KyroTheme.selectedFill) }
+        .overlay { Capsule().strokeBorder(KyroTheme.selectedBorder, lineWidth: 1) }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
