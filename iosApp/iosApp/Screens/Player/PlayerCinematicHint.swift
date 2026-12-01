@@ -17,29 +17,41 @@ struct PlayerCinematicHint: Equatable, Sendable {
     let episodeTitle: String?
     let logoURL: String?
     let backdropURL: String?
+    /// Build 164: the catalog item whose logo the loading screen may look up when `logoURL` is
+    /// nil and the opening screen could not rule a logo out: the series for an episode, the item
+    /// itself otherwise. Nil when the opening screen already knows there is no logo.
+    var logoLookupId: String? = nil
 
     var isEpisode: Bool { seasonNumber != nil || episodeNumber != nil }
 
     /// Picks the presentation for a movie or an episode. An episode leads with its series and uses
     /// the series backdrop before the episode still, which can spoil the episode.
+    /// `logoKnownAbsent` says the opening screen read the logo's owner (a movie's or series' own
+    /// detail) and it has none; otherwise a missing logo is looked up from `seriesId` or the item.
     static func make(contentId: String, isEpisode: Bool, title: String, seriesTitle: String?,
                      seasonNumber: Int?, episodeNumber: Int?, logoURL: String?,
-                     backdropURL: String?, seriesBackdropURL: String?) -> PlayerCinematicHint? {
+                     backdropURL: String?, seriesBackdropURL: String?,
+                     seriesId: String? = nil, logoKnownAbsent: Bool = false) -> PlayerCinematicHint? {
         let title = title.trimmed
         let series = seriesTitle?.trimmed ?? ""
         guard !contentId.isEmpty else { return nil }
+        let logo = logoURL.nonEmpty
+        let lookup: String? = logo != nil || logoKnownAbsent ? nil
+            : (isEpisode ? (seriesId.nonEmpty ?? contentId) : contentId)
         if isEpisode {
             let heading = series.isEmpty ? title : series
             guard !heading.isEmpty else { return nil }
             return PlayerCinematicHint(contentId: contentId, title: heading,
                                        seasonNumber: seasonNumber, episodeNumber: episodeNumber,
                                        episodeTitle: series.isEmpty || title.isEmpty || title == series ? nil : title,
-                                       logoURL: logoURL.nonEmpty,
-                                       backdropURL: seriesBackdropURL.nonEmpty ?? backdropURL.nonEmpty)
+                                       logoURL: logo,
+                                       backdropURL: seriesBackdropURL.nonEmpty ?? backdropURL.nonEmpty,
+                                       logoLookupId: lookup)
         }
         guard !title.isEmpty else { return nil }
         return PlayerCinematicHint(contentId: contentId, title: title, seasonNumber: nil, episodeNumber: nil,
-                                   episodeTitle: nil, logoURL: logoURL.nonEmpty, backdropURL: backdropURL.nonEmpty)
+                                   episodeTitle: nil, logoURL: logo, backdropURL: backdropURL.nonEmpty,
+                                   logoLookupId: lookup)
     }
 
     /// The hint applies only while the player is loading the item it describes.
@@ -55,6 +67,9 @@ struct PlayerCinematicContent: Equatable, Sendable {
     let detail: String?
     let logoURL: String?
     let backdropURL: String?
+    /// Build 164: where to look the logo up when `logoURL` is nil (see `PlayerCinematicHint`).
+    /// An episode found there without a logo of its own falls back to its series' logo.
+    var logoLookupId: String? = nil
 
     /// `episodeTag` formats season and episode in the app's language ("S1 · E2").
     /// `presentedContentId` is the item the player opened on; `loadingContentId` the one loading now.
@@ -70,7 +85,8 @@ struct PlayerCinematicContent: Equatable, Sendable {
             }
             if let name = hint.episodeTitle { parts.append(name) }
             return PlayerCinematicContent(title: hint.title, detail: parts.isEmpty ? nil : parts.joined(separator: " · "),
-                                          logoURL: hint.logoURL, backdropURL: hint.backdropURL ?? fallbackBackdropURL.nonEmpty)
+                                          logoURL: hint.logoURL, backdropURL: hint.backdropURL ?? fallbackBackdropURL.nonEmpty,
+                                          logoLookupId: hint.logoURL == nil ? hint.logoLookupId : nil)
         }
         let series = metadataSeries?.trimmed ?? ""
         let primary = metadataTitle.trimmed
@@ -80,9 +96,12 @@ struct PlayerCinematicContent: Equatable, Sendable {
             if let tag = metadataEpisodeTag?.trimmed, !tag.isEmpty { parts.append(tag) }
             if !primary.isEmpty, primary != series { parts.append(primary) }
         }
-        // The presenter's backdrop belongs to the presented item only.
+        // The presenter's backdrop belongs to the presented item only. No screen passed a logo for
+        // this item (a deep link, Next Up), so it is looked up from the item that is loading.
+        let loadingId = (loadingContentId ?? presentedContentId).trimmed
         return PlayerCinematicContent(title: title, detail: parts.isEmpty ? nil : parts.joined(separator: " · "),
-                                      logoURL: nil, backdropURL: isPresentedItem ? fallbackBackdropURL.nonEmpty : nil)
+                                      logoURL: nil, backdropURL: isPresentedItem ? fallbackBackdropURL.nonEmpty : nil,
+                                      logoLookupId: loadingId.isEmpty ? nil : loadingId)
     }
 }
 

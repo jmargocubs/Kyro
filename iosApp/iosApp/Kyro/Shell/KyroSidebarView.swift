@@ -1,4 +1,6 @@
 #if os(iOS)
+import OSLog
+import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -6,52 +8,179 @@ import UIKit
 // tab bar and mini-player and below anything presented (the video players, sheets and the audio
 // player), so it never competes with full-screen playback. Navigation itself goes through
 // `KyroSidebarNavigator`; nothing here starts or stops media.
+//
+// Build 164: the menu is built once per opening (`KyroSidebarContentHost`), not on every frame of
+// the swipe; the panel compares equal while it only moves, so SwiftUI skips it; and it stays
+// mounted, hidden, after its first build (prepared while the app is idle after launch).
 
-/// What the shell hands the sidebar each time it is drawn.
-struct KyroSidebarContent {
-    let destinations: [KyroSidebarDestination]
-    let extras: [KyroSidebarExtra]
-    let current: KyroSidebarItemID
+/// The profile block at the top of the sidebar.
+struct KyroSidebarProfile: Equatable {
+    var name: String
+    var avatarEmoji: String?
+    var avatarImageURL: String?
+    var serverName: String?
+    /// Switch Profile, Add Profile, or neither (a handed-off session).
+    var row: ProfileMenuRow?
+}
+
+/// Everything the sidebar draws, as plain values. Equal snapshots draw the same panel.
+struct KyroSidebarSnapshot: Equatable {
+    var destinations: [KyroSidebarDestination]
+    var extras: [KyroSidebarExtra]
+    var current: KyroSidebarItemID
+    var profile: KyroSidebarProfile
+}
+
+/// What the rows do. Rebuilt with each snapshot and never compared.
+struct KyroSidebarActions {
     let select: (KyroSidebarItemID) -> Void
-    let switchProfile: (() -> Void)?
-    let addProfile: (() -> Void)?
+    let switchProfile: () -> Void
+    let addProfile: () -> Void
     let changeAccount: () -> Void
 }
 
-/// The scrim, the panel, and the close drag. Draws nothing while closed.
+/// What the shell hands the sidebar once per opening.
+struct KyroSidebarContent {
+    let snapshot: KyroSidebarSnapshot
+    let actions: KyroSidebarActions
+}
+
+/// Builds the sidebar's content when an opening starts and keeps it until the next one, and
+/// records how each opening went (`KyroSidebarGestureTrace`).
+@MainActor
+@Observable
+final class KyroSidebarContentHost {
+    static let shared = KyroSidebarContentHost()
+
+    /// Nil until the first build; from then on the panel stays mounted.
+    private(set) var content: KyroSidebarContent?
+
+    /// Set by the shell on every pass, so a build always reads the shell's current state.
+    @ObservationIgnored var provider: (() -> KyroSidebarContent)?
+    @ObservationIgnored private var trace = KyroSidebarGestureTrace()
+    @ObservationIgnored private var traceSource = ""
+    @ObservationIgnored private var hasOpenedSinceLaunch = false
+    @ObservationIgnored private var frameClock: KyroSidebarFrameClock?
+
+    private static let logger = Logger(subsystem: "com.kyro.app", category: "Sidebar")
+    private static let signposter = OSSignposter(subsystem: "com.kyro.app", category: "Sidebar")
+
+    /// Builds the menu for this opening. Returns how long the build took, in seconds.
+    @discardableResult
+    func prepareForOpening() -> Double {
+        guard let provider else { return 0 }
+        let interval = Self.signposter.beginInterval("prepare")
+        let start = CACurrentMediaTime()
+        content = provider()
+        let duration = CACurrentMediaTime() - start
+        Self.signposter.endInterval("prepare", interval)
+        return duration
+    }
+
+    /// While the app is idle after launch: build the panel once, off screen, and read the saved
+    /// accounts (a keychain read) so neither happens under the first swipe.
+    func prewarm() {
+        _ = AccountDirectory.shared
+        if content == nil { prepareForOpening() }
+    }
+
+    func beginTrace(source: String, prepareDuration: Double) {
+        trace.began(at: CACurrentMediaTime(), prepareDuration: prepareDuration)
+        traceSource = source
+        frameClock?.finish()
+        frameClock = KyroSidebarFrameClock { [weak self] time in
+            guard let self, let gap = self.trace.frame(at: time) else { return }
+            Self.logger.notice("sidebar stall gap_ms=\(Int(gap * 1000), privacy: .public)")
+        }
+    }
+
+    func endTrace(opened: Bool) {
+        frameClock?.finish()
+        frameClock = nil
+        let isFirst = !hasOpenedSinceLaunch && opened
+        if opened { hasOpenedSinceLaunch = true }
+        guard let summary = trace.ended(at: CACurrentMediaTime(), opened: opened, source: traceSource,
+                                        isFirstOpen: isFirst) else { return }
+        Self.logger.notice("sidebar open \(summary.journalState, privacy: .public)")
+        if summary.isNotable { KyroLifecycleJournal.record("sidebar", "open", summary.journalState) }
+    }
+}
+
+/// A display link for the length of one opening. It ticks every frame whether or not the finger
+/// moves, so a long gap between ticks is the main thread being busy.
+@MainActor
+private final class KyroSidebarFrameClock: NSObject {
+    private var link: CADisplayLink?
+    private let onFrame: (Double) -> Void
+
+    init(onFrame: @escaping (Double) -> Void) {
+        self.onFrame = onFrame
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick(_ link: CADisplayLink) { onFrame(CACurrentMediaTime()) }
+
+    func finish() {
+        link?.invalidate()
+        link = nil
+    }
+}
+
+/// The scrim, the panel, and the close drag. Once built, the panel stays mounted off screen.
 struct KyroSidebarOverlay: View {
     @Bindable var store: KyroSidebarStore
-    /// Built only while the sidebar shows, so a closed sidebar never reads the router.
-    let content: () -> KyroSidebarContent
+    let host: KyroSidebarContentHost
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Width of the soft edge drawn beside the panel instead of a live shadow.
+    private static let edgeShadowWidth: CGFloat = 22
+
     var body: some View {
-        if store.isVisible {
+        let progress = store.presentedProgress
+        let isShown = progress > 0
+        if host.content != nil || isShown {
             GeometryReader { proxy in
                 let width = KyroSidebarEdgePolicy.width(container: proxy.size.width)
                 let leadingInset = proxy.safeAreaInsets.leading
                 let panelWidth = width + leadingInset
-                let progress = store.presentedProgress
                 ZStack(alignment: .leading) {
-                    Color.black.opacity(0.55 * progress)
-                        .ignoresSafeArea()
-                        .contentShape(Rectangle())
-                        .onTapGesture { settle(open: false) }
-                        .accessibilityHidden(true)
-                    // Laid out inside the safe area; only its background reaches the screen edges.
-                    KyroSidebarPanel(content: content(), store: store, close: { settle(open: false) })
-                        .frame(width: width)
-                        .frame(maxHeight: .infinity)
-                        .offset(x: reduceMotion ? 0 : -panelWidth * (1 - progress))
-                        .opacity(reduceMotion ? progress : 1)
+                    if isShown {
+                        Color.black.opacity(0.55 * progress)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture { settle(open: false) }
+                            .accessibilityHidden(true)
+                    }
+                    if let content = host.content {
+                        // Laid out inside the safe area; only its background reaches the edges.
+                        KyroSidebarPanel(snapshot: content.snapshot, actions: content.actions, store: store,
+                                         close: { settle(open: false) })
+                            .equatable()
+                            .frame(width: width)
+                            .frame(maxHeight: .infinity)
+                            .offset(x: offset(progress: progress, panelWidth: panelWidth))
+                            .opacity(reduceMotion ? progress : (isShown ? 1 : 0))
+                    }
                 }
-                .simultaneousGesture(closeDrag(width: panelWidth))
+                .simultaneousGesture(closeDrag(width: panelWidth), including: isShown ? .all : .none)
             }
-            .accessibilityAddTraits(.isModal)
+            .allowsHitTesting(isShown)
+            .accessibilityHidden(!isShown)
+            .accessibilityAddTraits(isShown ? .isModal : [])
             .accessibilityAction(.escape) { settle(open: false) }
             .transition(.identity)
         }
+    }
+
+    private func offset(progress: Double, panelWidth: CGFloat) -> CGFloat {
+        if reduceMotion { return 0 }
+        // Fully closed also hides the soft edge beside the panel.
+        let hidden = progress > 0 ? 0 : Self.edgeShadowWidth
+        return -panelWidth * (1 - progress) - hidden
     }
 
     private func settle(open: Bool) {
@@ -76,12 +205,16 @@ struct KyroSidebarOverlay: View {
     }
 }
 
-private struct KyroSidebarPanel: View {
-    let content: KyroSidebarContent
-    @Bindable var store: KyroSidebarStore
+/// Equal while only the drawer moves, so dragging never rebuilds the rows or the avatar.
+private struct KyroSidebarPanel: View, Equatable {
+    let snapshot: KyroSidebarSnapshot
+    let actions: KyroSidebarActions
+    let store: KyroSidebarStore
     let close: () -> Void
 
-    private let profileStore = CurrentProfileStore.shared
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.snapshot == rhs.snapshot && lhs.store === rhs.store
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -89,11 +222,11 @@ private struct KyroSidebarPanel: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     VStack(spacing: 4) {
-                        ForEach(content.destinations) { destination in
+                        ForEach(snapshot.destinations) { destination in
                             row(.destination(destination), title: destination.title, systemImage: destination.systemImage)
                         }
                     }
-                    if !content.extras.isEmpty {
+                    if !snapshot.extras.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Libraries")
                                 .font(.footnote.weight(.semibold))
@@ -101,7 +234,7 @@ private struct KyroSidebarPanel: View {
                                 .textCase(.uppercase)
                                 .padding(.horizontal, 14)
                                 .accessibilityAddTraits(.isHeader)
-                            ForEach(content.extras) { extra in
+                            ForEach(snapshot.extras) { extra in
                                 row(extra.id, title: extra.title, systemImage: extra.systemImage)
                             }
                         }
@@ -122,7 +255,8 @@ private struct KyroSidebarPanel: View {
         .accessibilityIdentifier("kyroSidebar")
     }
 
-    /// Nearly opaque, so rows stay readable over any page.
+    /// Nearly opaque, so rows stay readable over any page. A drawn gradient stands in for a live
+    /// shadow, which would be re-rendered off screen on every frame of the swipe.
     private var background: some View {
         ZStack {
             KyroSignature.night.opacity(0.97)
@@ -132,16 +266,21 @@ private struct KyroSidebarPanel: View {
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
         }
-        .shadow(color: .black.opacity(0.45), radius: 18, x: 6)
+        .overlay(alignment: .trailing) {
+            LinearGradient(colors: [.black.opacity(0.4), .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 22)
+                .offset(x: 22)
+                .allowsHitTesting(false)
+        }
         .ignoresSafeArea()
     }
 
     private var header: some View {
-        let profile = profileStore.profile
+        let profile = snapshot.profile
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
-                ProfileAvatarView(avatar: profile?.avatarEmoji, imageUrl: profile?.avatarImageUrl,
-                                  name: profile?.name ?? "", size: 52, backgroundColor: .siloSurfaceVariant)
+                ProfileAvatarView(avatar: profile.avatarEmoji, imageUrl: profile.avatarImageURL,
+                                  name: profile.name, size: 52, backgroundColor: .siloSurfaceVariant)
                     .accessibilityHidden(true)
                 Spacer()
                 Button(action: close) {
@@ -156,10 +295,10 @@ private struct KyroSidebarPanel: View {
                 .accessibilityLabel("Close navigation menu")
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(profile?.name ?? "Profile")
+                Text(profile.name.isEmpty ? "Profile" : profile.name)
                     .font(.title3.weight(.bold))
                     .lineLimit(1)
-                if let server = ServerRegistry.shared.activeServer?.displayName {
+                if let server = profile.serverName {
                     Text(server)
                         .font(.footnote)
                         .foregroundStyle(KyroModernStyle.secondary)
@@ -168,12 +307,15 @@ private struct KyroSidebarPanel: View {
             }
             .accessibilityElement(children: .combine)
             HStack(spacing: 8) {
-                if let switchProfile = content.switchProfile {
-                    profileButton("Switch Profile", systemImage: "person.2", action: switchProfile)
-                } else if let addProfile = content.addProfile {
-                    profileButton("Add Profile", systemImage: "person.badge.plus", action: addProfile)
+                switch profile.row {
+                case .switchProfile:
+                    profileButton("Switch Profile", systemImage: "person.2", action: actions.switchProfile)
+                case .addProfile:
+                    profileButton("Add Profile", systemImage: "person.badge.plus", action: actions.addProfile)
+                case nil:
+                    EmptyView()
                 }
-                profileButton("Accounts", systemImage: "person.crop.circle.badge.checkmark", action: content.changeAccount)
+                profileButton("Accounts", systemImage: "person.crop.circle.badge.checkmark", action: actions.changeAccount)
             }
         }
         .padding(.horizontal, 6)
@@ -193,8 +335,8 @@ private struct KyroSidebarPanel: View {
     }
 
     private func row(_ id: KyroSidebarItemID, title: String, systemImage: String) -> some View {
-        let isCurrent = id == content.current
-        return Button { content.select(id) } label: {
+        let isCurrent = id == snapshot.current
+        return Button { actions.select(id) } label: {
             HStack(spacing: 14) {
                 Image(systemName: systemImage)
                     .font(.system(size: 18, weight: .semibold))
@@ -252,21 +394,32 @@ struct KyroSidebarShellAttachment: ViewModifier {
     let content: () -> KyroSidebarContent
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let host = KyroSidebarContentHost.shared
 
     func body(content view: Content) -> some View {
         if isActive {
+            let _ = host.provider = content
             view
-                .environment(\.kyroSidebarOpen, KyroSidebarOpenAction { [store, reduceMotion] in
+                .environment(\.kyroSidebarOpen, KyroSidebarOpenAction { [store, host, reduceMotion] in
+                    let duration = host.prepareForOpening()
+                    host.beginTrace(source: "button", prepareDuration: duration)
                     withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.28)) { store.open() }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { host.endTrace(opened: true) }
                 })
-                .overlay { KyroSidebarOverlay(store: store, content: content) }
+                .overlay { KyroSidebarOverlay(store: store, host: host) }
                 .background {
-                    KyroSidebarEdgeSwipe(store: store, isAvailable: isAvailable)
+                    KyroSidebarEdgeSwipe(store: store, host: host, isAvailable: isAvailable)
                         .frame(width: 0, height: 0)
                         .accessibilityHidden(true)
                 }
                 .sheet(isPresented: $store.isEditing) {
                     NavigationStack { KyroSidebarEditor(store: store, showsDone: true) }
+                }
+                .task {
+                    // Once the first screen has settled, never under a swipe.
+                    try? await Task.sleep(for: .seconds(1.5))
+                    guard !Task.isCancelled else { return }
+                    host.prewarm()
                 }
         } else {
             view
@@ -327,11 +480,12 @@ struct KyroSidebarEditor: View {
 
 /// Installs a left-screen-edge pan on the window that drags the sidebar open. UIKit owns the
 /// recognizer so taps and scrolls near the edge keep working: it only begins on a real edge pan,
-/// and only while the shell's root is in view with nothing presented. On a pushed page the edge
+/// and only while a destination root is in view with nothing presented. On a deeper page the edge
 /// belongs to the system Back gesture.
 struct KyroSidebarEdgeSwipe: UIViewRepresentable {
     let store: KyroSidebarStore
-    /// The app stack is empty and nothing the shell owns is up.
+    let host: KyroSidebarContentHost
+    /// A destination root is in view and nothing the shell owns is up.
     let isAvailable: () -> Bool
 
     func makeUIView(context: Context) -> HostView {
@@ -345,7 +499,7 @@ struct KyroSidebarEdgeSwipe: UIViewRepresentable {
         context.coordinator.isAvailable = isAvailable
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(store: store, isAvailable: isAvailable) }
+    func makeCoordinator() -> Coordinator { Coordinator(store: store, host: host, isAvailable: isAvailable) }
 
     final class HostView: UIView {
         weak var coordinator: Coordinator?
@@ -359,6 +513,7 @@ struct KyroSidebarEdgeSwipe: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let store: KyroSidebarStore
+        let host: KyroSidebarContentHost
         var isAvailable: () -> Bool
         private weak var window: UIWindow?
         private lazy var recognizer: UIScreenEdgePanGestureRecognizer = {
@@ -369,8 +524,13 @@ struct KyroSidebarEdgeSwipe: UIViewRepresentable {
             return recognizer
         }()
 
-        init(store: KyroSidebarStore, isAvailable: @escaping () -> Bool) {
+        /// How far from the screen's left edge a horizontal scroller may start and still have to
+        /// wait for the edge pan.
+        private static let edgeScrollerZone: CGFloat = 24
+
+        init(store: KyroSidebarStore, host: KyroSidebarContentHost, isAvailable: @escaping () -> Bool) {
             self.store = store
+            self.host = host
             self.isAvailable = isAvailable
         }
 
@@ -408,11 +568,17 @@ struct KyroSidebarEdgeSwipe: UIViewRepresentable {
             return true
         }
 
-        /// Scroll views at the edge wait briefly for the edge pan to fail, so a carousel scrolled
-        /// from the very edge does not steal the swipe. Only while the swipe can open the sidebar.
+        /// Only a horizontal scroller that reaches the screen's left edge (a carousel) waits for the
+        /// edge pan to fail, so a swipe from its first card opens the sidebar. Vertical feeds and
+        /// scrollers away from the edge start at once.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other.view is UIScrollView && isAllowedNow
+            guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer,
+                  let window else { return false }
+            let scrollsHorizontally = scroll.contentSize.width > scroll.bounds.width + 1
+            guard scrollsHorizontally else { return false }
+            let frame = scroll.convert(scroll.bounds, to: window)
+            return frame.minX <= Self.edgeScrollerZone && isAllowedNow
         }
 
         @objc private func handle(_ recognizer: UIScreenEdgePanGestureRecognizer) {
@@ -420,6 +586,9 @@ struct KyroSidebarEdgeSwipe: UIViewRepresentable {
             let progress = max(0, min(1, translation / width))
             switch recognizer.state {
             case .began:
+                // The menu is built here, once, not on every update that follows.
+                let duration = host.prepareForOpening()
+                host.beginTrace(source: "edge", prepareDuration: duration)
                 store.dragProgress = Double(progress)
             case .changed:
                 store.dragProgress = Double(progress)
@@ -427,8 +596,10 @@ struct KyroSidebarEdgeSwipe: UIViewRepresentable {
                 let velocity = recognizer.velocity(in: recognizer.view).x
                 let open = KyroSidebarEdgePolicy.settlesOpen(progress: progress, velocity: velocity, width: width)
                 withAnimation(.snappy(duration: 0.28)) { open ? store.open() : store.close() }
+                host.endTrace(opened: open)
             case .cancelled, .failed:
                 withAnimation(.snappy(duration: 0.2)) { store.close() }
+                host.endTrace(opened: false)
             default:
                 break
             }

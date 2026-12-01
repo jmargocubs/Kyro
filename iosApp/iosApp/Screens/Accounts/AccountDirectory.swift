@@ -45,9 +45,14 @@ final class AccountDirectory {
 
     private let store: AccountStore
 
+    /// Whether `shared` exists yet. Its creation reads the keychain, so code on an interactive
+    /// path (the sidebar's swipe) checks this instead of creating it (Build 164).
+    private(set) static var isLoaded = false
+
     init(store: AccountStore = .shared) {
         self.store = store
         reload()
+        if store === AccountStore.shared { Self.isLoaded = true }
     }
 
     func reload() {

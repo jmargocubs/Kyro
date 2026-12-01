@@ -285,7 +285,8 @@ enum KyroBuild163HostChecks {
         check(view.contains("window.rootViewController?.presentedViewController != nil"),
               "nothing presented (players, sheets) may be under the swipe")
         check(view.contains("if current is UISlider { return false }"), "sliders keep their drags")
-        check(view.contains(".accessibilityAddTraits(.isModal)") && view.contains(".accessibilityAction(.escape)"),
+        // Build 164 keeps the panel mounted, so the trait applies only while it shows.
+        check(view.contains(".accessibilityAddTraits(isShown ? .isModal : [])") && view.contains(".accessibilityAction(.escape)"),
               "VoiceOver treats the sidebar as modal and can escape it")
         check(view.contains(".onTapGesture { settle(open: false) }"), "tapping outside closes")
         check(!view.contains("stop(") && !view.contains("pause("), "the sidebar never controls playback")

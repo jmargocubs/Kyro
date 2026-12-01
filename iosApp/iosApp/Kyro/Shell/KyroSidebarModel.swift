@@ -243,6 +243,80 @@ enum KyroSidebarEdgePolicy {
     }
 }
 
+/// Build 164: timing for one opening of the sidebar, so a device journal can show where a slow
+/// open went: building the menu, or the main thread missing frames while the sidebar follows the
+/// finger. Frames come from a display link that ticks whether or not the finger moves, so a long
+/// gap is the main thread being busy, not a finger held still. Times are seconds from one
+/// monotonic clock (`CACurrentMediaTime`).
+struct KyroSidebarGestureTrace: Equatable, Sendable {
+    /// A gap between two frames longer than this means the main thread was busy.
+    static let stallThreshold = 0.25
+
+    struct Summary: Equatable, Sendable {
+        let source: String
+        let prepareMilliseconds: Int
+        let durationMilliseconds: Int
+        let maxGapMilliseconds: Int
+        let updates: Int
+        let stalls: Int
+        let opened: Bool
+        let isFirstOpen: Bool
+
+        var journalState: String {
+            "source=\(source) first=\(isFirstOpen) prepare_ms=\(prepareMilliseconds) duration_ms=\(durationMilliseconds) "
+                + "max_gap_ms=\(maxGapMilliseconds) updates=\(updates) stalls=\(stalls) opened=\(opened)"
+        }
+
+        /// Worth a journal line: any stall, a slow menu build, or the first open after launch.
+        var isNotable: Bool { stalls > 0 || prepareMilliseconds >= 50 || isFirstOpen }
+    }
+
+    private(set) var startedAt: Double?
+    private(set) var lastEventAt: Double?
+    private(set) var maxGap: Double = 0
+    private(set) var updates = 0
+    private(set) var stalls = 0
+    private(set) var prepareDuration: Double = 0
+
+    var isActive: Bool { startedAt != nil }
+
+    mutating func began(at time: Double, prepareDuration: Double) {
+        startedAt = time
+        lastEventAt = time
+        maxGap = 0
+        updates = 0
+        stalls = 0
+        self.prepareDuration = max(0, prepareDuration)
+    }
+
+    /// Records a main-thread frame. Returns the gap when it was a stall.
+    @discardableResult
+    mutating func frame(at time: Double) -> Double? {
+        guard let last = lastEventAt else { return nil }
+        let gap = max(0, time - last)
+        lastEventAt = time
+        updates += 1
+        maxGap = max(maxGap, gap)
+        guard gap > Self.stallThreshold else { return nil }
+        stalls += 1
+        return gap
+    }
+
+    /// Ends the opening; nil when none was in progress.
+    mutating func ended(at time: Double, opened: Bool, source: String, isFirstOpen: Bool) -> Summary? {
+        guard let startedAt else { return nil }
+        let summary = Summary(source: source,
+                              prepareMilliseconds: Self.milliseconds(prepareDuration),
+                              durationMilliseconds: Self.milliseconds(time - startedAt),
+                              maxGapMilliseconds: Self.milliseconds(maxGap),
+                              updates: updates, stalls: stalls, opened: opened, isFirstOpen: isFirstOpen)
+        self = KyroSidebarGestureTrace()
+        return summary
+    }
+
+    private static func milliseconds(_ seconds: Double) -> Int { Int((max(0, seconds) * 1000).rounded()) }
+}
+
 /// Sole owner of the sidebar's open state, interactive drag, and saved order.
 @MainActor
 @Observable

@@ -75,7 +75,8 @@ struct BoxSetDetailView: View {
             contentId: movie.contentId,
             libraryId: viewModel.libraryId,
             posterURL: movie.posterUrl,
-            backdropURL: movie.backdropUrl
+            backdropURL: movie.backdropUrl,
+            cinematic: .forBrowseItem(movie)
         )
     }
 

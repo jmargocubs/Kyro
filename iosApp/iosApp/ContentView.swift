@@ -1483,6 +1483,8 @@ struct ContentView: View {
         revision: UInt,
         identity: DeepLinkIdentity
     ) async {
+        // Build 164: the detail read here also gives the loading screen its title, logo and art.
+        var resolvedDetail: ItemDetail?
         do {
             let detail = try await SiloAPI.shared.itemDetail(contentId: contentId)
             guard canCompletePlayDeepLink(revision: revision, identity: identity) else {
@@ -1492,6 +1494,7 @@ struct ContentView: View {
                 audioStore.play(contentId: contentId)
                 return
             }
+            resolvedDetail = detail
         } catch {
             // Fall through to the existing video route when the type cannot be resolved.
         }
@@ -1502,7 +1505,8 @@ struct ContentView: View {
         router.presentPlayer(
             contentId: contentId,
             startFromBeginning: false,
-            resumePosition: nil
+            resumePosition: nil,
+            cinematic: .forDetail(resolvedDetail, playing: contentId, episodes: [])
         )
     }
 
@@ -3670,11 +3674,17 @@ struct MainTabView: View {
         }
     }
 
+    /// Built once per opening of the sidebar (Build 164), never per frame of the swipe.
     private func sidebarContent() -> KyroSidebarContent {
         let navigator = KyroSidebarNavigator.shared
         let extras = sidebarExtras
         let owner = sidebarOwner
-        let profileRow = ProfileMenuRow.row(for: AccountDirectory.shared.openAccount)
+        // The saved accounts are read from the keychain when first used. The sidebar reads them
+        // only once they are loaded (at launch, while idle), so a swipe never waits on the keychain.
+        let profileRow: ProfileMenuRow? = AccountDirectory.isLoaded
+            ? ProfileMenuRow.row(for: AccountDirectory.shared.openAccount)
+            : .switchProfile
+        let profile = CurrentProfileStore.shared.profile
         let sidebar = kyroSidebar
         func closing(_ action: @escaping () -> Void) -> () -> Void {
             {
@@ -3682,7 +3692,7 @@ struct MainTabView: View {
                 action()
             }
         }
-        return KyroSidebarContent(
+        let snapshot = KyroSidebarSnapshot(
             destinations: sidebar.preferences.visible { destination in
                 switch destination {
                 case .downloads: DownloadManager.shared.downloadsEnabled
@@ -3692,16 +3702,21 @@ struct MainTabView: View {
             },
             extras: extras,
             current: navigator.current(router: router, navigation: kyroNavigation),
+            profile: KyroSidebarProfile(name: profile?.name ?? "", avatarEmoji: profile?.avatarEmoji,
+                                        avatarImageURL: profile?.avatarImageUrl,
+                                        serverName: serverRegistry.activeServer?.displayName, row: profileRow)
+        )
+        return KyroSidebarContent(snapshot: snapshot, actions: KyroSidebarActions(
             select: { [router, kyroNavigation] item in
                 closing {
                     navigator.open(item, extraRoute: extras.first { $0.id == item }?.route,
                                    router: router, navigation: kyroNavigation, owner: owner)
                 }()
             },
-            switchProfile: profileRow == .switchProfile ? closing { [router] in router.switchProfile() } : nil,
-            addProfile: profileRow == .addProfile ? closing { [router] in router.beginAddProfile() } : nil,
+            switchProfile: closing { [router] in router.switchProfile() },
+            addProfile: closing { [router] in router.beginAddProfile() },
             changeAccount: closing { [router] in router.showChangeAccount() }
-        )
+        ))
     }
 
     private func statusColumnBar(_ layout: StatusColumnLayout) -> some View {

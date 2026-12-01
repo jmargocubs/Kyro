@@ -21,8 +21,14 @@ struct PlayerCinematicLoadingView: View {
     @State private var loadedBackdrop: UIImage?
     @State private var loadedLogo: UIImage?
     @State private var logoFailed = false
+    @State private var lookedUpLogoURL: String?
     @State private var isSlow = false
     @State private var drift = false
+
+    private struct LogoTaskID: Equatable {
+        let url: String?
+        let lookupId: String?
+    }
 
     /// After this long the screen says so, without guessing at progress.
     static let slowStartNotice: Duration = .seconds(8)
@@ -47,7 +53,7 @@ struct PlayerCinematicLoadingView: View {
             if phase == .preparing { cancelButton }
         }
         .task(id: content.backdropURL) { await loadBackdrop() }
-        .task(id: content.logoURL) { await loadLogo() }
+        .task(id: LogoTaskID(url: content.logoURL, lookupId: content.logoLookupId)) { await loadLogo() }
         .task(id: phase) {
             isSlow = false
             guard phase == .preparing else { return }
@@ -185,7 +191,7 @@ struct PlayerCinematicLoadingView: View {
 
     /// A decode of the logo already in memory (the detail page or a marquee drew it).
     private var cachedLogo: UIImage? {
-        guard !logoFailed, let value = content.logoURL, let url = URL(string: value) else { return nil }
+        guard !logoFailed, let value = logoURL, let url = URL(string: value) else { return nil }
         let box = Self.logoPointBox
         return PosterImageCache.cachedVariant(
             of: url, for: CGSize(width: box.width * displayScale, height: box.height * displayScale))?.image
@@ -206,10 +212,20 @@ struct PlayerCinematicLoadingView: View {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { loadedBackdrop = image }
     }
 
+    /// The logo the opening screen passed, else the one looked up for this item (Build 164).
+    private var logoURL: String? { content.logoURL ?? lookedUpLogoURL }
+
     private func loadLogo() async {
         loadedLogo = nil
         logoFailed = false
-        guard let value = content.logoURL, let url = URL(string: value) else { return }
+        lookedUpLogoURL = nil
+        if content.logoURL == nil, let lookupId = content.logoLookupId {
+            // One metadata read (shared with any other screen asking for the same item), after
+            // playback has already been asked to start. No logo means the title text stays.
+            guard let found = await Self.lookUpLogo(contentId: lookupId), !Task.isCancelled else { return }
+            lookedUpLogoURL = found
+        }
+        guard let value = logoURL, let url = URL(string: value) else { return }
         if let cached = cachedLogo {
             loadedLogo = cached
             return
@@ -224,6 +240,17 @@ struct PlayerCinematicLoadingView: View {
             // The title text stands in for a missing or broken logo.
             logoFailed = true
         }
+    }
+
+    /// The item's official logo, or for an episode without one, its series' logo.
+    private static func lookUpLogo(contentId: String) async -> String? {
+        guard let detail = try? await MetadataRequestPool.shared.itemDetail(contentId: contentId) else { return nil }
+        if let logo = detail.logoUrl, !logo.isEmpty { return logo }
+        guard SiloMediaType.isEpisode(detail.type), let seriesId = detail.seriesId, !seriesId.isEmpty,
+              seriesId != contentId,
+              let series = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId),
+              let logo = series.logoUrl, !logo.isEmpty else { return nil }
+        return logo
     }
 }
 #endif
