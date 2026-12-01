@@ -51,3 +51,14 @@ Packages/AetherEngine/Tests/AetherEngineTests/EngineTLSHandshakeTests.swift:priv
 Packages/AetherEngine/Tests/AetherEngineTests/CompositionOffsetRepairFirstSeekTests.swift:square-access-token:133
 Packages/AetherEngine/Tests/AetherEngineTests/HLSOriginRelayTests.swift:generic-api-key:35
 Packages/AetherEngine/Tests/AetherEngineTests/LogRedactionTests.swift:generic-api-key:13
+a353f108214b5acd5ff00e38b434a5d97a2faf38:iosApp/iosApp/Kyro/Podcasts/KyroPodcastSkipping.swift:generic-api-key:175
+c7d185407a6d1a6617f3f79b70fa1d7c5a22158a:iosApp/Tests/SettingsBackupLiveRegistryTests.swift:generic-api-key:128
+e88b9e673586b7b4eea49065172ef6c40fe992c1:iosApp/iosApp/Kyro/LiveTVNavigation/KyroLiveTVNavigationPreferences.swift:generic-api-key:233
+e88b9e673586b7b4eea49065172ef6c40fe992c1:iosApp/iosApp/Kyro/Shell/KyroGlobalNavigation.swift:generic-api-key:138
+749beda5604918728883d9ed7536f3f599ab5a7c:iosApp/iosApp/LiveTV/LiveTVService.swift:generic-api-key:33
+90dd878a6b5c9a8f98a9655b4328195cece7d45f:iosApp/Tests/Fixtures/PlaybackV3/native-decision_response.json:generic-api-key:105
+eca4f94a198a15d2b2f1b7742e1d0656f3bd1e5c:iosApp/Tests/Fixtures/PlaybackV3/decision_response.json:generic-api-key:95
+eb84a562245968f3816ac0286f04008b9e93b840:iosApp/Tests/HostedDiagnosticsAPITests.swift:generic-api-key:776
+eb84a562245968f3816ac0286f04008b9e93b840:iosApp/Tests/HostedDiagnosticsAPITests.swift:generic-api-key:943
+0b71ff25900b242b48ad386a72ee95d031cd63a3:iosApp/iosApp/Shared/Diagnostics/DiagnosticsDestination.swift:generic-api-key:21
+66b0c690e1d18a821e801451080560b7171e5d11:iosApp/iosApp/Shared/Diagnostics/DiagnosticsConsentStore.swift:generic-api-key:57
