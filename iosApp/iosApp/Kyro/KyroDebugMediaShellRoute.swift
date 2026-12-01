@@ -67,7 +67,7 @@ private struct KyroDebugMediaHome: View {
                     AppWordmarkView(placement: .compactHeader)
                     Spacer(minLength: 8)
                     TabTopBarActions(onSearch: {}, onOpenSettings: {}, onOpenRequests: {},
-                                     onSwitchProfile: {}, onSwitchServer: {}, onSignOut: {})
+                                     onSwitchProfile: {}, onSignOut: {})
                 }
                 .padding(.horizontal, SiloTheme.padding)
 

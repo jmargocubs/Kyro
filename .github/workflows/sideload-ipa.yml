@@ -41,7 +41,7 @@ jobs:
         env:
           PLATFORM: ${{ inputs.platform }}
         run: |
-          ios='{"platform":"iOS","lane":"ipa_ios_unsigned","cache_scheme":"Silo-device","artifact":"Silo-iOS-unsigned-ipa","ipa_path":"build/ios-unsigned/Silo-unsigned.ipa"}'
+          ios='{"platform":"iOS","lane":"ipa_ios_unsigned","cache_scheme":"Silo-device","artifact":"KyroX-Public-iOS-unsigned-ipa","ipa_path":"build/public-ios-unsigned/Silo-unsigned.ipa"}'
           tvos='{"platform":"tvOS","lane":"ipa_tvos_unsigned","cache_scheme":"SiloTV-device","artifact":"SiloTV-tvOS-unsigned-ipa","ipa_path":"build/tvos-unsigned/SiloTV-unsigned.ipa"}'
           case "$PLATFORM" in
             ios)  include="[$ios]" ;;
@@ -81,7 +81,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+      - name: Install Gitleaks
+        run: go install github.com/gitleaks/gitleaks/v8@v8.30.1
+      - name: Scan release source history for secrets
+        run: |
+          python3 scripts/ci/check-public-source.py
+          "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --log-opts=HEAD .
       - id: rel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -199,6 +209,15 @@ jobs:
           BUILD_NUMBER: ${{ needs.release.outputs.build_number }}
           # Linked from Settings > About > Source Code in the built app.
           SILO_RELEASE_SOURCE_URL: ${{ needs.source.outputs.source_url }}
+
+      - name: Enforce public iOS privacy gate
+        if: ${{ matrix.platform == 'iOS' }}
+        run: |
+          python3 scripts/ci/check-public-ipa.py "${{ matrix.ipa_path }}"
+          if strings "${{ matrix.ipa_path }}" | rg -qi 'northside|tail[0-9a-f]+\.ts\.net'; then
+            echo 'Personal integration marker found in public release input' >&2
+            exit 1
+          fi
 
       - name: Upload ${{ matrix.platform }} IPA artifact
         uses: actions/upload-artifact@v4

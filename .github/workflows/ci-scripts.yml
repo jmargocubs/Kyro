@@ -39,6 +39,12 @@ jobs:
         run: ruby scripts/ci/fastlane.test.rb
       - name: Test subtitle packaging validation
         run: python3 scripts/ci/validate-subtitle-packaging.test.py
+      - name: Test public IPA privacy gate
+        run: python3 scripts/ci/check-public-ipa.test.py
+      - name: Test Personal/Public privacy architecture
+        run: python3 scripts/ci/check-build-privacy.test.py
+      - name: Test public source history privacy gate
+        run: python3 scripts/ci/check-public-source.test.py
       - name: Test API v2 fixture sync
         run: bash scripts/sync-apiv2-fixtures.test.sh
       - name: Test the /api/v1 path guard

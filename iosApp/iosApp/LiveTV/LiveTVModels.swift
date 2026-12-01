@@ -664,8 +664,14 @@ protocol LiveTVEngineDriving: AnyObject {
     func recoverLiveSource() -> Bool
     func play()
     func pause()
+    /// Read-only metrics for optional telemetry. Alternate/test engines may omit them.
+    func telemetryMetrics() -> LiveTVTelemetryMetrics?
     /// Ends the session. Only a final stop, Live TV closing, may release the audio session.
     func stop(final: Bool, releaseAudioSession: Bool)
+}
+
+extension LiveTVEngineDriving {
+    func telemetryMetrics() -> LiveTVTelemetryMetrics? { nil }
 }
 
 /// What the playback controller asks of the session.
@@ -733,6 +739,7 @@ final class LiveTVPlaybackController {
             }
             if oldValue != state {
                 KyroLifecycleJournal.record("livetv", "session_state", "\(oldValue)->\(state)")
+                telemetryStateChanged?(oldValue, state)
             }
         }
     }
@@ -751,6 +758,8 @@ final class LiveTVPlaybackController {
     }
 
     @ObservationIgnored weak var output: (any LiveTVPlaybackOutput)?
+    @ObservationIgnored var telemetryStateChanged: ((LiveTVPlaybackState, LiveTVPlaybackState) -> Void)?
+    @ObservationIgnored private(set) var telemetryTerminationReason = "playback_error"
     @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private(set) var activeURL: URL?
     @ObservationIgnored private(set) var hasStartedPlayback = false
@@ -1001,6 +1010,7 @@ final class LiveTVPlaybackController {
         lastRetuneAt = nil
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
             output?.clear(final: false)
+            telemetryTerminationReason = "unsupported_address"
             state = .failed
             errorMessage = "This channel uses an unsupported stream address."
             return
@@ -1076,6 +1086,7 @@ final class LiveTVPlaybackController {
         #endif
         invalidateCurrentStream()
         output?.clear(final: false)
+        telemetryTerminationReason = failure == .streamEnded ? "stream_ended" : "playback_error"
         state = .failed
         errorMessage = failure.message
         failureDetail = detail
@@ -1121,10 +1132,27 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
 
     @ObservationIgnored private let makeEngine: @MainActor () throws -> any LiveTVEngineDriving
     @ObservationIgnored private let isOtherVideoActive: @MainActor () -> Bool
+    @ObservationIgnored private let telemetryScheduler: any LiveTVScheduling
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var audioSessionClaim: AetherAudioSessionOwnership.Claim?
     @ObservationIgnored private var startupTrace: LiveTVStartupTrace?
     @ObservationIgnored private var playingReadyGeneration: Int?
+    @ObservationIgnored private var telemetryChannel: LiveTVChannel?
+    @ObservationIgnored private var telemetryProgramProvider: ((LiveTVChannel) -> LiveTVProgramPair)?
+    @ObservationIgnored var telemetrySink: ((LiveTVTelemetryEvent) -> Void)?
+    @ObservationIgnored private var telemetrySessionID: UUID?
+    @ObservationIgnored private var telemetryRevision: String?
+    @ObservationIgnored private var telemetryStartedAt: Date?
+    @ObservationIgnored private var telemetryStartedUptime: Double?
+    @ObservationIgnored private var telemetryFirstMotionMilliseconds: Double?
+    @ObservationIgnored private var telemetryBufferCount = 0
+    @ObservationIgnored private var telemetryBufferSeconds = 0.0
+    @ObservationIgnored private var telemetryBufferBeganAt: Double?
+    @ObservationIgnored private var telemetryPlaybackErrors = 0
+    @ObservationIgnored private var telemetryHeartbeat: LiveTVTimerHandle?
+    @ObservationIgnored private var telemetryViewingSeconds = 0.0
+    @ObservationIgnored private var telemetryPlayingSince: Double?
+    @ObservationIgnored private var telemetryDelivery: Task<Void, Never>?
     /// Fired only after the controller accepts a playing transition for its current generation.
     @ObservationIgnored var onPlayingReady: ((String, Int) -> Void)?
 
@@ -1136,7 +1164,11 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         self.controller = controller
         self.makeEngine = makeEngine
         self.isOtherVideoActive = isOtherVideoActive
+        telemetryScheduler = scheduler
         controller.output = self
+        controller.telemetryStateChanged = { [weak self] previous, next in
+            self?.observeTelemetryState(previous, next: next)
+        }
         controller.isTransportInPictureInPicture = isOwnPictureInPictureEngaged
         audioSessionClaim = AetherAudioSessionOwnership.Claim(isHoldingAudio: { [weak controller] in
             controller?.holdsAudio ?? false
@@ -1145,6 +1177,9 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
 
     func play(_ channel: LiveTVChannel, startupTrace: LiveTVStartupTrace? = nil) {
         if controller.activeChannelID == channel.id, controller.holdsAudio { return }
+        finishTelemetry(reason: "channel_switch")
+        // Keep a channel for Retry only while explicitly opted in.
+        telemetryChannel = LiveTVTelemetrySettings.isEnabled ? channel : nil
         self.startupTrace?.finish(.incomplete)
         // Only one video engine plays at a time: a Silo movie in Picture in Picture keeps its own.
         guard !isOtherVideoActive() else {
@@ -1154,6 +1189,7 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
             return
         }
         self.startupTrace = startupTrace
+        beginTelemetry(for: channel)
         controller.play(channelID: channel.id, url: channel.streamURL, musicPlayback: channel.musicPlayback)
     }
 
@@ -1164,14 +1200,30 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
             controller.refuse(channelID: channelID, url: url, failure: .otherVideoActive)
             return
         }
+        if let telemetryChannel { beginTelemetry(for: telemetryChannel) }
         controller.retry()
+        // An unsupported address can fail synchronously without a state transition on Retry.
+        if controller.state == .failed, telemetrySessionID != nil {
+            finishTelemetry(reason: controller.telemetryTerminationReason)
+        }
     }
 
     func togglePlayback() {
         if controller.state == .failed { retry() } else { controller.togglePlayback() }
     }
 
-    func stop() { startupTrace?.finish(.incomplete); startupTrace = nil; controller.stop() }
+    func stop() {
+        startupTrace?.finish(.incomplete)
+        startupTrace = nil
+        finishTelemetry(reason: "user_stopped")
+        telemetryChannel = nil
+        controller.stop()
+    }
+
+    /// Reuses Kyro's cached EPG lookup; telemetry does not create an additional guide service.
+    func configureTelemetryProgramProvider(_ provider: @escaping (LiveTVChannel) -> LiveTVProgramPair) {
+        telemetryProgramProvider = provider
+    }
 
     // MARK: LiveTVPlaybackOutput
 
@@ -1282,6 +1334,149 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         Task { @MainActor [weak self] in
             guard let self else { return }
             event(controller, generation)
+        }
+    }
+
+    private func beginTelemetry(for channel: LiveTVChannel) {
+        guard let revision = LiveTVTelemetrySettings.revision else { return }
+        telemetryChannel = channel
+        let id = UUID()
+        telemetrySessionID = id
+        telemetryRevision = revision
+        telemetryStartedAt = .now
+        telemetryStartedUptime = telemetryScheduler.now
+        telemetryFirstMotionMilliseconds = nil
+        telemetryBufferCount = 0
+        telemetryBufferSeconds = 0
+        telemetryBufferBeganAt = nil
+        telemetryPlaybackErrors = 0
+        telemetryViewingSeconds = 0
+        telemetryPlayingSince = nil
+        enqueueTelemetry("start", sessionID: id)
+        scheduleTelemetryHeartbeat(for: id)
+    }
+
+    private func observeTelemetryState(_ previous: LiveTVPlaybackState, next: LiveTVPlaybackState) {
+        guard telemetryIsCurrent else { return }
+        let now = telemetryScheduler.now
+        if next == .playing {
+            telemetryPlayingSince = now
+        } else if let began = telemetryPlayingSince {
+            telemetryViewingSeconds += max(0, now - began)
+            telemetryPlayingSince = nil
+        }
+        if previous != .buffering, next == .buffering {
+            telemetryBufferCount += 1
+            telemetryBufferBeganAt = now
+        } else if previous == .buffering, next != .buffering, let began = telemetryBufferBeganAt {
+            telemetryBufferSeconds += max(0, now - began)
+            telemetryBufferBeganAt = nil
+        }
+        if next == .playing, telemetryFirstMotionMilliseconds == nil,
+           let began = telemetryStartedUptime {
+            telemetryFirstMotionMilliseconds = max(0, (now - began) * 1_000)
+            enqueueTelemetry("heartbeat", sessionID: telemetrySessionID)
+        }
+        if next == .failed {
+            let reason = controller.telemetryTerminationReason
+            if reason == "playback_error" || reason == "unsupported_address" { telemetryPlaybackErrors += 1 }
+            finishTelemetry(reason: reason)
+        }
+    }
+
+    private func scheduleTelemetryHeartbeat(for id: UUID) {
+        telemetryHeartbeat?.cancel()
+        telemetryHeartbeat = telemetryScheduler.schedule(after: 60) { [weak self] in
+            guard let self, self.telemetrySessionID == id else { return }
+            guard self.telemetryIsCurrent else {
+                self.resetTelemetry()
+                self.telemetryChannel = nil
+                return
+            }
+            self.enqueueTelemetry("heartbeat", sessionID: id)
+            self.scheduleTelemetryHeartbeat(for: id)
+        }
+    }
+
+    private func enqueueTelemetry(_ kind: String, sessionID: UUID?) {
+        guard telemetryIsCurrent, let sessionID, let channel = telemetryChannel, let startedAt = telemetryStartedAt else { return }
+        var bufferedSeconds = telemetryBufferSeconds
+        if let began = telemetryBufferBeganAt {
+            bufferedSeconds += max(0, telemetryScheduler.now - began)
+        }
+        let program = telemetryProgramProvider?(channel) ?? LiveTVProgramPair(current: nil, next: nil)
+        let event = LiveTVTelemetryEventFactory.make(
+            kind: kind,
+            sessionID: sessionID,
+            startedAt: startedAt,
+            channel: channel,
+            program: program,
+            metrics: kind == "start" ? nil : engine?.telemetryMetrics(),
+            startupMilliseconds: telemetryFirstMotionMilliseconds,
+            bufferingCount: telemetryBufferCount,
+            bufferingSeconds: bufferedSeconds,
+            reconnects: kind == "start" ? 0 : controller.retuneCount,
+            playbackErrors: telemetryPlaybackErrors,
+            viewingSeconds: currentTelemetryViewingSeconds
+        )
+        submitTelemetry(event)
+    }
+
+    private func finishTelemetry(reason: String) {
+        defer { resetTelemetry() }
+        guard telemetryIsCurrent, let id = telemetrySessionID, let channel = telemetryChannel, let startedAt = telemetryStartedAt else { return }
+        if let began = telemetryBufferBeganAt {
+            telemetryBufferSeconds += max(0, telemetryScheduler.now - began)
+            telemetryBufferBeganAt = nil
+        }
+        let program = telemetryProgramProvider?(channel) ?? LiveTVProgramPair(current: nil, next: nil)
+        let event = LiveTVTelemetryEventFactory.make(
+            kind: "end",
+            sessionID: id,
+            startedAt: startedAt,
+            channel: channel,
+            program: program,
+            metrics: engine?.telemetryMetrics(),
+            startupMilliseconds: telemetryFirstMotionMilliseconds,
+            bufferingCount: telemetryBufferCount,
+            bufferingSeconds: telemetryBufferSeconds,
+            reconnects: controller.retuneCount,
+            playbackErrors: telemetryPlaybackErrors,
+            viewingSeconds: currentTelemetryViewingSeconds,
+            endedAt: .now,
+            terminationReason: reason
+        )
+        submitTelemetry(event)
+    }
+
+    private var telemetryIsCurrent: Bool {
+        guard telemetrySessionID != nil, let telemetryRevision else { return false }
+        return telemetryRevision == LiveTVTelemetrySettings.revision
+    }
+
+    private func resetTelemetry() {
+        telemetryHeartbeat?.cancel()
+        telemetryHeartbeat = nil
+        telemetrySessionID = nil
+        telemetryRevision = nil
+        telemetryStartedAt = nil
+        telemetryStartedUptime = nil
+    }
+
+    private var currentTelemetryViewingSeconds: Double {
+        telemetryViewingSeconds + (telemetryPlayingSince.map { max(0, telemetryScheduler.now - $0) } ?? 0)
+    }
+
+    private func submitTelemetry(_ event: LiveTVTelemetryEvent) {
+        guard let telemetryRevision else { return }
+        if let telemetrySink {
+            telemetrySink(event)
+            return
+        }
+        let previous = telemetryDelivery
+        telemetryDelivery = Task(priority: .utility) {
+            await previous?.value
+            await LiveTVTelemetryClient.shared.enqueue(event, revision: telemetryRevision)
         }
     }
 }

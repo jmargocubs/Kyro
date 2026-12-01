@@ -128,6 +128,9 @@ final class LiveTVService {
     /// from here so a SwiftUI redraw never allocates a player or registers an audio claim.
     @ObservationIgnored private(set) lazy var playerSession: LiveTVPlayerSession = {
         let session = LiveTVPlayerSession.makeDefault()
+        session.configureTelemetryProgramProvider { [weak self] channel in
+            self?.programPair(for: channel, requestMissing: false) ?? LiveTVProgramPair(current: nil, next: nil)
+        }
         session.onPlayingReady = { [weak self] channelID, generation in
             self?.recordPlayingReady(channelID: channelID, generation: generation)
         }
@@ -1768,12 +1771,12 @@ final class LiveTVService {
     }
 #endif
 
-    func programPair(for channel: LiveTVChannel, at date: Date = .now) -> LiveTVProgramPair {
+    func programPair(for channel: LiveTVChannel, at date: Date = .now, requestMissing: Bool = true) -> LiveTVProgramPair {
         guard let providerID = UUID(uuidString: String(channel.id.prefix(36))) else {
             return LiveTVProgramPair(current: nil, next: nil)
         }
         guard let index = guideIndexes[providerID] else { return LiveTVProgramPair(current: nil, next: nil) }
-        if index.isSQLiteBacked {
+        if requestMissing, index.isSQLiteBacked {
             _ = guideResidencyRevision
             requestResidencyIfNeeded(index, providerID: providerID, channel: channel)
         }
