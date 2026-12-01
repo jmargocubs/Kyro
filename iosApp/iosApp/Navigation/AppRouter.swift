@@ -481,6 +481,8 @@ final class AppRouter {
         /// catalog item solely for poster URLs. Either may be nil.
         let posterURL: String?
         let backdropURL: String?
+        /// Build 163: what the cinematic loading screen shows (iOS).
+        var cinematic: PlayerCinematicHint? = nil
     }
 
     var presentedPlayer: PlayerPresentation?
@@ -656,7 +658,8 @@ final class AppRouter {
         prefersLastUsedVersion: Bool = false,
         returnToContentId: String? = nil,
         posterURL: String? = nil,
-        backdropURL: String? = nil
+        backdropURL: String? = nil,
+        cinematic: PlayerCinematicHint? = nil
     ) {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.recordBreadcrumb(
@@ -701,7 +704,8 @@ final class AppRouter {
             returnToContentId: returnToContentId,
             detailPresentationID: currentDetailPresentationID,
             posterURL: posterURL,
-            backdropURL: backdropURL
+            backdropURL: backdropURL,
+            cinematic: cinematic
         )
         #if os(iOS)
         if let remotePlaybackInterceptor {

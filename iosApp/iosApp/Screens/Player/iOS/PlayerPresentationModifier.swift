@@ -32,6 +32,7 @@ struct PlayerPresentationModifier: ViewModifier {
                 offlineDownloadId: presentation.offlineDownloadId,
                 posterURLHint: presentation.posterURL,
                 backdropURLHint: presentation.backdropURL,
+                cinematicHint: presentation.cinematic,
                 watchPartyContext: presentation.watchPartyContext,
                 shuffle: presentation.shuffle,
                 onDismissRequested: { router.dismissPlayerPresentation(id: presentation.id) }

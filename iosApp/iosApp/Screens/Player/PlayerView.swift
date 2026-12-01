@@ -29,6 +29,8 @@ struct PlayerView: View {
     /// for artwork. Nil falls back to the prior fetch-on-prepare path.
     let posterURLHint: String?
     let backdropURLHint: String?
+    /// Build 163: title, logo and backdrop for the cinematic loading screen (iOS).
+    let cinematicHint: PlayerCinematicHint?
     let watchPartyContext: WatchPartyPlaybackContext?
     let shuffle: APIv2Shuffle?
     let onPlaybackStarted: (() -> Void)?
@@ -83,6 +85,7 @@ struct PlayerView: View {
         offlineDownloadId: String? = nil,
         posterURLHint: String? = nil,
         backdropURLHint: String? = nil,
+        cinematicHint: PlayerCinematicHint? = nil,
         watchPartyContext: WatchPartyPlaybackContext? = nil,
         shuffle: APIv2Shuffle? = nil,
         onPlaybackStarted: (() -> Void)? = nil,
@@ -101,6 +104,7 @@ struct PlayerView: View {
         self.offlineDownloadId = offlineDownloadId
         self.posterURLHint = posterURLHint
         self.backdropURLHint = backdropURLHint
+        self.cinematicHint = cinematicHint
         self.watchPartyContext = watchPartyContext
         self.shuffle = shuffle
         self.onPlaybackStarted = onPlaybackStarted
@@ -144,6 +148,18 @@ struct PlayerView: View {
         }
         .overlay(alignment: .top) {
             ZStack(alignment: .top) {
+                #if os(iOS)
+                // Build 163: the cinematic loading screen until the first frame, and the
+                // artwork behind a start that failed. Its own container scopes the fade.
+                ZStack {
+                    if cinematicPhase != .hidden {
+                        PlayerCinematicLoadingView(content: cinematicContent, phase: cinematicPhase,
+                                                   onCancel: { dismissPlayer() })
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.35), value: cinematicPhase)
+                #endif
                 if let error = viewModel.error {
                     errorView(error)
                         #if os(iOS)
@@ -304,7 +320,8 @@ struct PlayerView: View {
                         // a tap while it starts. A later stall keeps the
                         // controls. tvOS gets this via Menu in `onExitCommand`.
                         if viewModel.isStartingPlayback {
-                            loadingCloseButton
+                            // The cinematic screen carries its own always-visible Cancel.
+                            if cinematicPhase != .preparing { loadingCloseButton }
                         } else {
                             // Invisible gestures (tap-to-toggle, double-tap skip,
                             // hold-2×, edge swipes, pinch) live in a dedicated
@@ -771,8 +788,36 @@ struct PlayerView: View {
 
     /// Over playback only: the Next Up screen shows its own progress.
     private var isLoadingSpinnerActive: Bool {
+        #if os(iOS)
+        // The cinematic screen shows its own indicator until the first frame.
+        viewModel.isWaitingToPlay && !viewModel.showNextUpScreen && cinematicPhase != .preparing
+        #else
         viewModel.isWaitingToPlay && !viewModel.showNextUpScreen
+        #endif
     }
+
+    #if os(iOS)
+    // MARK: - Cinematic loading (Build 163)
+
+    private var cinematicPhase: PlayerCinematicPhase {
+        .make(isStartingPlayback: viewModel.isStartingPlayback, hasError: viewModel.error != nil,
+              hasStartedPlayback: viewModel.hasStartedPlayback, showsNextUp: viewModel.showNextUpScreen)
+    }
+
+    private var cinematicContent: PlayerCinematicContent {
+        let metadata = viewModel.metadata
+        return .resolve(
+            hint: cinematicHint, presentedContentId: contentId,
+            loadingContentId: viewModel.lastLoadRequest?.contentId,
+            metadataTitle: metadata.primaryTitle, metadataSeries: metadata.seriesTitle,
+            metadataEpisodeTag: metadata.episodeTag, fallbackTitle: viewModel.title,
+            fallbackBackdropURL: backdropURLHint,
+            episodeTag: { season, episode in
+                AppLanguage.string(.playerEyebrowEpisode(LocaleFormat.codeNumber(season), LocaleFormat.codeNumber(episode)))
+            }
+        )
+    }
+    #endif
 
     #if os(iOS)
     /// While the iPhone and iPad controls show, the spinner takes the

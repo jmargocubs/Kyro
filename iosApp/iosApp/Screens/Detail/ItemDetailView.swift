@@ -1849,7 +1849,10 @@ private struct ItemDetailPhoneContent: View {
             startFromBeginning: startFromBeginning,
             resumePosition: resumePosition,
             posterURL: isOwnDetail ? viewModel.detail?.posterUrl : nil,
-            backdropURL: isOwnDetail ? viewModel.detail?.backdropUrl : nil
+            backdropURL: isOwnDetail ? viewModel.detail?.backdropUrl : nil,
+            // Build 163: the loading screen's title and art, from what this page already loaded.
+            cinematic: .forDetail(viewModel.detail, playing: contentId,
+                                  episodes: viewModel.episodes + viewModel.episodesBySeason.values.joined())
         )
     }
 
