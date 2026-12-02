@@ -112,7 +112,7 @@ jobs:
       - name: Scan public source history
         run: |
           python3 scripts/ci/check-public-source.py
-          go install github.com/gitleaks/gitleaks/v8@v8.30.1
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
           "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --log-opts=HEAD .
 
       - name: Resolve target
