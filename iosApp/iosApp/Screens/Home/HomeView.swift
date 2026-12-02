@@ -36,6 +36,8 @@ struct HomeView: View {
     /// copy and reports its scroll to the shell's Home state, which the shell's glass strip reads.
     #if os(iOS)
     @Environment(\.kyroShellHeader) private var shellHeader
+    /// Build 164: Customize Home, opened from the header's page menu.
+    @State private var showsCustomizeHome = false
     #endif
     private var activeChromeScrollState: PageChromeScrollState {
         #if os(iOS)
@@ -181,6 +183,22 @@ struct HomeView: View {
                     }
                 }
                 .modifier(KyroHomeShelfHostModifier(host: kyroShelfHost))
+                // Build 164: under the shell, Customize Home is in the header's page menu (the
+                // pill near the top is gone) and opens as a sheet.
+                .kyroPageMenu(.home, isActive: shellHeader != nil) {
+                    [KyroPageMenuItem(id: "customizeHome", title: "Customize Home",
+                                      systemImage: "slider.horizontal.3") { showsCustomizeHome = true }]
+                }
+                .sheet(isPresented: $showsCustomizeHome) {
+                    NavigationStack {
+                        KyroHomeCustomizationView(host: kyroShelfHost)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { showsCustomizeHome = false }
+                                }
+                            }
+                    }
+                }
                 // Build 131: opt-in frame pacing (off by default) reports Home on its own.
                 .onAppear { KyroPerformanceDiagnostics.section("Home") }
                 .onDisappear { KyroPerformanceDiagnostics.section("Other") }

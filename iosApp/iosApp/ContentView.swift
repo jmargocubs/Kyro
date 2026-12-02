@@ -1318,8 +1318,11 @@ struct ContentView: View {
 
     private func openShortcutDestination(_ destination: KyroShortcutDestination, revision: UInt) {
         func open(_ root: KyroGlobalDestination, fallback: Route) {
-            if KyroUnifiedNavigation.isActive, KyroGlobalNavigationStore.shared.selectIfTab(root) {
+            if KyroUnifiedNavigation.isActive {
+                // Build 164: a shortcut lands on the destination's root (its tab, or in the
+                // selected tab's place when it is not pinned), as before.
                 router.popToRoot()
+                KyroGlobalNavigationStore.shared.open(root)
             } else if router.visiblePushedRoutes.last != fallback { router.navigate(to: fallback) }
         }
         switch destination {
@@ -3191,9 +3194,11 @@ struct MainTabView: View {
         if let global = kyroGlobalDestination(for: requested),
            kyroNavigation.selectIfTab(global) {
             // Selected the tab.
-        } else if let global = kyroGlobalDestination(for: requested),
-                  let route = kyroUnpinnedRoute(for: global) {
-            router.navigate(to: route)
+        } else if let global = kyroGlobalDestination(for: requested) {
+            // Build 164: an unpinned primary destination opens as a root with the tab bar, not
+            // as a page pushed over the current tab.
+            router.popToRoot()
+            kyroNavigation.open(global)
         } else if let routeID = kyroSecondaryRouteID(
             for: tab,
             visibleDestinations: projectedDestinations
@@ -3595,7 +3600,7 @@ struct MainTabView: View {
                 icon: \.icon,
                 selectedIcon: \.selectedIcon
             ) { destination in
-                destinationContent(for: destination)
+                tabContent(forTab: destination)
                     #if os(iOS)
                     .toolbar(statusColumn == nil ? .automatic : .hidden, for: .tabBar)
                     #endif
@@ -3606,8 +3611,10 @@ struct MainTabView: View {
             .navigationDestination(for: Route.self) { route in
                 routeContent(for: route)
                     #if os(iOS)
-                    // Build 163: a pushed destination root carries the sidebar button after Back.
-                    .kyroSidebarToolbarButton(isDestinationRoot: KyroSidebarNavigator.item(for: route) != nil)
+                    // Build 164: the destination root the sidebar pushed shows the sidebar button
+                    // in place of Back; every deeper page keeps native Back alone.
+                    .kyroSidebarToolbarButton(isDestinationRoot: usesGlobalClassicNavigation
+                        && KyroSidebarNavigator.shared.isDestinationRoot(route, router: router))
                     #endif
             }
             #if os(iOS)
@@ -3635,6 +3642,12 @@ struct MainTabView: View {
             // KyroMoreMenuButton in all of them receives the More items.
             .environment(\.kyroMoreMenu, moreMenuContext)
             #endif
+            #if os(iOS)
+            // Build 164: a stack emptied by any means no longer holds the sidebar's pushed root.
+            .onChange(of: router.path.isEmpty) { _, isEmpty in
+                if isEmpty { KyroSidebarNavigator.shared.stackDidEmpty() }
+            }
+            #endif
             // Live TV's Categories and channel browser are typed routes on this path. They are
             // registered here, beside `Route`, because the Live TV tab sits inside the TabView and
             // a registration there is invisible to this stack (Build 81's blank pushes).
@@ -3647,7 +3660,8 @@ struct MainTabView: View {
             isActive: usesGlobalClassicNavigation,
             store: kyroSidebar,
             isAvailable: { [router] in
-                router.path.isEmpty && router.presentedItemDetail == nil && router.presentedPlayer == nil
+                KyroSidebarNavigator.shared.isAtDestinationRoot(router: router)
+                    && router.presentedItemDetail == nil && router.presentedPlayer == nil
             },
             content: sidebarContent
         ))
@@ -3697,6 +3711,7 @@ struct MainTabView: View {
                 switch destination {
                 case .downloads: DownloadManager.shared.downloadsEnabled
                 case .requests: RequestsFeatureStore.shared.isEnabled
+                case .watchParty: WatchPartyEntry.isAvailable
                 default: true
                 }
             },
@@ -3737,7 +3752,9 @@ struct MainTabView: View {
                         : nil,
                     onSwitchProfile: { router.switchProfile() },
                     onSignOut: { router.signOutAndReset() },
-                    axis: .vertical
+                    axis: .vertical,
+                    // Build 164: like the header, the sidebar replaces More and the avatar menu.
+                    kyroPageMenuDestination: usesGlobalClassicNavigation ? kyroNavigation.visibleDestination : nil
                 )
             )
             if layout.edge == .leading { Spacer(minLength: 0) }
@@ -4059,6 +4076,31 @@ struct MainTabView: View {
         }
     }
     #endif
+
+    /// A tab's page in the shell's tab bar. Build 164: while a destination that is not pinned is
+    /// open (Radio, Live TV, Sports Hub…), it is drawn in the selected tab's place, exactly as it
+    /// draws when pinned, so the tab bar and mini-player stay; the tab's own page stays mounted
+    /// underneath, keeping its scroll position, and comes back when any tab is tapped.
+    @ViewBuilder
+    private func tabContent(forTab destination: MainTabDestination) -> some View {
+        #if os(iOS)
+        let open = usesGlobalClassicNavigation && destination.id == selectedDestinationID
+            ? kyroNavigation.openDestination : nil
+        ZStack {
+            destinationContent(for: destination)
+                .opacity(open == nil ? 1 : 0)
+                .allowsHitTesting(open == nil)
+                .accessibilityHidden(open != nil)
+            if let open {
+                destinationContent(for: .global(open))
+                    .id(open)
+                    .transition(.identity)
+            }
+        }
+        #else
+        destinationContent(for: destination)
+        #endif
+    }
 
     @ViewBuilder
     private func destinationContent(for destination: MainTabDestination) -> some View {

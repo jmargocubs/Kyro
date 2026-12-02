@@ -323,6 +323,16 @@ struct LiveTVView: View {
                                   settings: { performHeaderAction(.settings) })
             }
         }
+        #if os(iOS)
+        // Build 164: as a root under Kyro's shell header, Live TV's own actions sit in the
+        // header's page menu (the header's Search is the app-wide one).
+        .kyroPageMenu(.liveTV, isActive: hostedHeader != nil) {
+            [KyroPageMenuItem(id: "liveTVSearch", title: "Search Channels",
+                              systemImage: "magnifyingglass") { performHeaderAction(.search) },
+             KyroPageMenuItem(id: "liveTVSettings", title: "Live TV Settings",
+                              systemImage: "gearshape") { performHeaderAction(.settings) }]
+        }
+        #endif
         .refreshable { await service.refreshSelectedProvider() }
         // Home presents Settings; once the browser is pushed it presents its own (a sheet from a
         // screen the browser covers would not appear).

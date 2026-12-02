@@ -76,6 +76,8 @@ struct KyroSportsHubView: View {
     @State private var pendingChoice: KyroSportsStreamChoice?
     @State private var eventPreview: KyroSportsEventSelection?
     @State private var showsSportsSettings = false
+    /// Build 164: a root under Kyro's shell header, whose page menu carries Sports Settings.
+    private var isShellHosted: Bool { !isSecondaryDestination && shellHeader != nil }
     private let dashboardSettings = KyroSportsDashboardSettings.shared
     /// Build 65: Event Details' own lookups (statistics, Players), over the shared providers.
     @State private var previewDetailStore = KyroSportsEventDetailStore()
@@ -212,7 +214,7 @@ struct KyroSportsHubView: View {
         }
         .siloPageBackground()
         .toolbar(isSecondaryDestination ? .visible : .hidden, for: .navigationBar)
-        .navigationTitle(isSecondaryDestination ? "Sports" : "")
+        .navigationTitle(isSecondaryDestination ? "Sports Hub" : "")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("kyroSportsHub")
         .refreshable { await store.refresh() }
@@ -313,6 +315,11 @@ struct KyroSportsHubView: View {
         .sheet(isPresented: $showsSportsSettings, onDismiss: { store.reloadDashboardModesFromPreferences() }) {
             KyroSportsSettingsView()
         }
+        // Build 164: under the shell, Sports Settings is in the header's page menu.
+        .kyroPageMenu(.sports, isActive: isShellHosted) {
+            [KyroPageMenuItem(id: "sportsSettings", title: "Sports Settings",
+                              systemImage: "slider.horizontal.3") { showsSportsSettings = true }]
+        }
         .sheet(item: $discovery, onDismiss: discoveryDismissed) { item in
             KyroSportsStreamMatchSheet(discovery: item, service: liveTV,
                                        choose: { match in
@@ -363,9 +370,9 @@ struct KyroSportsHubView: View {
                     HStack {
                         KyroSportsHubHeading()
                         Spacer()
-                        sportsSettingsButton
+                        if !isShellHosted { sportsSettingsButton }
                     }
-                } else {
+                } else if !isShellHosted {
                     HStack { Spacer(); sportsSettingsButton }
                 }
                 if dashboardSettings.value.showLive && (store.selectedCategory == .all || store.selectedCategory.league.map { !dashboardSettings.value.hidden.contains($0) } == true) {
@@ -1255,7 +1262,7 @@ private struct KyroSportsHubHeading: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(KyroTheme.accentInk)
                 .accessibilityHidden(true)
-            Text("Sports")
+            Text("Sports Hub")
                 .font(.title2.bold())
                 .foregroundStyle(KyroTheme.textPrimary)
         }

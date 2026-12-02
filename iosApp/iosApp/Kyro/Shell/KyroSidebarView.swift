@@ -443,7 +443,7 @@ struct KyroSidebarEditor: View {
                 }
                 .onMove { store.preferences.move(fromOffsets: $0, toOffset: $1) }
             } footer: {
-                Text("Drag to reorder. Home and Settings always stay in the sidebar. Downloads and Requests appear when your server offers them.")
+                Text("Drag to reorder. Home and Settings always stay in the sidebar. Downloads and Requests appear when your server offers them, and Watch Party when it is turned on.")
             }
             Section {
                 Button("Reset to Default") { store.preferences = .standard }

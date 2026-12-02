@@ -31,6 +31,7 @@ final class KyroSidebarNavigator {
         case .downloads: return .secondaryDestination(.app(.downloads))
         case .calendar: return .secondaryDestination(.app(.calendar))
         case .requests: return .requestsHub
+        case .watchParty: return .watchParty
         case .settings: return .settings
         default: return nil
         }
@@ -44,6 +45,7 @@ final class KyroSidebarNavigator {
         case .requestsHub, .secondaryDestination(.app(.requests)): return .destination(.requests)
         case .liveTV: return .destination(.liveTV)
         case .favorites: return .destination(.favorites)
+        case .watchParty: return .destination(.watchParty)
         case .secondaryDestination(let id):
             switch id {
             case .app(.home): return .destination(.home)
@@ -64,9 +66,42 @@ final class KyroSidebarNavigator {
 
     static func extraKey(_ id: SecondaryDestinationID) -> String { String(describing: id) }
 
+    /// Build 164: the route the sidebar pushed as a destination root (Search, Settings…), while
+    /// it is the one at the bottom of the stack. Nil for tabs and open destinations.
+    private(set) var rootRoute: Route?
+
     func current(router: AppRouter, navigation: KyroGlobalNavigationStore) -> KyroSidebarItemID {
         KyroSidebarHighlight.current(selectedTab: navigation.selectedDestination,
+                                     openDestination: navigation.openDestination,
                                      pushedRoots: router.visiblePushedRoutes.map(Self.item(for:)))
+    }
+
+    /// Whether `route`, on screen now, is the destination root the sidebar pushed: it shows the
+    /// sidebar button instead of Back, and Back's swipe cannot drop it to the tab underneath.
+    func isDestinationRoot(_ route: Route, router: AppRouter) -> Bool {
+        let routes = router.visiblePushedRoutes
+        return KyroSidebarRootPolicy.replacesBack(isSidebarRoot: rootRoute == route,
+                                                  positionInStack: routes.firstIndex(of: route))
+    }
+
+    /// Whether the page on screen is a destination root, where the edge swipe opens the sidebar.
+    func isAtDestinationRoot(router: AppRouter) -> Bool {
+        let routes = router.visiblePushedRoutes
+        return KyroSidebarRootPolicy.isAtDestinationRoot(
+            stackRoutes: router.path.count,
+            bottomIsSidebarRoot: rootRoute != nil && routes.first == rootRoute)
+    }
+
+    /// Opens a primary destination from outside the sidebar (a deep link, a widget, a Home shelf)
+    /// the same way the sidebar does, so its stack is kept and restored the same way.
+    func open(_ destination: KyroGlobalDestination, router: AppRouter, navigation: KyroGlobalNavigationStore) {
+        guard let row = KyroSidebarDestination.allCases.first(where: { $0.global == destination }) else { return }
+        open(.destination(row), extraRoute: nil, router: router, navigation: navigation, owner: Self.currentOwner)
+    }
+
+    /// Saved stacks belong to this server and profile.
+    static var currentOwner: String {
+        "\(ServerRegistry.shared.activeServerId ?? "-")|\(ServerRegistry.shared.activeProfileId ?? "-")"
     }
 
     /// Opens a row. Re-selecting the destination in view leaves its page as it is.
@@ -84,15 +119,23 @@ final class KyroSidebarNavigator {
         // A switch, not a push: no slide-in under the closing sidebar.
         var transaction = Transaction()
         transaction.disablesAnimations = true
+        if case .pushed = resolved { self.rootRoute = rootRoute } else { self.rootRoute = nil }
         withTransaction(transaction) {
             router.restoreStack(change.stack)
             if let tab = change.selectTab { navigation.selectIfTab(tab) }
+            if let slot = change.openSlot { navigation.open(slot) }
             if change.pushesRoot, let rootRoute { router.navigate(to: rootRoute) }
         }
     }
 
+    /// The stack emptied (Home's tab tapped, a deep link, a profile change): no pushed root now.
+    func stackDidEmpty() { rootRoute = nil }
+
     /// Saved stacks belong to one signed-in profile.
-    func forgetSavedStacks() { stacks.removeAll() }
+    func forgetSavedStacks() {
+        stacks.removeAll()
+        rootRoute = nil
+    }
 }
 
 // MARK: - Menu button
@@ -115,8 +158,9 @@ struct KyroSidebarMenuButton: View {
     var body: some View {
         if let openSidebar {
             Button(action: openSidebar.perform) {
+                // Build 164: one glyph size across the header (Search, remote, page menu).
                 Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Color.siloOnSurface)
                     .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
                     .contentShape(Rectangle())
@@ -130,7 +174,7 @@ struct KyroSidebarMenuButton: View {
 }
 
 extension View {
-    /// The menu button in a pushed destination root's navigation bar, after Back.
+    /// Build 164: the sidebar button in place of Back on the destination root the sidebar pushed.
     func kyroSidebarToolbarButton(isDestinationRoot: Bool) -> some View {
         modifier(KyroSidebarToolbarButton(isDestinationRoot: isDestinationRoot))
     }
@@ -147,9 +191,14 @@ private struct KyroSidebarToolbarButton: ViewModifier {
 
     func body(content: Content) -> some View {
         if isDestinationRoot, openSidebar != nil {
-            content.toolbar {
-                ToolbarItem(placement: .topBarLeading) { KyroSidebarMenuButton() }
-            }
+            // Build 164: a destination root, not a page drilled into. No Back (hiding it also
+            // stops Back's swipe from dropping the destination to the tab underneath); the
+            // sidebar button leads, and the edge swipe opens the sidebar.
+            content
+                .navigationBarBackButtonHidden(true)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { KyroSidebarMenuButton() }
+                }
         } else {
             content
         }

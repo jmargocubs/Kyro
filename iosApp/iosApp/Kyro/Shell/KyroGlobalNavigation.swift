@@ -104,7 +104,8 @@ enum KyroFourthTab: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .sports: "Sports"
+        // Build 164: one name everywhere (tab bar, sidebar, page heading).
+        case .sports: "Sports Hub"
         case .forYou: "For You"
         case .favorites: "Favorites"
         case .radio: "Radio"
@@ -274,12 +275,38 @@ final class KyroGlobalNavigationStore {
     static let defaultsKey = "kyro.navigation.global.v1"
     static let legacyLiveTVDefaultsKey = KyroLiveTVNavigationStore.defaultsKey
 
-    var selectedDestination: KyroGlobalDestination = .home
+    /// The selected tab. Any selection, even of the tab already selected, closes an open
+    /// destination, so tapping a tab always shows that tab.
+    var selectedDestination: KyroGlobalDestination = .home {
+        didSet { if openDestination != nil { openDestination = nil } }
+    }
+
+    /// Build 164: a destination that is not pinned to the tab bar, shown as a primary page in the
+    /// selected tab's place with the tab bar still visible (Radio, Live TV, Sports Hub and the
+    /// rest when they are not tabs). Nil shows the selected tab itself.
+    private(set) var openDestination: KyroGlobalDestination?
+
+    /// The destination on screen at the shell's root: the open one, else the selected tab.
+    var visibleDestination: KyroGlobalDestination { openDestination ?? selectedDestination }
+
+    /// Shows a destination as a primary page: its tab when pinned, otherwise in the selected
+    /// tab's place. Home is always a tab.
+    func open(_ destination: KyroGlobalDestination) {
+        if tabDestinations.contains(destination) {
+            selectedDestination = destination
+        } else if openDestination != destination {
+            openDestination = destination
+        }
+    }
 
     var preferences: KyroGlobalNavigationPreferences {
         didSet {
             guard preferences != oldValue else { return }
             savePreferences()
+            // An open destination just pinned to the bar becomes its tab.
+            if let open = openDestination, tabDestinations.contains(open) {
+                selectedDestination = open
+            }
             // Keep the current destination if reordered; otherwise use the
             // nearest remaining slot (or Home when it is the only tab).
             if !tabDestinations.contains(selectedDestination) {

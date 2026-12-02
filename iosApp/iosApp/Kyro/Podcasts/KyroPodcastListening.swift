@@ -416,6 +416,8 @@ struct KyroPodcastPlaylistPage: View {
                             Menu {
                                 Button("Rename", systemImage: "pencil") { name = playlist.name; renaming = true }
                                 Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                                Divider()
+                                KyroOpenSidebarMenuItem()
                             } label: { Image(systemName: "ellipsis.circle") }
                             .accessibilityLabel("Playlist Options")
                         }

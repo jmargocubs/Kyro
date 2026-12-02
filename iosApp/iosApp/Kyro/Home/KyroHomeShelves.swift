@@ -420,7 +420,11 @@ struct KyroHomeShelfHostModifier: ViewModifier {
             .sheet(item: Binding(get: { host.event }, set: { host.event = $0 }), onDismiss: {
                 guard let game = host.pendingWatch else { return }
                 host.pendingWatch = nil
-                if !KyroUnifiedNavigation.isActive || !KyroGlobalNavigationStore.shared.selectIfTab(.sports) {
+                if KyroUnifiedNavigation.isActive {
+                    // Build 164: Sports Hub opens as a root, pinned or not.
+                    router.popToRoot()
+                    KyroGlobalNavigationStore.shared.open(.sports)
+                } else {
                     router.navigate(to: .secondaryDestination(.sports))
                 }
                 host.liveTV.playSportsEvent(game)
@@ -515,9 +519,11 @@ struct KyroHomeShelfRow: View {
 /// Customize Home, near the top of the page, in the Crimson Noir accent.
 struct KyroHomeCustomizeButton: View {
     @Environment(\.kyroHomeShelfHost) private var host
+    /// Build 164: under Kyro's shell the header's page menu offers Customize Home instead.
+    @Environment(\.kyroShellHeader) private var shellHeader
 
     var body: some View {
-        if let host {
+        if let host, shellHeader == nil {
             HStack {
                 Spacer()
                 NavigationLink {

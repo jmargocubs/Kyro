@@ -24,6 +24,13 @@ struct TabTopBarActions: View {
     /// The page's chrome scroll state. With one, the cluster sits in a glass
     /// pill once content scrolls under it (`pageChromePill`).
     var chromeScrollState: PageChromeScrollState? = nil
+    #if os(iOS)
+    /// Build 164, Kyro's unified shell: the sidebar carries every destination, the profile,
+    /// Accounts and Settings, so the header drops More and the avatar menu and ends with the
+    /// page menu of the destination on screen instead.
+    var kyroPageMenuDestination: KyroGlobalDestination? = nil
+    private var isKyroUnifiedHeader: Bool { kyroPageMenuDestination != nil }
+    #endif
 
     /// Shared session cache so switching pages never refetches or flashes
     /// the avatar fallback.
@@ -69,7 +76,7 @@ struct TabTopBarActions: View {
             : AnyLayout(VStackLayout(spacing: 6))
         return layout {
             #if os(iOS)
-            KyroMoreMenuButton()
+            if !isKyroUnifiedHeader { KyroMoreMenuButton() }
             #endif
             TopBarIconButton(
                 systemImage: "magnifyingglass",
@@ -80,15 +87,14 @@ struct TabTopBarActions: View {
             SiloControlModeButton(controller: siloControl) {
                 isShowingControlPicker = true
             }
+            if let kyroPageMenuDestination {
+                KyroPageMenuButton(destination: kyroPageMenuDestination)
+            } else {
+                profileMenu
+            }
+            #else
+            profileMenu
             #endif
-            ProfileAvatarMenu(
-                profile: profileStore.profile,
-                onOpenSettings: onOpenSettings,
-                onOpenRequests: onOpenRequests,
-                onOpenForYou: onOpenForYou,
-                onSwitchProfile: onSwitchProfile,
-                onSignOut: onSignOut
-            )
         }
         .pageChromePill(scrollState: axis == .horizontal ? chromeScrollState : nil)
         #if os(iOS)
@@ -99,6 +105,17 @@ struct TabTopBarActions: View {
         // No-op once cached; covers a page shown before the session-level
         // load finished.
         .task { await profileStore.refresh() }
+    }
+
+    private var profileMenu: some View {
+        ProfileAvatarMenu(
+            profile: profileStore.profile,
+            onOpenSettings: onOpenSettings,
+            onOpenRequests: onOpenRequests,
+            onOpenForYou: onOpenForYou,
+            onSwitchProfile: onSwitchProfile,
+            onSignOut: onSignOut
+        )
     }
     #endif
 }

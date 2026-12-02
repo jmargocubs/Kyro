@@ -140,7 +140,8 @@ struct KyroPodcastBrowser: View {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     if hosted {
-                        KyroAudioHeader(title: "Podcasts") { actions }
+                        // Build 164: Podcast Settings is in the header's page menu.
+                        KyroAudioHeader(title: "Podcasts") { EmptyView() }
                     }
                     KyroPodcastSectionBar(selection: $browsing.section)
                     .accessibilityIdentifier("kyroPodcastSection")
@@ -185,6 +186,10 @@ struct KyroPodcastBrowser: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(hosted ? .hidden : .visible, for: .navigationBar)
         .toolbar { if !hosted { ToolbarItemGroup(placement: .topBarTrailing) { actions } } }
+        .kyroPageMenu(.podcasts, isActive: hosted) {
+            [KyroPageMenuItem(id: "podcastSettings", title: "Podcast Settings",
+                              systemImage: "gearshape") { showSettings = true }]
+        }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 KyroPodcastSettings()

@@ -111,7 +111,8 @@ struct KyroAppHeader: View {
     var body: some View {
         // Build 131: opt-in diagnostics (off by default).
         let _ = KyroPerformanceDiagnostics.count(.shellHeaderBody)
-        let destination = store.selectedDestination
+        // Build 164: the page on screen, which may be an open destination over the selected tab.
+        let destination = store.visibleDestination
         let state = scrollStates.state(for: destination)
         HStack(alignment: .center, spacing: 12) {
             // Build 163: the universal sidebar, on every tab's header.
@@ -133,7 +134,9 @@ struct KyroAppHeader: View {
                 onOpenRequests: { router.navigate(to: .requestsHub) },
                 onOpenForYou: { KyroShellHeader.openForYou(router: router, store: store) },
                 onSwitchProfile: { router.switchProfile() },
-                onSignOut: { router.signOutAndReset() }
+                onSignOut: { router.signOutAndReset() },
+                // Build 164: no More or avatar menu (the sidebar has both); the page's own menu.
+                kyroPageMenuDestination: destination
             )
         }
         .padding(.horizontal, SiloTheme.padding)

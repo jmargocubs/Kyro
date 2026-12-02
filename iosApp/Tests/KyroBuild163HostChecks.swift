@@ -89,8 +89,9 @@ enum KyroBuild163HostChecks {
     private static func targets() {
         let tabs: [KyroGlobalDestination] = [.home, .movies, .series, .podcasts, .liveTV]
         check(KyroSidebarTarget.resolve(.destination(.podcasts), tabs: tabs) == .tab(.podcasts), "pinned → tab")
-        check(KyroSidebarTarget.resolve(.destination(.radio), tabs: tabs) == .pushed(.destination(.radio)),
-              "unpinned → pushed")
+        // Build 164: an unpinned primary destination opens in the tab slot, not pushed.
+        check(KyroSidebarTarget.resolve(.destination(.radio), tabs: tabs) == .slot(.radio),
+              "unpinned → slot")
         check(KyroSidebarTarget.resolve(.destination(.home), tabs: []) == .tab(.home), "Home is always a tab")
         check(KyroSidebarTarget.resolve(.destination(.search), tabs: tabs) == .pushed(.destination(.search)),
               "Search is pushed")
@@ -122,9 +123,9 @@ enum KyroBuild163HostChecks {
                             currentStack: stack, owner: owner)
         }
 
-        // Home with a person page open → Radio (pushed): Radio's root is pushed over Home.
+        // Home with a person page open → Radio (unpinned): Build 164 opens it in the tab slot.
         let toRadio = go(.destination(.radio), from: .destination(.home), stack: ["person"])!
-        check(toRadio.selectTab == nil && toRadio.stack == nil && toRadio.pushesRoot,
+        check(toRadio.selectTab == nil && toRadio.openSlot == .radio && toRadio.stack == nil && !toRadio.pushesRoot,
               "an unpinned destination opens fresh at its root")
         // Radio with a directory page → Movies (tab): Movies' empty stack, tab selected.
         let toMovies = go(.destination(.movies), from: .destination(.radio), stack: ["radio", "directory"])!
@@ -141,7 +142,7 @@ enum KyroBuild163HostChecks {
               "selecting the current destination changes nothing")
         // A different profile never sees another profile's pages.
         let otherProfile = go(.destination(.radio), from: .destination(.home), stack: nil, owner: "s|q")!
-        check(otherProfile.stack == nil && otherProfile.pushesRoot, "saved stacks are per profile")
+        check(otherProfile.stack == nil && otherProfile.openSlot == .radio, "saved stacks are per profile")
         stacks.removeAll()
         check(stacks.saved.isEmpty, "saved stacks can be forgotten")
         // Leaving with an empty stack stores nothing for that destination.
@@ -273,10 +274,12 @@ enum KyroBuild163HostChecks {
 
     private static func contracts() throws {
         let content = try source("ContentView.swift")
-        check(content.contains(".kyroSidebarToolbarButton(isDestinationRoot: KyroSidebarNavigator.item(for: route) != nil)"),
+        // Build 164: only the root the sidebar pushed carries the menu button (in place of Back),
+        // and the swipe works on any destination root with nothing presented.
+        check(content.contains("KyroSidebarNavigator.shared.isDestinationRoot(route, router: router))"),
               "pushed destination roots carry the menu button")
-        check(content.contains("router.path.isEmpty && router.presentedItemDetail == nil && router.presentedPlayer == nil"),
-              "the edge swipe needs the shell root with nothing presented")
+        check(content.contains("KyroSidebarNavigator.shared.isAtDestinationRoot(router: router)\n                    && router.presentedItemDetail == nil && router.presentedPlayer == nil"),
+              "the edge swipe needs a destination root with nothing presented")
         check(content.contains("case .downloads: DownloadManager.shared.downloadsEnabled")
               && content.contains("case .requests: RequestsFeatureStore.shared.isEnabled"),
               "conditional rows follow the existing capability gates")

@@ -55,8 +55,11 @@ enum KyroUnifiedNavigation {
         let presentation = presentation ?? LiveTVService.shared.presentation
         if canSelectLiveTVTab(pathIsEmpty: router.path.isEmpty,
                               isPresentingOverShell: router.presentedItemDetail != nil
-                                  || router.presentedPlayer != nil),
-           store.selectIfTab(.liveTV) { return }
+                                  || router.presentedPlayer != nil) {
+            // Build 164: its tab, or in the selected tab's place when it is not pinned.
+            store.open(.liveTV)
+            return
+        }
         presentation.presentOverCurrentScreen()
     }
 }

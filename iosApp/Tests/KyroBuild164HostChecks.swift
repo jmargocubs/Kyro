@@ -18,6 +18,9 @@ enum KyroBuild164HostChecks {
         try stage1Contracts()
         startOrientation()
         try stage2Contracts()
+        destinationSlot()
+        rootPolicy()
+        try stage3Contracts()
         print("Build 164 navigation, playback orientation and logos: \(count) checks passed.")
     }
 
@@ -174,6 +177,129 @@ enum KyroBuild164HostChecks {
               "Settings Backup carries the preference in a portable group")
         let settings = try source("Screens/Settings/PlaybackSettingsView.swift")
         check(settings.contains("KyroPlaybackStartOrientationSection()"), "Settings › Playback offers it")
+    }
+
+    // MARK: Stage 3 — destination roots
+
+    private static func destinationSlot() {
+        let defaults = UserDefaults(suiteName: "kyro.build164.slot.\(UUID().uuidString)")!
+        let store = KyroGlobalNavigationStore(defaults: defaults)
+        let tabs = store.tabDestinations
+        guard let unpinned = KyroGlobalDestination.allCases.first(where: { !tabs.contains($0) }),
+              let pinned = tabs.first(where: { $0 != .home }) else {
+            check(false, "the default bar leaves a destination unpinned")
+            return
+        }
+        check(store.openDestination == nil && store.visibleDestination == .home, "launch shows Home")
+        store.open(unpinned)
+        check(store.openDestination == unpinned && store.selectedDestination == .home
+              && store.visibleDestination == unpinned,
+              "an unpinned destination shows in the selected tab's place; the bar keeps its tab")
+        store.selectIfTab(.home)
+        check(store.openDestination == nil && store.visibleDestination == .home,
+              "tapping the tab under it, even already selected, shows that tab again")
+        store.open(unpinned)
+        store.open(pinned)
+        check(store.openDestination == nil && store.selectedDestination == pinned, "a pinned destination is its tab")
+        store.open(unpinned)
+        store.selectedDestination = .home
+        check(store.openDestination == nil, "any tab selection closes the open destination")
+        store.open(.home)
+        check(store.selectedDestination == .home && store.openDestination == nil, "Home is always its tab")
+
+        let row = KyroSidebarDestination.allCases.first { $0.global == unpinned }!
+        check(KyroSidebarTarget.resolve(.destination(row), tabs: tabs) == .slot(unpinned),
+              "the sidebar opens unpinned destinations in the slot")
+        for utility in [KyroSidebarDestination.search, .downloads, .calendar, .requests, .watchParty, .settings] {
+            check(KyroSidebarTarget.resolve(.destination(utility), tabs: tabs) == .pushed(.destination(utility)),
+                  "\(utility) is a pushed root")
+        }
+        check(KyroSidebarHighlight.current(selectedTab: .home, openDestination: unpinned, pushedRoots: [nil])
+              == .destination(row), "the open destination is highlighted, with its pages on top")
+        check(KyroSidebarHighlight.current(selectedTab: .home, openDestination: unpinned,
+                                           pushedRoots: [.destination(.settings)]) == .destination(.settings),
+              "a pushed root over it is highlighted")
+
+        var stacks = KyroSidebarStacks<[String]>()
+        let toSlot = stacks.switchTo(.destination(row), resolved: .slot(unpinned), from: .destination(.home),
+                                     currentStack: ["person"], owner: "s|p")!
+        check(toSlot.openSlot == unpinned && toSlot.selectTab == nil && !toSlot.pushesRoot && toSlot.stack == nil,
+              "switching to the slot installs its own (empty) stack")
+        let back = stacks.switchTo(.destination(.home), resolved: .tab(.home), from: .destination(row),
+                                   currentStack: ["station"], owner: "s|p")!
+        check(back.selectTab == .home && back.stack == ["person"], "Home's pages come back")
+        let again = stacks.switchTo(.destination(row), resolved: .slot(unpinned), from: .destination(.home),
+                                    currentStack: nil, owner: "s|p")!
+        check(again.stack == ["station"], "and the open destination's pages come back too")
+
+        check(KyroSidebarDestination.watchParty.isConditional && !KyroSidebarDestination.watchParty.isRequired
+              && KyroSidebarDestination.watchParty.title == "Watch Party",
+              "Watch Party moved from the avatar menu to a conditional sidebar row")
+        check(KyroSidebarPreferences.standard.order.last == .settings, "Settings stays last")
+        let legacy = try! JSONDecoder().decode(KyroSidebarPreferences.self,
+                                               from: Data(#"{"order":["settings","home"],"hidden":[]}"#.utf8))
+        check(legacy.order.contains(.watchParty), "a Build 163 order gains the new row")
+        check(KyroGlobalDestination.sports.presentation.title == "Sports Hub"
+              && KyroSidebarDestination.sports.title == "Sports Hub", "Sports Hub everywhere")
+    }
+
+    private static func rootPolicy() {
+        typealias R = KyroSidebarRootPolicy
+        check(R.isAtDestinationRoot(stackRoutes: 0, bottomIsSidebarRoot: false), "a tab or open destination is a root")
+        check(R.isAtDestinationRoot(stackRoutes: 1, bottomIsSidebarRoot: true), "a pushed sidebar root alone is a root")
+        check(!R.isAtDestinationRoot(stackRoutes: 1, bottomIsSidebarRoot: false), "a page pushed from a tab is deeper")
+        check(!R.isAtDestinationRoot(stackRoutes: 2, bottomIsSidebarRoot: true), "a page above the root is deeper")
+        check(R.replacesBack(isSidebarRoot: true, positionInStack: 0), "the root shows the sidebar button")
+        check(!R.replacesBack(isSidebarRoot: true, positionInStack: 1), "the same screen deeper keeps Back")
+        check(!R.replacesBack(isSidebarRoot: false, positionInStack: 0), "header Search keeps Back")
+    }
+
+    private static func stage3Contracts() throws {
+        let content = try source("ContentView.swift")
+        check(content.contains("tabContent(forTab: destination)") && content.contains("destinationContent(for: .global(open))"),
+              "the open destination is drawn in the selected tab's place, as when pinned")
+        check(content.contains(".opacity(open == nil ? 1 : 0)") && content.contains(".allowsHitTesting(open == nil)"),
+              "the tab underneath stays mounted, keeping its scroll position")
+        check(content.contains("router.popToRoot()\n            kyroNavigation.open(global)"),
+              "tab requests open unpinned destinations as roots")
+        check(content.contains("case .watchParty: WatchPartyEntry.isAvailable"), "Watch Party follows its feature switch")
+        let navigator = try source("Kyro/Shell/KyroSidebarNavigator.swift")
+        check(navigator.contains(".navigationBarBackButtonHidden(true)"),
+              "a destination root has no Back, so Back's swipe cannot drop it to Home")
+        check(navigator.contains("if let slot = change.openSlot { navigation.open(slot) }"),
+              "the sidebar opens the slot without touching playback")
+        check(!navigator.contains("stop(") && !navigator.contains("pause("), "switching never controls playback")
+
+        let header = try source("Kyro/Shell/KyroAppHeader.swift")
+        check(header.contains("let destination = store.visibleDestination") && header.contains("kyroPageMenuDestination: destination"),
+              "the header follows the page on screen and ends with its page menu")
+        let actions = try source("Components/TabTopBarActions.swift")
+        check(actions.contains("if !isKyroUnifiedHeader { KyroMoreMenuButton() }"), "no More menu in Kyro's header")
+        check(actions.contains("KyroPageMenuButton(destination: kyroPageMenuDestination)\n            } else {\n                profileMenu"),
+              "no avatar menu in Kyro's header")
+        check(actions.contains("SiloControlModeButton(controller: siloControl)") && actions.contains("systemImage: \"magnifyingglass\""),
+              "Search and the TV remote stay")
+
+        let pages: [(String, String, String)] = [
+            ("Screens/Home/HomeView.swift", ".kyroPageMenu(.home, isActive: shellHeader != nil)", "Customize Home"),
+            ("Kyro/Radio/KyroRadioViews.swift", ".kyroPageMenu(.radio, isActive: isHostedTab)", "Radio Settings"),
+            ("Kyro/Podcasts/KyroPodcastBrowser.swift", ".kyroPageMenu(.podcasts, isActive: hosted)", "Podcast Settings"),
+            ("Kyro/Sports/KyroSportsHubView.swift", ".kyroPageMenu(.sports, isActive: isShellHosted)", "Sports Settings"),
+            ("LiveTV/LiveTVViews.swift", ".kyroPageMenu(.liveTV, isActive: hostedHeader != nil)", "Live TV Settings"),
+        ]
+        for (path, registration, title) in pages {
+            let page = try source(path)
+            check(page.contains(registration) && page.contains("title: \"\(title)\""), "\(title) is in the page menu")
+        }
+        check(try source("Kyro/Home/KyroHomeShelves.swift").contains("if let host, shellHeader == nil {"),
+              "the Customize Home pill is gone under the shell")
+        check(try source("Kyro/Radio/KyroRadioViews.swift").contains("KyroAudioHeader(title: \"Radio\") { EmptyView() }")
+              && (try source("Kyro/Podcasts/KyroPodcastBrowser.swift")).contains("KyroAudioHeader(title: \"Podcasts\") { EmptyView() }"),
+              "Radio and Podcasts keep their titles without a second settings button")
+        for path in ["Kyro/Podcasts/KyroPodcastEpisodeDetail.swift", "Kyro/Radio/KyroRadioCollectionsViews.swift",
+                     "Kyro/Radio/KyroRadioLibraryHome.swift", "Kyro/Podcasts/KyroPodcastListening.swift"] {
+            check(try source(path).contains("KyroOpenSidebarMenuItem()"), "\(path): Open Sidebar in its overflow menu")
+        }
     }
 
     // MARK: Contracts

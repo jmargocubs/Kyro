@@ -15,9 +15,11 @@ extension KyroAudioDestination {
 
     func open(router: AppRouter) {
         let navigation = KyroGlobalNavigationStore.shared
-        if openTarget(unifiedShell: KyroUnifiedNavigation.isActive, tabDestinations: navigation.tabDestinations) == .tab {
+        if KyroUnifiedNavigation.isActive {
+            // Build 164: Radio and Podcasts open as roots (their tab, or in the selected tab's
+            // place with the tab bar), never pushed over another page.
             router.popToRoot()
-            navigation.selectIfTab(choice.destination)
+            navigation.open(choice.destination)
             return
         }
         let route = Route.secondaryDestination(secondaryRoute)
@@ -87,7 +89,8 @@ struct KyroRadioView: View {
     var body: some View {
         List {
             if isHostedTab {
-                KyroAudioHeader(title: "Radio") { settingsButton.font(.title3) }
+                // Build 164: Radio Settings is in the header's page menu.
+                KyroAudioHeader(title: "Radio") { EmptyView() }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
@@ -149,6 +152,10 @@ struct KyroRadioView: View {
             }
         }
         .sheet(isPresented: $isShowingSettings) { KyroRadioSettingsView() }
+        .kyroPageMenu(.radio, isActive: isHostedTab) {
+            [KyroPageMenuItem(id: "radioSettings", title: "Radio Settings",
+                              systemImage: "slider.horizontal.3") { isShowingSettings = true }]
+        }
         .navigationDestination(item: $directoryLink) { link in
             switch link {
             case let .directory(title, query): KyroRadioDirectoryPage(title: title, query: query)

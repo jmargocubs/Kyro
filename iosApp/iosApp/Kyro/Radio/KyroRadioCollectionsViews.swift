@@ -437,6 +437,8 @@ struct KyroRadioCollectionPage: View {
                     }
                     Button("Rename", systemImage: "pencil") { newName = collection.name; renaming = true }
                     Button("Delete Collection", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                    Divider()
+                    KyroOpenSidebarMenuItem()
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }

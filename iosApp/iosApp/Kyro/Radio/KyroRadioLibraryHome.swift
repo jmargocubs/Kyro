@@ -305,6 +305,8 @@ struct KyroRadioRecentSongsPage: View {
                     Divider()
                     Button("Clear Songs…", systemImage: "trash", role: .destructive) { confirmingClear = true }
                         .disabled(songs.entries.isEmpty)
+                    Divider()
+                    KyroOpenSidebarMenuItem()
                 } label: {
                     Image(systemName: source == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                 }

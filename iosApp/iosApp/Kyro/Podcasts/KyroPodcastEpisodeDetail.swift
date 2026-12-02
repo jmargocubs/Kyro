@@ -154,6 +154,9 @@ struct KyroPodcastEpisodeDetailPage: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     KyroPodcastEpisodeMoreItems(entry: entry)
+                    // Build 164: the sidebar from a deeper page, which keeps Back on its edge.
+                    Divider()
+                    KyroOpenSidebarMenuItem()
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("More Episode Actions")
             }

@@ -7,9 +7,10 @@ enum KyroLiveTVEntry {
     /// The profile menu's Live TV item.
     static func open(router: AppRouter) {
         #if os(iOS)
-        if KyroUnifiedNavigation.isActive,
-           KyroGlobalNavigationStore.shared.selectIfTab(.liveTV) {
+        if KyroUnifiedNavigation.isActive {
+            // Build 164: Live TV opens as a root (its tab, or in the selected tab's place).
             router.popToRoot()
+            KyroGlobalNavigationStore.shared.open(.liveTV)
             return
         }
         #endif

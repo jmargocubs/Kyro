@@ -21,6 +21,8 @@ enum KyroSidebarDestination: String, Codable, CaseIterable, Identifiable, Sendab
     case downloads
     case calendar
     case requests
+    /// Build 164: Watch Party, when the feature is on (it was only in the header's avatar menu).
+    case watchParty
     case settings
 
     var id: String { rawValue }
@@ -37,7 +39,7 @@ enum KyroSidebarDestination: String, Codable, CaseIterable, Identifiable, Sendab
         case .podcasts: .podcasts
         case .forYou: .forYou
         case .favorites: .favorites
-        case .search, .downloads, .calendar, .requests, .settings: nil
+        case .search, .downloads, .calendar, .requests, .watchParty, .settings: nil
         }
     }
 
@@ -48,6 +50,7 @@ enum KyroSidebarDestination: String, Codable, CaseIterable, Identifiable, Sendab
         case .downloads: "Downloads"
         case .calendar: "Calendar"
         case .requests: "Requests"
+        case .watchParty: "Watch Party"
         case .settings: "Settings"
         default: global?.presentation.title ?? rawValue
         }
@@ -59,6 +62,7 @@ enum KyroSidebarDestination: String, Codable, CaseIterable, Identifiable, Sendab
         case .downloads: "arrow.down.circle"
         case .calendar: "calendar"
         case .requests: "sparkles.rectangle.stack"
+        case .watchParty: "person.3"
         case .settings: "gearshape"
         default: global?.presentation.icon ?? "circle"
         }
@@ -68,7 +72,7 @@ enum KyroSidebarDestination: String, Codable, CaseIterable, Identifiable, Sendab
     var isRequired: Bool { self == .home || self == .settings }
 
     /// Shown only while the server or device offers it.
-    var isConditional: Bool { self == .downloads || self == .requests }
+    var isConditional: Bool { self == .downloads || self == .requests || self == .watchParty }
 }
 
 /// Identity of a sidebar row: a fixed destination or a server library root (opaque key).
@@ -161,23 +165,30 @@ extension KyroSidebarPreferences: Codable {
 /// stack over whichever tab is selected (the same rule as More and the widgets).
 enum KyroSidebarTarget: Equatable, Sendable {
     case tab(KyroGlobalDestination)
+    /// Build 164: a primary destination not pinned to the bar, shown in the selected tab's place
+    /// with the tab bar still visible (`KyroGlobalNavigationStore.openDestination`).
+    case slot(KyroGlobalDestination)
+    /// Search, Downloads, Calendar, Requests, Watch Party, Settings and server library roots: the
+    /// root of the app's stack, with the sidebar button in place of Back.
     case pushed(KyroSidebarItemID)
 
     static func resolve(_ item: KyroSidebarItemID, tabs: [KyroGlobalDestination]) -> KyroSidebarTarget {
-        if case .destination(let destination) = item, let global = destination.global,
-           global == .home || tabs.contains(global) {
-            return .tab(global)
+        if case .destination(let destination) = item, let global = destination.global {
+            return global == .home || tabs.contains(global) ? .tab(global) : .slot(global)
         }
         return .pushed(item)
     }
 }
 
 enum KyroSidebarHighlight {
-    /// The row for the screen in view: the newest destination root on the stack, else the tab.
-    /// `pushedRoots` holds each pushed route's sidebar identity, or nil for any other page.
-    static func current(selectedTab: KyroGlobalDestination, pushedRoots: [KyroSidebarItemID?]) -> KyroSidebarItemID {
+    /// The row for the screen in view: the newest destination root on the stack, else the open
+    /// destination, else the tab. `pushedRoots` holds each pushed route's sidebar identity, or nil
+    /// for any other page.
+    static func current(selectedTab: KyroGlobalDestination, openDestination: KyroGlobalDestination? = nil,
+                        pushedRoots: [KyroSidebarItemID?]) -> KyroSidebarItemID {
         if let root = pushedRoots.last(where: { $0 != nil }) ?? nil { return root }
-        let destination = KyroSidebarDestination.allCases.first { $0.global == selectedTab } ?? .home
+        let shown = openDestination ?? selectedTab
+        let destination = KyroSidebarDestination.allCases.first { $0.global == shown } ?? .home
         return .destination(destination)
     }
 }
@@ -186,6 +197,8 @@ enum KyroSidebarHighlight {
 struct KyroSidebarSwitch<Stack> {
     /// The tab to select after the stack changes; nil keeps the selected tab.
     var selectTab: KyroGlobalDestination?
+    /// Build 164: the destination to show in the selected tab's place.
+    var openSlot: KyroGlobalDestination? = nil
     /// The stack to install. Nil installs an empty stack.
     var stack: Stack?
     /// Push the target's root route after installing the (empty) stack.
@@ -212,12 +225,31 @@ struct KyroSidebarStacks<Stack> {
         switch resolved {
         case .tab(let tab):
             return KyroSidebarSwitch(selectTab: tab, stack: restored, pushesRoot: false)
+        case .slot(let destination):
+            return KyroSidebarSwitch(selectTab: nil, openSlot: destination, stack: restored, pushesRoot: false)
         case .pushed:
             return KyroSidebarSwitch(selectTab: nil, stack: restored, pushesRoot: restored == nil)
         }
     }
 
     mutating func removeAll() { saved.removeAll() }
+}
+
+/// Build 164: which page is a destination root. A tab or an open destination is one at the shell's
+/// root; a pushed destination the sidebar opened is one while it is alone on the stack. Every
+/// other page is a deeper page, whose leading edge (and its swipe) belongs to Back.
+enum KyroSidebarRootPolicy {
+    /// - Parameters:
+    ///   - stackRoutes: how many routes are on the app stack.
+    ///   - bottomIsSidebarRoot: the route at the bottom of the stack is the one the sidebar opened.
+    static func isAtDestinationRoot(stackRoutes: Int, bottomIsSidebarRoot: Bool) -> Bool {
+        stackRoutes == 0 || (stackRoutes == 1 && bottomIsSidebarRoot)
+    }
+
+    /// A pushed page shows the sidebar button instead of Back only when it is that root.
+    static func replacesBack(isSidebarRoot: Bool, positionInStack: Int?) -> Bool {
+        isSidebarRoot && positionInStack == 0
+    }
 }
 
 /// Where the left-edge swipe may open the sidebar. The system Back gesture owns the edge whenever
