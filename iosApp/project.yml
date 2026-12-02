@@ -137,6 +137,9 @@ targets:
         MARKETING_VERSION: "1.0.164"
         CURRENT_PROJECT_VERSION: 164
         INFOPLIST_FILE: iosApp/Info.plist
+        # Preprocess so Personal-only keys (Northside telemetry origin) are
+        # omitted from Public Info.plist bytes and do not trip IPA scanners.
+        INFOPLIST_PREPROCESS: "YES"
         # Kyro's iPhone icon lives in Kyro/KyroBrand.xcassets; the Silo
         # AppIcon set stays in place for the macOS target.
         ASSETCATALOG_COMPILER_APPICON_NAME: KyroXAppIcon
@@ -157,6 +160,7 @@ targets:
           KYRO_BUILD_VARIANT: Public
         Personal:
           KYRO_BUILD_VARIANT: Personal
+          INFOPLIST_PREPROCESSOR_DEFINITIONS: "$(inherited) KYRO_PERSONAL_PLIST=1"
     dependencies:
       - package: AetherEngine
         product: AetherEngine

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression checks for Kyro's isolated Personal/Public build contract."""
 from pathlib import Path
+import plistlib
+import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +24,10 @@ assert 'NorthsideTelemetryOrigin' not in public_config
 assert 'NORTHSIDE_TELEMETRY_ORIGIN: ""' in project.split("        Public:", 2)[-1].split("        Personal:", 1)[0]
 assert 'NORTHSIDE_TELEMETRY_ORIGIN: "$(NORTHSIDE_TELEMETRY_ORIGIN)"' not in project
 assert 'KYRO_BUILD_VARIANT: Public' in project and 'KYRO_BUILD_VARIANT: Personal' in project
+assert 'INFOPLIST_PREPROCESS: "YES"' in project
+assert 'INFOPLIST_PREPROCESSOR_DEFINITIONS: "$(inherited) KYRO_PERSONAL_PLIST=1"' in project
 assert '<key>KyroBuildVariant</key>\n\t<string>$(KYRO_BUILD_VARIANT)</string>' in info_plist
+assert '#if KYRO_PERSONAL_PLIST' in info_plist
 assert '<key>NorthsideTelemetryOrigin</key>\n\t<string>$(NORTHSIDE_TELEMETRY_ORIGIN)</string>' in info_plist
 assert 'NORTHSIDE_TELEMETRY_ORIGIN' in project
 assert telemetry.startswith('// Northside monitoring is a personal-build capability only.')
@@ -42,5 +47,19 @@ ignored = subprocess.run(
     cwd=ROOT, text=True, capture_output=True, check=True,
 )
 assert len(ignored.stdout.splitlines()) == 2, ignored.stdout
+
+cpp = shutil.which("clang") or shutil.which("cc") or shutil.which("gcc")
+assert cpp, "C preprocessor required to verify Info.plist preprocessing"
+for personal, expected in ((False, False), (True, True)):
+    cmd = [cpp, "-E", "-P", "-x", "c"]
+    if personal:
+        cmd.append("-DKYRO_PERSONAL_PLIST=1")
+    cmd.append(str(ROOT / "iosApp/iosApp/Info.plist"))
+    rendered = subprocess.run(cmd, check=True, capture_output=True)
+    parsed = plistlib.loads(rendered.stdout)
+    has_key = "NorthsideTelemetryOrigin" in parsed
+    assert has_key == expected, f"personal={personal}: NorthsideTelemetryOrigin={has_key}"
+    if not personal:
+        assert b"Northside" not in rendered.stdout, "Public Info.plist bytes must not contain Northside marker"
 
 print("PASS: Personal/Public configs, compile guards, package split, CI gate, and ignored personal files")

@@ -31,4 +31,18 @@ with tempfile.TemporaryDirectory() as temp:
         archive.writestr("Payload/App.app/App", b"no obvious marker")
     result = subprocess.run(["python3", str(checker), str(mislabeled)], capture_output=True)
     assert result.returncode != 0, "Personal build identity must fail the public package check"
+    # Empty origin is not enough: the Personal key name itself is a marker.
+    stamped = temp / "stamped-empty-origin.ipa"
+    with zipfile.ZipFile(stamped, "w") as archive:
+        archive.writestr(
+            "Payload/App.app/Info.plist",
+            plistlib.dumps({
+                "KyroBuildVariant": "Public",
+                "NorthsideTelemetryOrigin": "",
+                "CFBundleIdentifier": "com.example.kyro",
+            }),
+        )
+        archive.writestr("Payload/App.app/App", b"public client")
+    result = subprocess.run(["python3", str(checker), str(stamped)], capture_output=True)
+    assert result.returncode != 0, "NorthsideTelemetryOrigin key name must fail public package check"
 print("PASS: public IPA scanner accepts clean packages and rejects personal markers")

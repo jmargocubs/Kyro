@@ -112,6 +112,8 @@ jobs:
       - name: Scan public source history
         run: |
           python3 scripts/ci/check-public-source.py
+          python3 scripts/ci/check-build-privacy.test.py
+          python3 scripts/ci/check-public-ipa.test.py
           go install github.com/zricethezav/gitleaks/v8@v8.30.1
           "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --log-opts=HEAD .
 

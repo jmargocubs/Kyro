@@ -7,6 +7,8 @@ if pgrep -x xcodebuild >/dev/null; then
 fi
 command -v gitleaks >/dev/null || { echo "gitleaks is required" >&2; exit 2; }
 python3 scripts/ci/check-public-source.py
+python3 scripts/ci/check-build-privacy.test.py
+python3 scripts/ci/check-public-ipa.test.py
 gitleaks git --redact --no-banner --log-opts=HEAD .
 cd iosApp
 xcodegen generate

@@ -83,8 +83,10 @@
 	<string>$(SILO_SOURCE_URL)</string>
 	<key>KyroBuildVariant</key>
 	<string>$(KYRO_BUILD_VARIANT)</string>
+#if KYRO_PERSONAL_PLIST
 	<key>NorthsideTelemetryOrigin</key>
 	<string>$(NORTHSIDE_TELEMETRY_ORIGIN)</string>
+#endif
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>
