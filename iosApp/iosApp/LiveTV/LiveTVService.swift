@@ -1577,12 +1577,18 @@ final class LiveTVService {
     }
 
     func toggleFavorite(_ channel: LiveTVChannel) {
-        if !favoriteChannelIDs.insert(channel.id).inserted { favoriteChannelIDs.remove(channel.id) }
+        toggleFavorite(channelID: channel.id)
+    }
+
+    /// A saved radio reference can change its favorite without reloading a
+    /// stream address. The provider-scoped catalog ID is the storage key.
+    func toggleFavorite(channelID: String) {
+        if !favoriteChannelIDs.insert(channelID).inserted { favoriteChannelIDs.remove(channelID) }
         #if os(iOS)
         favoriteStoreRevision &+= 1
         #endif
         defaults.set(favoriteChannelIDs.sorted(), forKey: Self.favoritesKey)
-        if UUID(uuidString: String(channel.id.prefix(36))) == selectedProviderID { scheduleHomePreviewRebuild() }
+        if UUID(uuidString: String(channelID.prefix(36))) == selectedProviderID { scheduleHomePreviewRebuild() }
     }
 
     func isFavorite(_ channel: LiveTVChannel) -> Bool {

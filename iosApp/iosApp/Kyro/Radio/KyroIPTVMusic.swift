@@ -222,8 +222,8 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
     func isFavorite(_ id: String) -> Bool { service.favoriteChannelIDs.contains(id) }
 
     func toggleFavorite(_ station: KyroRadioStation) {
-        guard let channel = liveChannel(for: station) else { return }
-        service.toggleFavorite(channel)
+        guard let source = station.iptv else { return }
+        service.toggleFavorite(channelID: source.channelID)
     }
 
     func recordPlay(_ station: KyroRadioStation) {
