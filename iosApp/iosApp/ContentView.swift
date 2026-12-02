@@ -4154,7 +4154,8 @@ struct MainTabView: View {
         Group {
             switch utility.item {
             case .destination(.search):
-                SearchView(seededQuery: $siriSearchRequest, retainedCoordinator: searchCoordinator)
+                SearchView(seededQuery: $siriSearchRequest, retainedCoordinator: searchCoordinator,
+                           usesInlineSearchField: true)
             case .destination(.calendar):
                 CalendarView(retainedViewModel: calendarSlot.value { CalendarViewModel() })
             case .destination(.requests):

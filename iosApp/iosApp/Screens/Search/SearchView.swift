@@ -25,6 +25,7 @@ struct SearchView: View {
     @State private var sidebar = KyroSidebarStore.shared
     #endif
     private let usesTVTopMenuInset: Bool
+    private let usesInlineSearchField: Bool
     /// Whether this screen lists TV programs: iPhone and iPad only, and off for a "before" capture.
     private let showsPrograms: Bool
     /// A query handed over by Siri. Search replaces whatever the field held
@@ -43,12 +44,14 @@ struct SearchView: View {
         seededQuery: Binding<AppRouter.SearchRequest?> = .constant(nil),
         liveTVService: LiveTVService? = nil,
         programSearchEnabled: Bool = true,
-        retainedCoordinator: UnifiedSearchCoordinator? = nil
+        retainedCoordinator: UnifiedSearchCoordinator? = nil,
+        usesInlineSearchField: Bool = false
     ) {
         let liveTVService = liveTVService ?? LiveTVService.shared
         _coordinator = State(initialValue: retainedCoordinator ?? Self.makeCoordinator(
             liveTVService: liveTVService, programSearchEnabled: programSearchEnabled))
         self.usesTVTopMenuInset = usesTVTopMenuInset
+        self.usesInlineSearchField = usesInlineSearchField
         #if os(iOS)
         self.showsPrograms = programSearchEnabled
         #else
@@ -128,12 +131,12 @@ struct SearchView: View {
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .siloNavigationBarSurfaceBackground()
-        .siloSearchable(text: searchText, prompt: "Search movies, series, and live TV...")
         #if os(iOS)
-        .searchFocused($isSearchFieldFocused)
+        .modifier(SearchFieldPlacement(query: searchText, usesInlineField: usesInlineSearchField,
+                                       focus: $isSearchFieldFocused))
         .onSubmit(of: .search) { isSearchFieldFocused = false }
         .toolbar {
-            if isSearchFieldFocused {
+            if isSearchFieldFocused && !usesInlineSearchField {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { isSearchFieldFocused = false }
                         .accessibilityLabel("Dismiss search keyboard")
@@ -148,6 +151,8 @@ struct SearchView: View {
             // stays first responder under it and its keyboard returns over the sheet.
             if isPresented { isSearchFieldFocused = false }
         }
+        #else
+        .siloSearchable(text: searchText, prompt: "Search movies, series, and live TV...")
         #endif
         .task(id: seededQuery?.id) {
             guard let seed = seededQuery else { return }
@@ -844,6 +849,58 @@ struct SearchView: View {
 #endif
 
 }
+
+/// The utility root lives inside a TabView, one level below the shell's
+/// NavigationStack. The native search drawer's navigation-item preference
+/// does not reliably reach that stack. In that host, lay out the same query
+/// field in the page's safe area rather than installing a second search UI.
+#if os(iOS)
+private struct SearchFieldPlacement: ViewModifier {
+    let query: Binding<String>
+    let usesInlineField: Bool
+    let focus: FocusState<Bool>.Binding
+
+    func body(content: Content) -> some View {
+        if usesInlineField {
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    field
+                    if focus.wrappedValue {
+                        Button("Done") { focus.wrappedValue = false }
+                            .accessibilityLabel("Dismiss search keyboard")
+                    }
+                }
+                .padding(.horizontal, SiloTheme.padding)
+            }
+        } else {
+            content.siloSearchable(text: query, prompt: "Search movies, series, and live TV...")
+                .searchFocused(focus)
+        }
+    }
+
+    private var field: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search movies, series, and live TV...", text: query)
+                .focused(focus)
+                .submitLabel(.search)
+                .accessibilityIdentifier("globalSearchField")
+            if !query.wrappedValue.isEmpty {
+                Button {
+                    query.wrappedValue = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+#endif
 
 #if os(iOS)
 /// A Guide detail opened from Search, with the result it came from. Like the Guide's own detail
