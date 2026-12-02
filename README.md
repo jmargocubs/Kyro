@@ -4,11 +4,11 @@
 
 Kyro X is an independent native client for iOS and tvOS with Silo Server integration. Connect to a Silo Server you control to browse and play your own media. The app does not include media, playlists, subscriptions, or provider credentials.
 
-> **Public Beta 1 candidate:** iOS version **1.0.163 (Build 163)** has been packaged as an unsigned IPA. Physical-device testing and final presentation approval remain pending; this is not yet a public release. tvOS remains in development. Kyro X is an independent community project, not an official Silo product.
+> **Public Beta 1 candidate:** iOS version **1.0.164 (Build 164)** has been packaged as an unsigned IPA. Physical-device testing and final presentation approval remain pending; this is not yet a public release. tvOS remains in development. Kyro X is an independent community project, not an official Silo product.
 
 ## iOS Public Beta 1
 
-**Candidate: version 1.0.163 (Build 163).** This privacy-cleaned candidate preserves the approved Build 162 application functionality and separates Personal-only integrations from the Public build. The unsigned IPA has passed archive-integrity and binary marker checks; physical-device testing and final release approval are still pending. No public release asset is available yet.
+**Candidate: version 1.0.164 (Build 164).** This privacy-cleaned candidate packages the Build 164 iOS application lineage and separates Personal-only integrations from the Public build. The unsigned IPA has passed archive-integrity and binary marker checks; physical-device testing and final release approval are still pending. No public release asset is available yet.
 
 When released, the IPA will be unsigned and users will need to sign and install it using an iOS sideloading method of their choice. It is not an App Store install. iOS 18 or later is required.
 
@@ -41,7 +41,7 @@ Kyro X does not provide a server or account. Never post passwords, tokens, serve
 
 ## Screenshots
 
-The gallery will use genuine Build 163 iPhone captures only. Screenshots are omitted until the physical-device captures have been reviewed for private server names, account details, provider URLs, and personal media metadata. See [`docs/screenshots/README.md`](docs/screenshots/README.md) for the gallery plan and capture checklist.
+The gallery will use genuine Build 164 iPhone captures only. Screenshots are omitted until the physical-device captures have been reviewed for private server names, account details, provider URLs, and personal media metadata. See [`docs/screenshots/README.md`](docs/screenshots/README.md) for the gallery plan and capture checklist.
 
 ## Community
 

@@ -1,14 +1,14 @@
 # Kyro X iOS — Public Beta 1
 
-**Candidate version:** 1.0.163
+**Candidate version:** 1.0.164
 
-**Build:** 163
+**Build:** 164
 
 **Status:** Prepared candidate; physical-device testing and final presentation approval pending. This is not a published release.
 
 ## Release notes
 
-Build 163 packages the approved Build 162 iOS application lineage with a separate Public build configuration. Public builds exclude Northside telemetry and personal-only integration settings. Core media browsing and playback functionality is unchanged.
+Build 164 packages the latest iOS application lineage with a separate Public build configuration. Public builds exclude Northside telemetry and personal-only integration settings. Core media browsing and playback functionality is unchanged.
 
 The candidate includes Silo Server connection and account/profile selection, movie and TV series libraries, search and details, playback, Radio, and server-dependent Live TV/EPG and Sports Hub screens. Availability depends on the user's Silo Server configuration and enabled services. tvOS remains in development and is not part of this iOS beta.
 

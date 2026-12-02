@@ -13,7 +13,7 @@ marker, scans archive contents for private integration markers, scans reachable
 source history for private telemetry endpoints, and runs Gitleaks before
 release or catalog upload.
 
-Use `scripts/package-ios-public.sh` for a local unsigned Build 163 package.
+Use `scripts/package-ios-public.sh` for a local unsigned Build 164 package.
 The script refuses to start while another `xcodebuild` process is active. It
 uses a dedicated output/DerivedData location under `build/public-ios-unsigned`
 and writes the final ignored artifact under `iosApp/artifacts/public/`.
@@ -33,7 +33,7 @@ in it. Enter the separate write-only telemetry token in the Personal app's
 Northside settings; it is stored in Keychain. Telemetry remains off until
 explicitly enabled in the app.
 
-Use `scripts/package-ios-personal.sh` to create a local unsigned Build 163
+Use `scripts/package-ios-personal.sh` to create a local unsigned Build 164
 Personal package. CI rejects the Personal lane. Personal archives and IPAs are
 kept under the Git-ignored `iosApp/artifacts/personal/` directory and must
 never be uploaded to public GitHub releases or catalogs.

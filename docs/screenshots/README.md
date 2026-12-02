@@ -1,6 +1,6 @@
 # Kyro X iOS screenshot gallery
 
-This directory is reserved for genuine screenshots captured from the Public Build 163 candidate on an iPhone. Do not add mockups, Simulator captures, or images from older builds. Review every capture for private server addresses, account names, provider/playlist URLs, tokens, notifications, and personal media metadata before committing.
+This directory is reserved for genuine screenshots captured from the Public Build 164 candidate on an iPhone. Do not add mockups, Simulator captures, or images from older builds. Review every capture for private server addresses, account names, provider/playlist URLs, tokens, notifications, and personal media metadata before committing.
 
 ## Gallery layout
 
@@ -18,7 +18,7 @@ Suggested order:
 8. Radio
 9. Silo Server connection or profile selection, using a sanitized test server
 
-Capture only screens that work on the tested Build 163 candidate. If a feature is unavailable in the test environment, omit it rather than implying support with a mockup.
+Capture only screens that work on the tested Build 164 candidate. If a feature is unavailable in the test environment, omit it rather than implying support with a mockup.
 
 ## iPhone capture checklist
 
@@ -30,4 +30,4 @@ Capture only screens that work on the tested Build 163 candidate. If a feature i
 - [ ] Capture the home/navigation screen and the implemented library, detail, playback, radio, Live TV/EPG, and Sports Hub views that are actually verified.
 - [ ] Capture one connection/profile screen only if it uses a disposable public-safe test account.
 - [ ] Original files reviewed at full resolution; no fabricated or materially altered content.
-- [ ] Confirmed the images are from the Public Build 163 candidate, not the Personal edition.
+- [ ] Confirmed the images are from the Public Build 164 candidate, not the Personal edition.

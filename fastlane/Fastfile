@@ -834,11 +834,11 @@ platform :ios do
       scheme: "Kyro X Personal", configuration: "Personal",
       destination: "generic/platform=iOS", archive_path: archive_path,
       derived_data_path: "#{output_dir}/DerivedData",
-      xcargs: "#{locked_package_xcargs}-showBuildTimingSummary MARKETING_VERSION=1.0.163 CURRENT_PROJECT_VERSION=163 " \
+      xcargs: "#{locked_package_xcargs}-showBuildTimingSummary MARKETING_VERSION=1.0.164 CURRENT_PROJECT_VERSION=164 " \
               "CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=''"
     )
     package_unsigned_ipa(archive_path: archive_path, app_name: "Silo", output_dir: output_dir,
-                         output_ipa: "KyroX-Personal-1.0.163.ipa")
+                         output_ipa: "KyroX-Personal-1.0.164.ipa")
   end
 
   desc "Build an unsigned tvOS IPA for third-party signing / sideloading (no upload)"

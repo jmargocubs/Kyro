@@ -12,7 +12,7 @@ cd iosApp
 xcodegen generate
 OUT="$ROOT/iosApp/artifacts/public"
 mkdir -p "$OUT"
-MARKETING_VERSION=1.0.163 BUILD_NUMBER=163 bundle exec fastlane ios ipa_ios_unsigned
+MARKETING_VERSION=1.0.164 BUILD_NUMBER=164 bundle exec fastlane ios ipa_ios_unsigned
 BUILT="$ROOT/build/public-ios-unsigned/Silo-unsigned.ipa"
 test -f "$BUILT"
 IPA="$OUT/KyroX-iOS.ipa"
