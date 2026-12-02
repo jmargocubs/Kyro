@@ -78,12 +78,16 @@ struct KyroAudioSectionPicker<Selection: Hashable>: View {
 /// navigate, authenticate or change state in the Silo server flow.
 struct KyroAudioGuestAccess: ViewModifier {
     @State private var presented = false
+    @State private var presentsSocial = false
     @State private var browsing = KyroPodcastBrowsing()
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
-            Button("Browse Podcasts Without Signing In", systemImage: "headphones") { presented = true }
-                .font(.subheadline.weight(.semibold))
-                .padding(.vertical, 8)
+            VStack(spacing: 12) {
+                Button("Browse Podcasts Without Signing In", systemImage: "headphones") { presented = true }
+                Button("Browse Letterboxd Social", systemImage: "person.2") { presentsSocial = true }
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.vertical, 8)
         }
         .sheet(isPresented: $presented) {
             NavigationStack {
@@ -94,6 +98,14 @@ struct KyroAudioGuestAccess: ViewModifier {
             }
             .modifier(KyroPodcastPresentation())
             .modifier(KyroRadioNowPlayingPresentation()) // shared accessory can still show an existing Radio session
+        }
+        .sheet(isPresented: $presentsSocial) {
+            NavigationStack {
+                LetterboxdSocialView(router: nil)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Done") { presentsSocial = false } }
+                    }
+            }
         }
     }
 }

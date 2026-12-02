@@ -51,6 +51,7 @@ final class KyroSidebarNavigator {
         case .liveTV: return .destination(.liveTV)
         case .favorites: return .destination(.favorites)
         case .watchParty: return .destination(.watchParty)
+        case .letterboxdSocial: return .extra("letterboxdSocial")
         case .secondaryDestination(let id):
             switch id {
             case .app(.home): return .destination(.home)

@@ -327,6 +327,13 @@ struct MovieDetailContent<BelowOverview: View>: View {
 
             trailersSection
 
+            #if os(iOS)
+            if let id = detail.tmdbId.flatMap(Int.init), id > 0 {
+                LetterboxdMovieReviews(tmdbID: id)
+                    .padding(.horizontal, SiloTheme.safePadding)
+            }
+            #endif
+
             if let boxSet {
                 PhoneBoxSetRow(boxSet: boxSet, currentContentId: detail.contentId)
             }

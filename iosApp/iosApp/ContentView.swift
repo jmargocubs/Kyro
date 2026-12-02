@@ -221,6 +221,9 @@ struct ContentView: View {
         .onChange(of: isAuthenticatedAppVisible, initial: true) { _, _ in updateWidgetAuthorization() }
         .onChange(of: launchPreferences.behavior) { _, _ in updateWidgetAuthorization() }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background || phase == .active {
+                LetterboxdSocialStore.shared.setBackgrounded(phase == .background)
+            }
             if phase == .active {
                 updateWidgetAuthorization()
                 if pendingDeepLink?.host == KyroShortcutTicket.host { drainPendingDeepLinkIfReady() }
@@ -3562,6 +3565,9 @@ struct MainTabView: View {
                 router.navigate(to: route)
             })
         }
+        items.append(KyroMoreMenuItem(id: "kyro-letterboxd-social", title: "Social", systemImage: "person.2") {
+            router.navigate(to: .letterboxdSocial)
+        })
         return KyroMoreMenuContext(items: items)
     }
 #endif
@@ -3703,16 +3709,18 @@ struct MainTabView: View {
 
     /// Library roots More offers that are not one of the sidebar's fixed destinations.
     private var sidebarExtras: [KyroSidebarExtra] {
-        kyroMoreDestinations(
+        let libraries = kyroMoreDestinations(
             from: projectedDestinations,
             downloadsEnabled: DownloadManager.shared.downloadsEnabled,
             availableLibraries: librarySnapshot.availableLibraries(for: currentLibraryAuthority)
-        ).compactMap { destination in
+        ).compactMap { destination -> KyroSidebarExtra? in
             guard let routeID = kyroSecondaryRouteID(for: destination.id) else { return nil }
             let route = Route.secondaryDestination(routeID)
             guard let item = KyroSidebarNavigator.item(for: route), case .extra = item else { return nil }
             return KyroSidebarExtra(id: item, title: destination.title, systemImage: destination.icon, route: route)
         }
+        return libraries + [KyroSidebarExtra(id: .extra("letterboxdSocial"), title: "Social",
+                                              systemImage: "person.2", route: .letterboxdSocial)]
     }
 
     /// Built once per opening of the sidebar (Build 164), never per frame of the swipe.
@@ -4324,6 +4332,10 @@ struct MainTabView: View {
     @ViewBuilder
     private func routeContent(for route: Route) -> some View {
         switch route {
+        #if os(iOS)
+        case .letterboxdSocial:
+            LetterboxdSocialView(router: router)
+        #endif
         case .secondaryDestination(let id):
             secondaryDestinationContent(for: MainTabDestinationID(id))
         case .liveTV:
