@@ -57,7 +57,7 @@ enum KyroUnifiedNavigation {
                               isPresentingOverShell: router.presentedItemDetail != nil
                                   || router.presentedPlayer != nil) {
             // Build 164: its tab, or in the selected tab's place when it is not pinned.
-            store.open(.liveTV)
+            KyroSidebarNavigator.shared.open(KyroGlobalDestination.liveTV, router: router, navigation: store)
             return
         }
         presentation.presentOverCurrentScreen()

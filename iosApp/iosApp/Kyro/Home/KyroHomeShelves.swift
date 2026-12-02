@@ -422,8 +422,8 @@ struct KyroHomeShelfHostModifier: ViewModifier {
                 host.pendingWatch = nil
                 if KyroUnifiedNavigation.isActive {
                     // Build 164: Sports Hub opens as a root, pinned or not.
+                    KyroSidebarNavigator.shared.open(KyroGlobalDestination.sports, router: router, navigation: .shared)
                     router.popToRoot()
-                    KyroGlobalNavigationStore.shared.open(.sports)
                 } else {
                     router.navigate(to: .secondaryDestination(.sports))
                 }

@@ -218,8 +218,8 @@ enum KyroBuild164HostChecks {
         check(KyroSidebarTarget.resolve(.destination(row), tabs: tabs) == .slot(unpinned),
               "the sidebar opens unpinned destinations in the slot")
         for utility in [KyroSidebarDestination.search, .downloads, .calendar, .requests, .watchParty, .settings] {
-            check(KyroSidebarTarget.resolve(.destination(utility), tabs: tabs) == .pushed(.destination(utility)),
-                  "\(utility) is a pushed root")
+            check(KyroSidebarTarget.resolve(.destination(utility), tabs: tabs) == .utility(.destination(utility)),
+                  "\(utility) is a tab-hosted utility root")
         }
         check(KyroSidebarHighlight.current(selectedTab: .home, openDestination: unpinned, pushedRoots: [nil])
               == .destination(row), "the open destination is highlighted, with its pages on top")
@@ -230,7 +230,7 @@ enum KyroBuild164HostChecks {
         var stacks = KyroSidebarStacks<[String]>()
         let toSlot = stacks.switchTo(.destination(row), resolved: .slot(unpinned), from: .destination(.home),
                                      currentStack: ["person"], owner: "s|p")!
-        check(toSlot.openSlot == unpinned && toSlot.selectTab == nil && !toSlot.pushesRoot && toSlot.stack == nil,
+        check(toSlot.openSlot == unpinned && toSlot.selectTab == nil && toSlot.utility == nil && toSlot.stack == nil,
               "switching to the slot installs its own (empty) stack")
         let back = stacks.switchTo(.destination(.home), resolved: .tab(.home), from: .destination(row),
                                    currentStack: ["station"], owner: "s|p")!
@@ -238,6 +238,18 @@ enum KyroBuild164HostChecks {
         let again = stacks.switchTo(.destination(row), resolved: .slot(unpinned), from: .destination(.home),
                                     currentStack: nil, owner: "s|p")!
         check(again.stack == ["station"], "and the open destination's pages come back too")
+        for utility in [KyroSidebarDestination.requests, .calendar, .search] {
+            let item = KyroSidebarItemID.destination(utility)
+            let opened = stacks.switchTo(item, resolved: .utility(item), from: .destination(row),
+                                         currentStack: nil, owner: "s|p")!
+            check(opened.utility == item && opened.stack == nil && opened.selectTab == nil,
+                  "\(utility) first opens as a root without pushing a page")
+            _ = stacks.switchTo(.destination(row), resolved: .slot(unpinned), from: item,
+                                currentStack: ["deeper-page"], owner: "s|p")
+            let resumed = stacks.switchTo(item, resolved: .utility(item), from: .destination(row),
+                                          currentStack: nil, owner: "s|p")!
+            check(resumed.stack == ["deeper-page"], "\(utility) restores its own deeper pages")
+        }
 
         check(KyroSidebarDestination.watchParty.isConditional && !KyroSidebarDestination.watchParty.isRequired
               && KyroSidebarDestination.watchParty.title == "Watch Party",
@@ -265,17 +277,32 @@ enum KyroBuild164HostChecks {
         let content = try source("ContentView.swift")
         check(content.contains("tabContent(forTab: destination)") && content.contains("destinationContent(for: .global(open))"),
               "the open destination is drawn in the selected tab's place, as when pinned")
-        check(content.contains(".opacity(open == nil ? 1 : 0)") && content.contains(".allowsHitTesting(open == nil)"),
+        check(content.contains(".opacity(showsPinnedRoot ? 1 : 0)") && content.contains(".allowsHitTesting(showsPinnedRoot)"),
               "the tab underneath stays mounted, keeping its scroll position")
-        check(content.contains("router.popToRoot()\n            kyroNavigation.open(global)"),
-              "tab requests open unpinned destinations as roots")
+        check(content.contains("utilityRootContent(utility)") && content.contains("temporaryTabLabel(for: $0)"),
+              "unpinning a root does not remove the native bar or mislabel its active slot")
+        check(content.contains(".modifier(NowPlayingShelfAttachment(showsCard: statusColumn != nil))"),
+              "the global audio accessory stays with the native tab bar")
         check(content.contains("case .watchParty: WatchPartyEntry.isAvailable"), "Watch Party follows its feature switch")
         let navigator = try source("Kyro/Shell/KyroSidebarNavigator.swift")
-        check(navigator.contains(".navigationBarBackButtonHidden(true)"),
-              "a destination root has no Back, so Back's swipe cannot drop it to Home")
+        check(navigator.contains("router.restoreStack(change.stack)") && !navigator.contains("router.navigate(to: rootRoute)"),
+              "utility roots never use a synthetic Back and deeper pages restore on the normal stack")
         check(navigator.contains("if let slot = change.openSlot { navigation.open(slot) }"),
               "the sidebar opens the slot without touching playback")
         check(!navigator.contains("stop(") && !navigator.contains("pause("), "switching never controls playback")
+        let search = try source("Screens/Search/SearchView.swift")
+        check(search.contains(".scrollDismissesKeyboard(.interactively)") && search.contains(".scrollBounceBehavior(.always)")
+              && search.contains("TapGesture().onEnded { isSearchFieldFocused = false }"),
+              "search can dismiss by a drag or tap even without results")
+        check(search.contains(".onSubmit(of: .search)") && search.contains("Dismiss search keyboard")
+              && search.contains(".onChange(of: sidebar.isOpen)")
+              && !search.contains("isSearchFieldFocused = true"),
+              "submit, Done and opening the sidebar dismiss without refocusing on return")
+        check(content.contains("retainedCoordinator: searchCoordinator"), "switching roots retains the search model")
+        for page in ["Screens/Search/SearchView.swift", "Screens/Requests/Hub/RequestsHubView.swift",
+                     "Screens/Calendar/CalendarView.swift", "Screens/Recommendations/RecommendationsView.swift"] {
+            check(try source(page).contains(".kyroRememberRootScroll()"), "\(page) participates in root scroll restoration")
+        }
 
         let header = try source("Kyro/Shell/KyroAppHeader.swift")
         check(header.contains("let destination = store.visibleDestination") && header.contains("kyroPageMenuDestination: destination"),

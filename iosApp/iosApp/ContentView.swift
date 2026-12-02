@@ -1321,8 +1321,8 @@ struct ContentView: View {
             if KyroUnifiedNavigation.isActive {
                 // Build 164: a shortcut lands on the destination's root (its tab, or in the
                 // selected tab's place when it is not pinned), as before.
+                KyroSidebarNavigator.shared.open(root, router: router, navigation: .shared)
                 router.popToRoot()
-                KyroGlobalNavigationStore.shared.open(root)
             } else if router.visiblePushedRoutes.last != fallback { router.navigate(to: fallback) }
         }
         switch destination {
@@ -3135,6 +3135,12 @@ struct MainTabView: View {
     }
     /// The Siri request Search fills its field from; Search clears it.
     @State private var siriSearchRequest: AppRouter.SearchRequest?
+    @State private var searchSlot = LazyModel<UnifiedSearchCoordinator>()
+    @State private var calendarSlot = LazyModel<CalendarViewModel>()
+    @State private var requestsSlot = LazyModel<RequestsHubViewModel>()
+    private var searchCoordinator: UnifiedSearchCoordinator {
+        searchSlot.value { SearchView.makeCoordinator(liveTVService: .shared, programSearchEnabled: true) }
+    }
     #endif
 
     private var usesGlobalClassicNavigation: Bool {
@@ -3162,7 +3168,9 @@ struct MainTabView: View {
             set: { id in
                 #if os(iOS)
                 if usesGlobalClassicNavigation, let global = kyroGlobalDestination(for: id) {
-                    kyroNavigation.selectIfTab(global)
+                    // The selected native slot represents the open destination, not the tab behind it.
+                    guard id != selectedDestinationID else { return }
+                    KyroSidebarNavigator.shared.open(global, router: router, navigation: kyroNavigation)
                     return
                 }
                 #endif
@@ -3182,34 +3190,32 @@ struct MainTabView: View {
 #if os(iOS)
     private func handleGlobalShellTabRequest(_ tab: AppTab) {
         let requested = resolvedRequestedMainTabDestination(tab, visibleDestinations: projectedDestinations)
-        if router.visiblePushedRoutes.contains(where: {
-            if case .secondaryDestination = $0 { return true }
-            return false
-        }) {
-            // Legacy tab-switch requests from a secondary screen used to
-            // replace the selected root. Pop the More route before selecting
-            // a primary tab or opening another secondary root.
-            router.popToRoot()
-        }
-        if let global = kyroGlobalDestination(for: requested),
-           kyroNavigation.selectIfTab(global) {
-            // Selected the tab.
+        if let utility: KyroSidebarDestination = switch tab {
+            case .search: .search
+            case .downloads: .downloads
+            case .calendar: .calendar
+            case .requests: .requests
+            case .settings: .settings
+            default: nil
+        } {
+            KyroSidebarNavigator.shared.open(utility, router: router, navigation: kyroNavigation)
         } else if let global = kyroGlobalDestination(for: requested) {
-            // Build 164: an unpinned primary destination opens as a root with the tab bar, not
-            // as a page pushed over the current tab.
-            router.popToRoot()
-            kyroNavigation.open(global)
+            KyroSidebarNavigator.shared.open(global, router: router, navigation: kyroNavigation)
         } else if let routeID = kyroSecondaryRouteID(
             for: tab,
             visibleDestinations: projectedDestinations
         ) {
-            // Secondary requests (notably Downloads and Calendar) stay on the
-            // existing app stack and do not perturb global tab selection.
-            router.navigate(to: .secondaryDestination(routeID))
+            let route = Route.secondaryDestination(routeID)
+            if let extra = sidebarExtras.first(where: { $0.route == route }) {
+                KyroSidebarNavigator.shared.open(extra.id, extra: extra, router: router,
+                                                 navigation: kyroNavigation, owner: sidebarOwner)
+            } else {
+                router.navigate(to: route)
+            }
         } else if tab == .libraries {
             // The old resolver intentionally falls back to Home when no
             // accessible library root exists.
-            kyroNavigation.selectedDestination = .home
+            KyroSidebarNavigator.shared.open(KyroGlobalDestination.home, router: router, navigation: kyroNavigation)
         }
     }
 #endif
@@ -3281,7 +3287,8 @@ struct MainTabView: View {
                   selectedDestinationID == .app(.home), router.requestedTab == nil
             else { return }
             if usesGlobalClassicNavigation {
-                router.navigate(to: .secondaryDestination(.app(.downloads)))
+                KyroSidebarNavigator.shared.open(KyroSidebarDestination.downloads,
+                                                 router: router, navigation: kyroNavigation)
             } else {
                 legacySelectedDestinationID = .app(.downloads)
             }
@@ -3409,10 +3416,15 @@ struct MainTabView: View {
         audioStore.dismissFullPlayer()
         siloControl.hideRemoteControl()
         router.dismissItemDetail()
-        router.popToRoot()
-        if visibleDestinations.contains(where: { $0.id == .app(.search) }) {
+        if usesGlobalClassicNavigation {
+            KyroSidebarNavigator.shared.open(KyroSidebarDestination.search,
+                                             router: router, navigation: kyroNavigation)
+            router.popToRoot()
+        } else if visibleDestinations.contains(where: { $0.id == .app(.search) }) {
+            router.popToRoot()
             legacySelectedDestinationID = .app(.search)
         } else {
+            router.popToRoot()
             router.navigate(to: .search)
         }
     }
@@ -3596,9 +3608,9 @@ struct MainTabView: View {
             SiloTabBar(
                 items: visibleDestinations,
                 selection: selectedDestinationBinding,
-                title: \.title,
-                icon: \.icon,
-                selectedIcon: \.selectedIcon
+                title: { temporaryTabLabel(for: $0)?.title ?? $0.title },
+                icon: { temporaryTabLabel(for: $0)?.icon ?? $0.icon },
+                selectedIcon: { temporaryTabLabel(for: $0)?.icon ?? $0.selectedIcon }
             ) { destination in
                 tabContent(forTab: destination)
                     #if os(iOS)
@@ -3610,17 +3622,11 @@ struct MainTabView: View {
             #endif
             .navigationDestination(for: Route.self) { route in
                 routeContent(for: route)
-                    #if os(iOS)
-                    // Build 164: the destination root the sidebar pushed shows the sidebar button
-                    // in place of Back; every deeper page keeps native Back alone.
-                    .kyroSidebarToolbarButton(isDestinationRoot: usesGlobalClassicNavigation
-                        && KyroSidebarNavigator.shared.isDestinationRoot(route, router: router))
-                    #endif
             }
             #if os(iOS)
             // The one Kyro header, over the tab bar's content and under every pushed screen.
             .overlay(alignment: .top) {
-                if shellHeaderContext != nil {
+                if shellHeaderContext != nil, KyroSidebarNavigator.shared.utilityRoot == nil {
                     KyroAppHeader(router: router, scrollStates: kyroShellScrollStates, store: kyroNavigation)
                 }
             }
@@ -3643,9 +3649,12 @@ struct MainTabView: View {
             .environment(\.kyroMoreMenu, moreMenuContext)
             #endif
             #if os(iOS)
-            // Build 164: a stack emptied by any means no longer holds the sidebar's pushed root.
-            .onChange(of: router.path.isEmpty) { _, isEmpty in
-                if isEmpty { KyroSidebarNavigator.shared.stackDidEmpty() }
+            .onChange(of: sidebarOwner) { _, _ in
+                KyroSidebarNavigator.shared.forgetSavedStacks()
+                kyroNavigation.closeOpenDestination()
+                searchSlot = LazyModel()
+                calendarSlot = LazyModel()
+                requestsSlot = LazyModel()
             }
             #endif
             // Live TV's Categories and channel browser are typed routes on this path. They are
@@ -3724,7 +3733,7 @@ struct MainTabView: View {
         return KyroSidebarContent(snapshot: snapshot, actions: KyroSidebarActions(
             select: { [router, kyroNavigation] item in
                 closing {
-                    navigator.open(item, extraRoute: extras.first { $0.id == item }?.route,
+                    navigator.open(item, extra: extras.first { $0.id == item },
                                    router: router, navigation: kyroNavigation, owner: owner)
                 }()
             },
@@ -3744,9 +3753,20 @@ struct MainTabView: View {
                 destinations: usesGlobalClassicNavigation ? globalShellDestinations : visibleDestinations,
                 selection: selectedDestinationBinding,
                 topBarActions: TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
+                    onSearch: {
+                        if usesGlobalClassicNavigation { KyroShellHeader.openSearch(router: router) }
+                        else { router.navigate(to: .search) }
+                    },
+                    onOpenSettings: {
+                        if usesGlobalClassicNavigation { KyroShellHeader.openSettings(router: router) }
+                        else { router.navigate(to: .settings) }
+                    },
+                    onOpenRequests: {
+                        if usesGlobalClassicNavigation {
+                            KyroSidebarNavigator.shared.open(KyroSidebarDestination.requests,
+                                                             router: router, navigation: kyroNavigation)
+                        } else { router.navigate(to: .requestsHub) }
+                    },
                     onOpenForYou: usesGlobalClassicNavigation
                         ? { KyroShellHeader.openForYou(router: router, store: kyroNavigation) }
                         : nil,
@@ -4084,15 +4104,24 @@ struct MainTabView: View {
     @ViewBuilder
     private func tabContent(forTab destination: MainTabDestination) -> some View {
         #if os(iOS)
-        let open = usesGlobalClassicNavigation && destination.id == selectedDestinationID
-            ? kyroNavigation.openDestination : nil
+        let isSelected = usesGlobalClassicNavigation && destination.id == selectedDestinationID
+        let open = isSelected ? kyroNavigation.openDestination : nil
+        let utility = isSelected ? KyroSidebarNavigator.shared.utilityRoot : nil
+        let showsPinnedRoot = open == nil && utility == nil
         ZStack {
             destinationContent(for: destination)
-                .opacity(open == nil ? 1 : 0)
-                .allowsHitTesting(open == nil)
-                .accessibilityHidden(open != nil)
-            if let open {
+                .opacity(showsPinnedRoot ? 1 : 0)
+                .allowsHitTesting(showsPinnedRoot)
+                .accessibilityHidden(!showsPinnedRoot)
+            if let utility {
+                utilityRootContent(utility)
+                    .id(utility.item)
+                    .transition(.identity)
+            } else if let open {
                 destinationContent(for: .global(open))
+                    .environment(\.kyroRootScrollKey, KyroSidebarDestination.allCases.first {
+                        $0.global == open
+                    }.map(KyroSidebarItemID.destination))
                     .id(open)
                     .transition(.identity)
             }
@@ -4101,6 +4130,42 @@ struct MainTabView: View {
         destinationContent(for: destination)
         #endif
     }
+
+    private func temporaryTabLabel(for destination: MainTabDestination) -> (title: String, icon: String)? {
+        #if os(iOS)
+        guard usesGlobalClassicNavigation, destination.id == selectedDestinationID else { return nil }
+        if let utility = KyroSidebarNavigator.shared.utilityRoot { return (utility.title, utility.icon) }
+        if let open = kyroNavigation.openDestination {
+            let page = MainTabDestination.global(open)
+            return (page.title, page.selectedIcon)
+        }
+        #endif
+        return nil
+    }
+
+    #if os(iOS)
+    private func utilityRootContent(_ utility: KyroSidebarNavigator.UtilityRoot) -> some View {
+        Group {
+            switch utility.item {
+            case .destination(.search):
+                SearchView(seededQuery: $siriSearchRequest, retainedCoordinator: searchCoordinator)
+            case .destination(.calendar):
+                CalendarView(retainedViewModel: calendarSlot.value { CalendarViewModel() })
+            case .destination(.requests):
+                RequestsHubView(retainedViewModel: requestsSlot.value { RequestsHubViewModel() })
+            default:
+                routeContent(for: utility.route)
+            }
+        }
+        .environment(\.kyroShellHeader, nil)
+        .environment(\.kyroRootScrollKey, utility.item)
+        .environment(\.secondaryDestinationTitle, utility.title)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { KyroSidebarMenuButton() }
+        }
+    }
+    #endif
 
     @ViewBuilder
     private func destinationContent(for destination: MainTabDestination) -> some View {

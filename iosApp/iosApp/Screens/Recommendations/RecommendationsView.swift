@@ -345,6 +345,9 @@ struct RecommendationsView: View {
             }
             .padding(.bottom, SiloTheme.largePadding)
         }
+        #if os(iOS)
+        .kyroRememberRootScroll()
+        #endif
         .reportsPageChromeScroll()
     }
 

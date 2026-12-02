@@ -9,8 +9,8 @@ enum KyroLiveTVEntry {
         #if os(iOS)
         if KyroUnifiedNavigation.isActive {
             // Build 164: Live TV opens as a root (its tab, or in the selected tab's place).
+            KyroSidebarNavigator.shared.open(KyroGlobalDestination.liveTV, router: router, navigation: .shared)
             router.popToRoot()
-            KyroGlobalNavigationStore.shared.open(.liveTV)
             return
         }
         #endif

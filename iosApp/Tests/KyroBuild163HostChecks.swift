@@ -93,10 +93,10 @@ enum KyroBuild163HostChecks {
         check(KyroSidebarTarget.resolve(.destination(.radio), tabs: tabs) == .slot(.radio),
               "unpinned → slot")
         check(KyroSidebarTarget.resolve(.destination(.home), tabs: []) == .tab(.home), "Home is always a tab")
-        check(KyroSidebarTarget.resolve(.destination(.search), tabs: tabs) == .pushed(.destination(.search)),
-              "Search is pushed")
-        check(KyroSidebarTarget.resolve(.extra("library(7)"), tabs: tabs) == .pushed(.extra("library(7)")),
-              "a library root is pushed")
+        check(KyroSidebarTarget.resolve(.destination(.search), tabs: tabs) == .utility(.destination(.search)),
+              "Search is a utility root")
+        check(KyroSidebarTarget.resolve(.extra("library(7)"), tabs: tabs) == .utility(.extra("library(7)")),
+              "a server library is a utility root")
         check(KyroSidebarDestination.allCases.filter { $0.global != nil }.count == KyroGlobalDestination.allCases.count,
               "every global destination has a sidebar row")
     }
@@ -125,15 +125,15 @@ enum KyroBuild163HostChecks {
 
         // Home with a person page open → Radio (unpinned): Build 164 opens it in the tab slot.
         let toRadio = go(.destination(.radio), from: .destination(.home), stack: ["person"])!
-        check(toRadio.selectTab == nil && toRadio.openSlot == .radio && toRadio.stack == nil && !toRadio.pushesRoot,
+        check(toRadio.selectTab == nil && toRadio.openSlot == .radio && toRadio.stack == nil && toRadio.utility == nil,
               "an unpinned destination opens fresh at its root")
         // Radio with a directory page → Movies (tab): Movies' empty stack, tab selected.
         let toMovies = go(.destination(.movies), from: .destination(.radio), stack: ["radio", "directory"])!
-        check(toMovies.selectTab == .movies && toMovies.stack == nil && !toMovies.pushesRoot,
+        check(toMovies.selectTab == .movies && toMovies.stack == nil && toMovies.utility == nil,
               "a pinned destination selects its tab")
         // Movies → Radio: the directory page comes back.
         let backToRadio = go(.destination(.radio), from: .destination(.movies), stack: nil)!
-        check(backToRadio.stack == ["radio", "directory"] && !backToRadio.pushesRoot,
+        check(backToRadio.stack == ["radio", "directory"] && backToRadio.utility == nil,
               "returning restores the destination's own stack")
         // Radio → Home: the person page comes back, on the Home tab.
         let backHome = go(.destination(.home), from: .destination(.radio), stack: ["radio", "directory"])!
@@ -274,10 +274,8 @@ enum KyroBuild163HostChecks {
 
     private static func contracts() throws {
         let content = try source("ContentView.swift")
-        // Build 164: only the root the sidebar pushed carries the menu button (in place of Back),
-        // and the swipe works on any destination root with nothing presented.
-        check(content.contains("KyroSidebarNavigator.shared.isDestinationRoot(route, router: router))"),
-              "pushed destination roots carry the menu button")
+        check(content.contains("ToolbarItem(placement: .topBarLeading) { KyroSidebarMenuButton() }"),
+              "utility roots carry the menu button")
         check(content.contains("KyroSidebarNavigator.shared.isAtDestinationRoot(router: router)\n                    && router.presentedItemDetail == nil && router.presentedPlayer == nil"),
               "the edge swipe needs a destination root with nothing presented")
         check(content.contains("case .downloads: DownloadManager.shared.downloadsEnabled")

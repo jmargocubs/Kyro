@@ -22,6 +22,7 @@ struct SearchView: View {
     @Environment(\.locale) private var locale
     #if os(iOS)
     @FocusState private var isSearchFieldFocused: Bool
+    @State private var sidebar = KyroSidebarStore.shared
     #endif
     private let usesTVTopMenuInset: Bool
     /// Whether this screen lists TV programs: iPhone and iPad only, and off for a "before" capture.
@@ -41,9 +42,24 @@ struct SearchView: View {
         usesTVTopMenuInset: Bool = true,
         seededQuery: Binding<AppRouter.SearchRequest?> = .constant(nil),
         liveTVService: LiveTVService? = nil,
-        programSearchEnabled: Bool = true
+        programSearchEnabled: Bool = true,
+        retainedCoordinator: UnifiedSearchCoordinator? = nil
     ) {
         let liveTVService = liveTVService ?? LiveTVService.shared
+        _coordinator = State(initialValue: retainedCoordinator ?? Self.makeCoordinator(
+            liveTVService: liveTVService, programSearchEnabled: programSearchEnabled))
+        self.usesTVTopMenuInset = usesTVTopMenuInset
+        #if os(iOS)
+        self.showsPrograms = programSearchEnabled
+        #else
+        self.showsPrograms = false
+        #endif
+        self._seededQuery = seededQuery
+        self._liveTVService = State(initialValue: liveTVService)
+    }
+
+    @MainActor
+    static func makeCoordinator(liveTVService: LiveTVService, programSearchEnabled: Bool) -> UnifiedSearchCoordinator {
         let searchModel = SearchViewModel(includesPeople: true, includesEpisodes: true)
         // The unified search has only All / Movies & TV / Live TV filters. Its Silo scope is video
         // with episodes, not audiobooks, regardless of the device's optional audiobook tab.
@@ -55,21 +71,13 @@ struct SearchView: View {
         #else
         let programs: UnifiedSearchProgramSource? = nil
         #endif
-        _coordinator = State(initialValue: UnifiedSearchCoordinator(
+        return UnifiedSearchCoordinator(
             silo: UnifiedSearchSiloAdapter(searchModel: searchModel,
                                            requestSearchModel: requestModel),
             catalogSnapshot: { liveTVService.unifiedSearchCatalogSnapshot() },
             liveTVSource: .live(service: liveTVService),
             programs: programs
-        ))
-        self.usesTVTopMenuInset = usesTVTopMenuInset
-        #if os(iOS)
-        self.showsPrograms = programSearchEnabled
-        #else
-        self.showsPrograms = false
-        #endif
-        self._seededQuery = seededQuery
-        self._liveTVService = State(initialValue: liveTVService)
+        )
     }
 
     var body: some View {
@@ -98,6 +106,13 @@ struct SearchView: View {
             .siloFormWidth(tvSearchContentWidth)
 #endif
         }
+        #if os(iOS)
+        .kyroRememberRootScroll()
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.always)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { isSearchFieldFocused = false })
+        #endif
         #if os(tvOS)
         .tvCatalogGridWidthFitting()
         .safeAreaPadding(.horizontal, tvSearchSafeHorizontalPadding)
@@ -116,10 +131,17 @@ struct SearchView: View {
         .siloSearchable(text: searchText, prompt: "Search movies, series, and live TV...")
         #if os(iOS)
         .searchFocused($isSearchFieldFocused)
-        .task {
-            // A Siri search shows its results; the keyboard would cover them.
-            guard seededQuery == nil else { return }
-            await focusSearchField()
+        .onSubmit(of: .search) { isSearchFieldFocused = false }
+        .toolbar {
+            if isSearchFieldFocused {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { isSearchFieldFocused = false }
+                        .accessibilityLabel("Dismiss search keyboard")
+                }
+            }
+        }
+        .onChange(of: sidebar.isOpen) { _, isOpening in
+            if isOpening { isSearchFieldFocused = false }
         }
         .onChange(of: router.presentedItemDetail != nil) { _, isPresented in
             // On iPad the detail sheet leaves Search on screen, so the field
@@ -139,6 +161,9 @@ struct SearchView: View {
             Task { await coordinator.catalogDidChange() }
         }
         .onDisappear {
+            #if os(iOS)
+            isSearchFieldFocused = false
+            #endif
             coordinator.cancelForDismissal()
         }
         .onChange(of: router.authState) { _, _ in
@@ -818,13 +843,6 @@ struct SearchView: View {
     private var tvFilterWidth: CGFloat { 760 }
 #endif
 
-    #if os(iOS)
-    @MainActor
-    private func focusSearchField() async {
-        await Task.yield()
-        isSearchFieldFocused = true
-    }
-    #endif
 }
 
 #if os(iOS)

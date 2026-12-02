@@ -168,15 +168,14 @@ enum KyroSidebarTarget: Equatable, Sendable {
     /// Build 164: a primary destination not pinned to the bar, shown in the selected tab's place
     /// with the tab bar still visible (`KyroGlobalNavigationStore.openDestination`).
     case slot(KyroGlobalDestination)
-    /// Search, Downloads, Calendar, Requests, Watch Party, Settings and server library roots: the
-    /// root of the app's stack, with the sidebar button in place of Back.
-    case pushed(KyroSidebarItemID)
+    /// Utility and server library roots also occupy the tab slot, not the push stack.
+    case utility(KyroSidebarItemID)
 
     static func resolve(_ item: KyroSidebarItemID, tabs: [KyroGlobalDestination]) -> KyroSidebarTarget {
         if case .destination(let destination) = item, let global = destination.global {
             return global == .home || tabs.contains(global) ? .tab(global) : .slot(global)
         }
-        return .pushed(item)
+        return .utility(item)
     }
 }
 
@@ -201,8 +200,7 @@ struct KyroSidebarSwitch<Stack> {
     var openSlot: KyroGlobalDestination? = nil
     /// The stack to install. Nil installs an empty stack.
     var stack: Stack?
-    /// Push the target's root route after installing the (empty) stack.
-    var pushesRoot: Bool
+    var utility: KyroSidebarItemID? = nil
 }
 
 /// Each destination's stack while the user is elsewhere, so switching back returns to the page
@@ -224,11 +222,11 @@ struct KyroSidebarStacks<Stack> {
         let restored = saved.removeValue(forKey: target)
         switch resolved {
         case .tab(let tab):
-            return KyroSidebarSwitch(selectTab: tab, stack: restored, pushesRoot: false)
+            return KyroSidebarSwitch(selectTab: tab, stack: restored)
         case .slot(let destination):
-            return KyroSidebarSwitch(selectTab: nil, openSlot: destination, stack: restored, pushesRoot: false)
-        case .pushed:
-            return KyroSidebarSwitch(selectTab: nil, stack: restored, pushesRoot: restored == nil)
+            return KyroSidebarSwitch(selectTab: nil, openSlot: destination, stack: restored)
+        case .utility(let item):
+            return KyroSidebarSwitch(selectTab: nil, stack: restored, utility: item)
         }
     }
 

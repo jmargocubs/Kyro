@@ -11,7 +11,17 @@ struct CalendarView: View {
     var isTopMenuFocused: Bool = false
     var onTopMenuFocusRequest: (() -> Void)? = nil
 
-    @State private var viewModel = CalendarViewModel()
+    @State private var localViewModel = CalendarViewModel()
+    #if os(iOS)
+    var retainedViewModel: CalendarViewModel? = nil
+    #endif
+    private var viewModel: CalendarViewModel {
+        #if os(iOS)
+        retainedViewModel ?? localViewModel
+        #else
+        localViewModel
+        #endif
+    }
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
     #if os(tvOS)
@@ -96,6 +106,9 @@ struct CalendarView: View {
                 }
                 .padding(.bottom, SiloTheme.largePadding)
             }
+            #if os(iOS)
+            .kyroRememberRootScroll()
+            #endif
             .safeAreaInset(edge: .top, spacing: 0) {
                 phoneWeekStrip(proxy: proxy)
             }
@@ -129,9 +142,9 @@ struct CalendarView: View {
                 Spacer(minLength: 8)
 
                 TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
+                    onSearch: { openUtility(.search) },
+                    onOpenSettings: { openUtility(.settings) },
+                    onOpenRequests: { openUtility(.requestsHub) },
                     onSwitchProfile: {
                         router.switchProfile()
                     },
@@ -163,6 +176,18 @@ struct CalendarView: View {
         .padding(.top, SiloTheme.smallPadding)
         .padding(.bottom, SiloTheme.smallPadding)
         .frame(maxWidth: .infinity)
+    }
+
+    @MainActor
+    private func openUtility(_ route: Route) {
+        #if os(iOS)
+        if KyroUnifiedNavigation.isActive,
+           case .destination(let destination)? = KyroSidebarNavigator.item(for: route) {
+            KyroSidebarNavigator.shared.open(destination, router: router, navigation: .shared)
+            return
+        }
+        #endif
+        router.navigate(to: route)
     }
 
     /// "Today" returns to the current week *and* scrolls to today's shelf —

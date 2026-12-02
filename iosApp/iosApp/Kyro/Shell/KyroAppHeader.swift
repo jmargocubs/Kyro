@@ -66,22 +66,27 @@ enum KyroShellHeader {
     /// the tab the user came from.
     @MainActor
     static func openForYou(router: AppRouter, store: KyroGlobalNavigationStore) {
-        if store.tabDestinations.contains(.forYou) {
-            router.popToRoot()
-            store.selectedDestination = .forYou
-        } else {
-            router.navigate(to: .secondaryDestination(.app(.recommendations)))
-        }
+        #if os(iOS)
+        KyroSidebarNavigator.shared.open(KyroGlobalDestination.forYou, router: router, navigation: store)
+        #endif
     }
 
     /// The header's Search and the profile menu's Settings. Both push onto the app's one stack and
     /// leave the selected tab alone, so Back (or Settings' own dismissal) returns to the tab the user
     /// came from, whichever of the five it was.
     @MainActor
-    static func openSearch(router: AppRouter) { router.navigate(to: .search) }
+    static func openSearch(router: AppRouter) {
+        #if os(iOS)
+        KyroSidebarNavigator.shared.open(KyroSidebarDestination.search, router: router, navigation: .shared)
+        #endif
+    }
 
     @MainActor
-    static func openSettings(router: AppRouter) { router.navigate(to: .settings) }
+    static func openSettings(router: AppRouter) {
+        #if os(iOS)
+        KyroSidebarNavigator.shared.open(KyroSidebarDestination.settings, router: router, navigation: .shared)
+        #endif
+    }
 
     /// The global destination a Movies or Series page stands for; nil for any other library root.
     static func destination(forCategory category: PrimaryMenuBuiltin?) -> KyroGlobalDestination? {
@@ -131,7 +136,8 @@ struct KyroAppHeader: View {
             TabTopBarActions(
                 onSearch: { KyroShellHeader.openSearch(router: router) },
                 onOpenSettings: { KyroShellHeader.openSettings(router: router) },
-                onOpenRequests: { router.navigate(to: .requestsHub) },
+                onOpenRequests: { KyroSidebarNavigator.shared.open(KyroSidebarDestination.requests,
+                                                                   router: router, navigation: store) },
                 onOpenForYou: { KyroShellHeader.openForYou(router: router, store: store) },
                 onSwitchProfile: { router.switchProfile() },
                 onSignOut: { router.signOutAndReset() },

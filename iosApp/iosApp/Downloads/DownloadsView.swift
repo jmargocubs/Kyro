@@ -272,6 +272,9 @@ struct DownloadsView: View {
             .padding(.bottom, 8)
             .animation(.easeInOut(duration: 0.2), value: isSelecting)
         }
+        #if os(iOS)
+        .kyroRememberRootScroll()
+        #endif
     }
 
     /// One list row, drawn as its slice of the group inside the context menu

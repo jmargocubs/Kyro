@@ -286,6 +286,8 @@ final class KyroGlobalNavigationStore {
     /// rest when they are not tabs). Nil shows the selected tab itself.
     private(set) var openDestination: KyroGlobalDestination?
 
+    func closeOpenDestination() { openDestination = nil }
+
     /// The destination on screen at the shell's root: the open one, else the selected tab.
     var visibleDestination: KyroGlobalDestination { openDestination ?? selectedDestination }
 

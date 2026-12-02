@@ -418,6 +418,9 @@ private struct WatchPartyEntryView: View {
             .padding(.horizontal, WatchPartyMetrics.pageInset)
             .padding(.bottom, 40)
         }
+        #if os(iOS)
+        .kyroRememberRootScroll()
+        #endif
         .scrollDismissesKeyboard(.interactively)
     }
     #endif

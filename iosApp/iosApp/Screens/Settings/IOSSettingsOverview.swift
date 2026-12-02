@@ -257,6 +257,7 @@ struct IOSSettingsOverview: View {
                 }
             }
         }
+        .kyroRememberRootScroll()
         .siloGroupedListStyle()
         .siloScrollContentBackgroundHidden()
         .scrollDismissesKeyboard(.interactively)

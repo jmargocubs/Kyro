@@ -8,9 +8,15 @@ import SwiftUI
 /// top bar (`TVMainTabView`). Entry points are
 /// hidden unless the server reports `requests_enabled`.
 struct RequestsHubView: View {
+    #if os(iOS)
+    var retainedViewModel: RequestsHubViewModel? = nil
+    #endif
+
     var body: some View {
         #if os(tvOS)
         TVRequestsPage(mode: .hub)
+        #elseif os(iOS)
+        PhoneRequestsHubView(retainedViewModel: retainedViewModel)
         #else
         PhoneRequestsHubView()
         #endif
@@ -20,10 +26,22 @@ struct RequestsHubView: View {
 #if !os(tvOS)
 private struct PhoneRequestsHubView: View {
     @Environment(\.locale) private var locale
-    @State private var viewModel = RequestsHubViewModel()
+    @State private var localViewModel = RequestsHubViewModel()
     @Environment(AppRouter.self) private var router
 
+    #if os(iOS)
+    var retainedViewModel: RequestsHubViewModel?
+    #endif
+    private var viewModel: RequestsHubViewModel {
+        #if os(iOS)
+        retainedViewModel ?? localViewModel
+        #else
+        localViewModel
+        #endif
+    }
+
     var body: some View {
+        @Bindable var model = viewModel
         ScrollView {
             VStack(alignment: .leading, spacing: SiloTheme.largePadding) {
                 content
@@ -33,11 +51,14 @@ private struct PhoneRequestsHubView: View {
             .padding(.bottom, SiloTheme.largePadding)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        #if os(iOS)
+        .kyroRememberRootScroll()
+        #endif
         .siloPageBackground()
         .navigationTitle(.requestsTitle)
         .siloNavigationTitleDisplayMode(.large)
         .siloToolbarColorSchemeDark()
-        .siloSearchable(text: $viewModel.query, prompt: AppLanguage.string(.requestsSearchPlaceholder))
+        .siloSearchable(text: $model.query, prompt: AppLanguage.string(.requestsSearchPlaceholder))
         .task {
             await viewModel.load()
         }
