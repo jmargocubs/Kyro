@@ -195,7 +195,7 @@ enum KyroMusicClassifier {
     static func channel(name: String, categoryCollection: KyroMusicCollection?) -> KyroMusicCollection? {
         if isStingrayVideo(name) { return nil }
         if let brand = brand(name) { return brand }
-        if isMusicTelevision(name) { return nil }
+        if isMusicTelevision(name) || isTelevision(name) { return nil }
         if let categoryCollection { return categoryCollection }
         if isRadio(name) && !isTelevision(name) { return .otherRadio }
         return nil
@@ -207,6 +207,17 @@ enum KyroMusicClassifier {
                         categoryCollection: (String) -> KyroMusicCollection?) -> KyroMusicCollection? {
         if let manual = channelOverrides[channelID] { return manual.collection }
         return channel(name: name, categoryCollection: categoryCollection(category))
+    }
+
+    /// Classify a catalog row independently of the Radio browser's index,
+    /// provider visibility, or the player used to open it.
+    static func catalogCollection(channelID: String, name: String, category: String,
+                                  preferences: KyroIPTVMusicPreferences) -> KyroMusicCollection? {
+        return resolve(channelID: channelID, name: name, category: category,
+                       channelOverrides: preferences.channelOverrides, categoryCollection: {
+            if let manual = preferences.categoryAssignments[$0] { return manual.collection }
+            return Self.category($0)
+        })
     }
 
     /// Full-text terms searched once per catalog for channel-level brands.

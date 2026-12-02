@@ -84,6 +84,17 @@ enum KyroBuild139HostChecks {
     }
 
     static func channelsAndOverrides() {
+        var preferences = KyroIPTVMusicPreferences()
+        preferences.categoryAssignments["Provider Audio"] = .collection(.otherRadio)
+        preferences.channelOverrides["p:excluded"] = .excluded
+        func catalog(_ id: String, _ name: String, _ category: String) -> KyroMusicCollection? {
+            C.catalogCollection(channelID: id, name: name, category: category, preferences: preferences)
+        }
+        check(catalog("p:1", "Classic Christmas", "Music Choice") == .musicChoice, "unbranded station inherits Music Choice")
+        check(catalog("p:2", "Octane", "SiriusXM") == .siriusXM, "unbranded station inherits SiriusXM")
+        check(catalog("p:3", "Jazz", "Provider Audio") == .otherRadio, "manual category works without a built index")
+        check(catalog("p:4", "Evening TV", "Radio") == nil, "TV mistakenly grouped with radio stays television")
+        check(catalog("p:excluded", "ESPN Radio", "Radio") == nil, "manual channel exclusion still wins")
         check(C.channel(name: "Hits 1", categoryCollection: .siriusXM) == .siriusXM, "a channel follows its category")
         check(C.channel(name: "SiriusXM Octane", categoryCollection: nil) == .siriusXM, "a brand in an ordinary category")
         check(C.channel(name: "MTV Live", categoryCollection: .siriusXM) == nil, "music TV inside a music category stays out")

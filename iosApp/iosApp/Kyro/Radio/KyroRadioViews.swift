@@ -1131,6 +1131,7 @@ private struct KyroHomeRadioPlayBadge: View {
 /// when the shelf has no stations.
 struct KyroHomeRadioRail: View {
     let shelf: KyroHomeShelf
+    var iptvFavorites: [KyroRadioStation] = []
     @Environment(AppRouter.self) private var router
     private let library = KyroRadioLibrary.shared
     private let player = KyroRadioPlayer.shared
@@ -1139,10 +1140,11 @@ struct KyroHomeRadioRail: View {
     static let maximumStations = 30
 
     var stations: [KyroRadioStation] {
-        let saved = shelf == .favoriteRadio ? library.favorites : library.history
+        let saved = shelf == .favoriteRadio ? library.favorites.map(\.station) + iptvFavorites : library.history.map(\.station)
         // Build 139: the shelf size from Customize Home (default 20, the Build 138 limit).
         let limit = KyroAudioShelfLimits.shared.value(shelf == .favoriteRadio ? .favoriteRadio : .recentRadio)
-        return saved.prefix(min(limit, Self.maximumStations)).map(\.station)
+        var seen = Set<String>()
+        return Array(saved.filter { seen.insert($0.id).inserted }.prefix(min(limit, Self.maximumStations)))
     }
 
     var body: some View {

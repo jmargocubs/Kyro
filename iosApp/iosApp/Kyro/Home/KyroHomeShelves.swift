@@ -127,6 +127,18 @@ final class KyroHomeShelfHost {
         (isEnabled(.myTeams) || isEnabled(.myLeagues)) && !favorites.preferences.relevantLeagues.isEmpty
     }
     var needsLiveTV: Bool { isEnabled(.recentLiveTV) || isEnabled(.favoriteLiveTV) }
+    private let music = KyroIPTVMusicLibrary.shared
+    private(set) var iptvRadioFavorites: [KyroRadioStation] = []
+
+    var radioFavoritesLoadKey: String {
+        "\(isEnabled(.favoriteRadio))|\(liveTV.favoriteChannelIDs.sorted())|\(liveTV.channelCatalogRevision)|\(music.revision)"
+    }
+
+    func loadRadioFavorites() async {
+        guard isEnabled(.favoriteRadio) else { iptvRadioFavorites = []; return }
+        let stations = await music.favoriteStations()
+        if !Task.isCancelled { iptvRadioFavorites = stations }
+    }
 
     // MARK: Content
 
@@ -140,7 +152,7 @@ final class KyroHomeShelfHost {
     func channels(for shelf: KyroHomeShelf) -> [LiveTVChannel] {
         switch shelf {
         case .favoriteLiveTV:
-            return liveTV.favoriteChannels.filter { liveTV.canPlay($0) }
+            return liveTV.favoriteChannels.filter { liveTV.canPlay($0) && music.classifiedCollection(of: $0) == nil }
         case .recentLiveTV:
             let order = Dictionary(uniqueKeysWithValues: recentRecords.enumerated().map { ($1.channelID, $0) })
             return liveTV.recentlyWatchedChannels
@@ -222,7 +234,7 @@ final class KyroHomeShelfHost {
     /// Radio shelves draw from the device's saved stations; no network.
     private func radioDiagnostic(for shelf: KyroHomeShelf) -> KyroHomeShelfDiagnostic {
         let library = KyroRadioLibrary.shared
-        let source = shelf == .favoriteRadio ? library.favorites.count : library.history.count
+        let source = shelf == .favoriteRadio ? library.favorites.count + iptvRadioFavorites.count : library.history.count
         let shown = min(source, KyroHomeRadioRail.maximumStations)
         guard source > 0 else {
             return .init(shelf: shelf, status: .noSource(shelf == .favoriteRadio ? "no favorite stations" : "no stations played yet"),
@@ -396,6 +408,7 @@ struct KyroHomeShelfHostModifier: ViewModifier {
                 await host.loadSports()
                 host.logDiagnostics()
             }
+            .task(id: host.radioFavoritesLoadKey) { await host.loadRadioFavorites() }
             // Hydrate once per Home task, not on each lazy rail that can
             // restart as it re-enters the viewport.
             .task(id: host.needsPodcastCache) {
@@ -445,7 +458,7 @@ struct KyroHomeShelfRow: View {
     var body: some View {
         if let host {
             if shelf.isRadio {
-                KyroHomeRadioRail(shelf: shelf)
+                KyroHomeRadioRail(shelf: shelf, iptvFavorites: host.iptvRadioFavorites)
             } else if shelf.isPodcast {
                 KyroHomePodcastRail(shelf: shelf)
             } else if shelf.isLiveTV {

@@ -49,7 +49,6 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
     /// Increases when the listener changes a classification, so open pages reload.
     private(set) var revision = 0
     @ObservationIgnored private var builtKey: String?
-    @ObservationIgnored private var lookup: [UUID: [String: KyroIPTVMusicIndex.Category]] = [:]
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -100,7 +99,7 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
             + providers.map { "\($0.id)" } + hidden.sorted { $0.key.uuidString < $1.key.uuidString }.map { $0.value.sorted().joined(separator: ",") })
             .joined(separator: "|")
         guard key != builtKey, !providers.isEmpty else {
-            if providers.isEmpty { indexes = []; lookup = [:] }
+            if providers.isEmpty { indexes = [] }
             return
         }
         isBuilding = true
@@ -119,9 +118,6 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
         }
         guard !Task.isCancelled else { return }
         indexes = built
-        lookup = Dictionary(uniqueKeysWithValues: built.map { index in
-            (index.providerID, Dictionary(index.categories.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first }))
-        })
         builtKey = key
     }
 
@@ -131,12 +127,15 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
     /// TV, or its provider is excluded.
     func collection(of channel: LiveTVChannel) -> KyroMusicCollection? {
         guard preferences.enabled, let providerID = Self.providerID(of: channel.id),
-              !preferences.excludedProviders.contains(providerID), let categories = lookup[providerID] else { return nil }
-        let category = categories[channel.category]
-        if category?.isHidden == true { return nil }
-        return KyroMusicClassifier.resolve(channelID: channel.id, name: channel.name, category: channel.category,
-                                           channelOverrides: preferences.channelOverrides,
-                                           categoryCollection: { categories[$0]?.collection })
+              !preferences.excludedProviders.contains(providerID),
+              !LiveTVCategoryPreferences.load(providerID: providerID).hidden.contains(channel.category) else { return nil }
+        return classifiedCollection(of: channel)
+    }
+
+    func classifiedCollection(of channel: LiveTVChannel) -> KyroMusicCollection? {
+        guard Self.providerID(of: channel.id) != nil else { return nil }
+        return KyroMusicClassifier.catalogCollection(channelID: channel.id, name: channel.name,
+                                                      category: channel.category, preferences: preferences)
     }
 
     func providerName(_ providerID: UUID) -> String {
@@ -229,17 +228,19 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
         if let data = try? JSONEncoder().encode(history) { defaults.set(data, forKey: KyroIPTVHistoryEntry.key) }
     }
 
-    /// Favorite music channels, resolved against the current catalog (at most 200 per provider).
+    /// Favorite music channels, resolved by their canonical IPTV favorite IDs.
     func favoriteStations() async -> [KyroRadioStation] {
-        await refresh()
         var result: [KyroRadioStation] = []
-        for index in activeIndexes {
-            let prefix = index.providerID.uuidString + ":"
+        for provider in service.providers {
+            let prefix = provider.id.uuidString + ":"
             let ids = service.favoriteChannelIDs.filter { $0.hasPrefix(prefix) }.sorted()
-            guard !ids.isEmpty else { continue }
-            for channel in await service.musicChannels(providerID: index.providerID, ids: Array(ids.prefix(200))) {
-                if let collection = collection(of: channel), let station = station(for: channel, collection: collection) {
-                    result.append(station)
+            for offset in stride(from: 0, to: ids.count, by: 200) {
+                guard !Task.isCancelled else { return [] }
+                let page = Array(ids.dropFirst(offset).prefix(200))
+                for channel in await service.musicChannels(providerID: provider.id, ids: page) {
+                    if let collection = collection(of: channel), let station = station(for: channel, collection: collection) {
+                        result.append(station)
+                    }
                 }
             }
         }
