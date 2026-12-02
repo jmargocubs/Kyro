@@ -147,25 +147,31 @@ enum KyroBuild164HostChecks {
 
     private static func stage2Contracts() throws {
         let coordinator = try source("Screens/Player/iOS/PlayerOrientationCoordinator.swift")
-        check(coordinator.contains("preference: KyroPlaybackStartOrientation.load(from: .standard)"),
+        check(coordinator.contains("let preference = KyroPlaybackStartOrientation.load(from: .standard)"),
               "movies and episodes read the Kyro start preference")
         check(coordinator.contains("scene.requestGeometryUpdate(.iOS(interfaceOrientations: geometryMask))")
               && !coordinator.contains("setValue(") && !coordinator.contains("forKey: \"orientation\""),
               "only the public scene geometry API turns the screen")
-        check(coordinator.contains("rotationTransition.requested(.landscape, from: currentScreenOrientation())\n            beginAwaitingLandscape()"),
-              "the landscape start uses Live TV's unanimated turn")
-        check(coordinator.contains("if isHoldingStartLandscape { isHoldingStartLandscape = false } else { persistRotationLock() }"),
+        check(coordinator.contains("override func viewDidAppear(_ animated: Bool)")
+              && coordinator.contains("rotationTransition.requested(.landscape, from: current)")
+              && coordinator.contains("scene: scene, movieRequest: request"),
+              "the movie cover requests its own scene after presentation using the existing rotation cut")
+        check(coordinator.contains("if !hadStartupHold { persistRotationLock() }"),
               "the start's hold never rewrites the shared rotation lock")
-        check(coordinator.contains("self.endAwaitingLandscape()\n            self.releaseStartLandscapeHold()"),
-              "a refused turn shows the artwork and drops the hold")
-        check(coordinator.contains("if UIDevice.current.orientation.isLandscape { self.releaseStartLandscapeHold() }"),
-              "turning the phone sideways hands rotation back to the device")
+        check(coordinator.contains("guard self.movieStartupRequest == movieRequest else { return }")
+              && coordinator.contains("movie_geometry_rejected")
+              && !coordinator.contains(".milliseconds(1200)"),
+              "a refused or stale request cannot reveal portrait artwork")
+        check(!coordinator.contains("releaseStartLandscapeHold")
+              && coordinator.contains("rotationState.lockedOrientation ?? (isHoldingStartLandscape"),
+              "physical orientation alone cannot release the startup hold")
         let liveTV = coordinator.components(separatedBy: "func activateLiveTVPlayer()")[1]
             .components(separatedBy: "func deactivatePlayer()")[0]
         check(!liveTV.contains("KyroPlaybackStartOrientation"), "Live TV and Sports keep their own orientation rules")
 
         let player = try source("Screens/Player/PlayerView.swift")
-        check(player.contains("holdsArtwork: orientationCoordinator.isAwaitingRequestedLandscape"),
+        check(player.contains("holdsArtwork: holdsStartupArtwork")
+              && player.contains("MovieCoverAppearanceHost { scene in"),
               "the loading screen waits for landscape before showing art")
         check(player.contains("activeViewModel.applyArtworkURLHints(posterURL: posterURLHint, backdropURL: backdropURLHint)\n            activeViewModel.loadAndPlay("),
               "playback still starts at once; turning never reloads it")

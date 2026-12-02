@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 
 /// Mount this at the app root and on the detail sheet. A payload selects one
 /// owner, so exiting playback cannot take the underlying detail with it.
@@ -44,6 +45,13 @@ struct PlayerPresentationModifier: ViewModifier {
             .onAppear {
                 PlayerPresentationRestoration.presenter = router
                 PlayerPresentationRestoration.recordPresentation(presentation)
+            }
+        }
+        .transaction(value: payload?.id) { transaction in
+            // As in Live TV's landscape expansion, do not slide the cover while it turns.
+            if payload != nil, UIDevice.current.userInterfaceIdiom == .phone,
+               KyroPlaybackStartOrientation.load(from: .standard) == .landscape {
+                transaction.disablesAnimations = true
             }
         }
     }

@@ -48,6 +48,19 @@ struct PlayerView: View {
     @Environment(\.dismiss) var dismiss
     #if os(iOS)
     @State private var orientationCoordinator = PlayerOrientationCoordinator.shared
+    @State private var appearedPlayerScene: UIWindowScene?
+    @State private var didActivatePlayerOrientation = false
+
+    private var holdsStartupArtwork: Bool {
+        if didActivatePlayerOrientation { return orientationCoordinator.isAwaitingRequestedLandscape }
+        return UIDevice.current.userInterfaceIdiom == .phone
+            && KyroPlaybackStartOrientation.load(from: .standard) == .landscape
+    }
+
+    private func activatePlayerOrientation() {
+        orientationCoordinator.activatePlayer(appearedIn: appearedPlayerScene)
+        didActivatePlayerOrientation = true
+    }
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     /// Set while an iPhone Duo is half-folded with its fold across the screen.
     @State private var tabletopLayout: PlayerTabletopLayout?
@@ -155,7 +168,7 @@ struct PlayerView: View {
                     if cinematicPhase != .hidden {
                         PlayerCinematicLoadingView(content: cinematicContent, phase: cinematicPhase,
                                                    // Build 164: no portrait artwork before a landscape start turns.
-                                                   holdsArtwork: orientationCoordinator.isAwaitingRequestedLandscape,
+                                                   holdsArtwork: holdsStartupArtwork,
                                                    onCancel: { dismissPlayer() })
                             .transition(.opacity)
                     }
@@ -554,10 +567,20 @@ struct PlayerView: View {
             orientationCoordinator.setPlayerCovered(isPresented)
         }
         #endif
+        #if os(iOS)
+        .background {
+            MovieCoverAppearanceHost { scene in
+                appearedPlayerScene = scene
+                orientationCoordinator.movieCoverDidAppear(in: scene)
+            }
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+        #endif
         .onAppear {
             if let context = watchPartyContext {
                 #if os(iOS)
-                orientationCoordinator.activatePlayer()
+                activatePlayerOrientation()
                 viewModel.playerPresentationDidAppear()
                 #endif
                 let adapter = WatchPartyPlaybackAdapter(player: viewModel)
@@ -573,7 +596,7 @@ struct PlayerView: View {
             // new one, and skip the load — the session never stopped.
             if let restored = PlayerPresentationRestoration.consumeAdoption(matching: contentId) {
                 viewModel = restored
-                orientationCoordinator.activatePlayer()
+                activatePlayerOrientation()
                 restored.playerPresentationDidAppear()
                 bindPictureInPicture(to: restored)
                 return
@@ -588,7 +611,7 @@ struct PlayerView: View {
                 activeViewModel = viewModel
             }
             #if os(iOS)
-            orientationCoordinator.activatePlayer()
+            activatePlayerOrientation()
             activeViewModel.playerPresentationDidAppear()
             bindPictureInPicture(to: activeViewModel)
             #endif

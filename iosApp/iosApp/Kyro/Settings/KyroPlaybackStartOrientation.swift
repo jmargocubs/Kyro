@@ -45,7 +45,7 @@ struct KyroPlaybackStartPlan: Equatable, Sendable {
     /// Start locked to landscape because the user's rotation lock (`player.orientation_mode`) says so.
     let locksLandscape: Bool
     /// The player turns the screen itself: the turn runs as a cut, landscape is held until the
-    /// phone itself turns sideways (or the user rotates), and closing returns to portrait the same way.
+    /// user takes over rotation, and closing returns to portrait the same way.
     let isPlayerRequested: Bool
 
     /// - Parameters:
