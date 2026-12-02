@@ -825,20 +825,28 @@ platform :ios do
     UI.user_error!("Personal packaging is local-only; CI release jobs must not call this lane.") if ENV["CI"] == "true"
     config = File.expand_path("../iosApp/Signing/Personal.local.xcconfig", __dir__)
     UI.user_error!("Missing ignored Personal.local.xcconfig") unless File.file?(config)
+    # Experimental Letterboxd Social packages override these via ENV; defaults keep
+    # the prior Personal 164 packaging path when unset.
+    version = injected_marketing_version || "1.0.164"
+    build = injected_build_number || "164"
+    artifact_label = ENV["PERSONAL_IPA_LABEL"].to_s.strip
+    artifact_label = artifact_label.empty? ? "" : "-#{artifact_label}"
+    output_ipa = ENV["PERSONAL_IPA_NAME"].to_s.strip
+    output_ipa = "KyroX-Personal#{artifact_label}-#{version}-Build#{build}-Unsigned.ipa" if output_ipa.empty?
     ios_app_dir = prepare_xcode_project(scheme: "Kyro X Personal")
     output_dir = File.expand_path("../iosApp/artifacts/personal", __dir__)
-    archive_path = "#{output_dir}/Kyro-Personal.xcarchive"
+    archive_path = "#{output_dir}/Kyro-Personal#{artifact_label}.xcarchive"
     FileUtils.mkdir_p(output_dir)
     xcodebuild(
       archive: true, project: "#{ios_app_dir}/Silo.xcodeproj",
       scheme: "Kyro X Personal", configuration: "Personal",
       destination: "generic/platform=iOS", archive_path: archive_path,
       derived_data_path: "#{output_dir}/DerivedData",
-      xcargs: "#{locked_package_xcargs}-showBuildTimingSummary MARKETING_VERSION=1.0.164 CURRENT_PROJECT_VERSION=164 " \
+      xcargs: "#{locked_package_xcargs}-jobs 2 -showBuildTimingSummary MARKETING_VERSION=#{version} CURRENT_PROJECT_VERSION=#{build} " \
               "CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=''"
     )
     package_unsigned_ipa(archive_path: archive_path, app_name: "Silo", output_dir: output_dir,
-                         output_ipa: "KyroX-Personal-1.0.164.ipa")
+                         output_ipa: output_ipa)
   end
 
   desc "Build an unsigned tvOS IPA for third-party signing / sideloading (no upload)"
