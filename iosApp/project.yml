@@ -154,10 +154,9 @@ targets:
           APS_ENVIRONMENT: production
         Public:
           NORTHSIDE_TELEMETRY_ORIGIN: ""
-          INFOPLIST_KEY_KyroBuildVariant: Public
+          KYRO_BUILD_VARIANT: Public
         Personal:
-          INFOPLIST_KEY_NorthsideTelemetryOrigin: "$(NORTHSIDE_TELEMETRY_ORIGIN)"
-          INFOPLIST_KEY_KyroBuildVariant: Personal
+          KYRO_BUILD_VARIANT: Personal
     dependencies:
       - package: AetherEngine
         product: AetherEngine

@@ -81,6 +81,10 @@
 	<string>$(SILO_BUILD_CHANNEL)</string>
 	<key>SiloSourceURL</key>
 	<string>$(SILO_SOURCE_URL)</string>
+	<key>KyroBuildVariant</key>
+	<string>$(KYRO_BUILD_VARIANT)</string>
+	<key>NorthsideTelemetryOrigin</key>
+	<string>$(NORTHSIDE_TELEMETRY_ORIGIN)</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>

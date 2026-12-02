@@ -5,6 +5,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 project = (ROOT / "iosApp/project.yml").read_text()
+info_plist = (ROOT / "iosApp/iosApp/Info.plist").read_text()
 telemetry = (ROOT / "iosApp/iosApp/LiveTV/LiveTVTelemetry.swift").read_text()
 views = (ROOT / "iosApp/iosApp/LiveTV/LiveTVViews.swift").read_text()
 fastlane = (ROOT / "fastlane/Fastfile").read_text()
@@ -19,9 +20,10 @@ assert 'Personal: Signing/Silo.xcconfig' in project
 public_config = project.split("    Public:", 1)[1].split("    Personal:", 1)[0]
 assert 'NorthsideTelemetryOrigin' not in public_config
 assert 'NORTHSIDE_TELEMETRY_ORIGIN: ""' in project.split("        Public:", 2)[-1].split("        Personal:", 1)[0]
-assert 'INFOPLIST_KEY_NorthsideTelemetryOrigin: "$(NORTHSIDE_TELEMETRY_ORIGIN)"' in project
 assert 'NORTHSIDE_TELEMETRY_ORIGIN: "$(NORTHSIDE_TELEMETRY_ORIGIN)"' not in project
-assert 'INFOPLIST_KEY_KyroBuildVariant: Public' in project
+assert 'KYRO_BUILD_VARIANT: Public' in project and 'KYRO_BUILD_VARIANT: Personal' in project
+assert '<key>KyroBuildVariant</key>\n\t<string>$(KYRO_BUILD_VARIANT)</string>' in info_plist
+assert '<key>NorthsideTelemetryOrigin</key>\n\t<string>$(NORTHSIDE_TELEMETRY_ORIGIN)</string>' in info_plist
 assert 'NORTHSIDE_TELEMETRY_ORIGIN' in project
 assert telemetry.startswith('// Northside monitoring is a personal-build capability only.')
 assert '#if KYRO_PERSONAL_BUILD' in telemetry and '#else\nimport Foundation\nstruct LiveTVTelemetryMetrics' in telemetry
