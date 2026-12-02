@@ -285,8 +285,9 @@ enum KyroBuild164HostChecks {
               "the tab underneath stays mounted, keeping its scroll position")
         check(content.contains("utilityRootContent(utility)") && content.contains("temporaryTabLabel(for: $0)"),
               "unpinning a root does not remove the native bar or mislabel its active slot")
-        check(content.contains(".modifier(NowPlayingShelfAttachment(showsCard: statusColumn != nil))"),
-              "the global audio accessory stays with the native tab bar")
+        check(content.contains("!isSettingsUtilityOpen ? .automatic : .hidden")
+              && content.contains("isSuppressed: isSettingsUtilityOpen"),
+              "Settings alone suppresses the shell tab bar and its accessory")
         check(content.contains("case .watchParty: WatchPartyEntry.isAvailable"), "Watch Party follows its feature switch")
         let navigator = try source("Kyro/Shell/KyroSidebarNavigator.swift")
         check(navigator.contains("router.restoreStack(change.stack)") && !navigator.contains("router.navigate(to: rootRoute)"),
@@ -306,6 +307,9 @@ enum KyroBuild164HostChecks {
               && !search.contains("isSearchFieldFocused = true"),
               "submit, Done and opening the sidebar dismiss without refocusing on return")
         check(content.contains("retainedCoordinator: searchCoordinator"), "switching roots retains the search model")
+        check(content.contains("usesInlineSearchField: true") && search.contains(".safeAreaInset(edge: .top")
+              && search.contains("text: query") && search.contains(".focused(focus)"),
+              "the tab-hosted Search root lays out the shared query field without relying on the navigation drawer")
         for page in ["Screens/Search/SearchView.swift", "Screens/Requests/Hub/RequestsHubView.swift",
                      "Screens/Calendar/CalendarView.swift", "Screens/Recommendations/RecommendationsView.swift"] {
             check(try source(page).contains(".kyroRememberRootScroll()"), "\(page) participates in root scroll restoration")

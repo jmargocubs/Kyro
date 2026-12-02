@@ -3599,9 +3599,11 @@ struct MainTabView: View {
     }
 
     #if os(iOS)
-    private var isSettingsUtilityOpen: Bool {
-        usesGlobalClassicNavigation && KyroSidebarNavigator.shared.utilityRoot?.item == .destination(.settings)
+    private var activeUtilityRoot: KyroSidebarNavigator.UtilityRoot? {
+        usesGlobalClassicNavigation ? KyroSidebarNavigator.shared.utilityRoot : nil
     }
+
+    private var isSettingsUtilityOpen: Bool { activeUtilityRoot?.item == .destination(.settings) }
     #endif
 
     /// iPhone + iPad compact width: bottom tab bar, single navigation stack.
@@ -3625,6 +3627,16 @@ struct MainTabView: View {
             }
             #if os(iOS)
             .environment(\.kyroShellHeader, shellHeaderContext)
+            // Attach root controls to the stack's direct child. Toolbar
+            // preferences from pages inside a Tab can lose to the hidden bar
+            // requested by the pinned page underneath them.
+            .toolbar(activeUtilityRoot == nil ? .automatic : .visible, for: .navigationBar)
+            .toolbar {
+                if let utility = activeUtilityRoot, router.path.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) { KyroSidebarMenuButton() }
+                    ToolbarItem(placement: .principal) { Text(utility.title).font(.headline) }
+                }
+            }
             #endif
             .navigationDestination(for: Route.self) { route in
                 routeContent(for: route)
@@ -4167,10 +4179,6 @@ struct MainTabView: View {
         .environment(\.kyroShellHeader, nil)
         .environment(\.kyroRootScrollKey, utility.item)
         .environment(\.secondaryDestinationTitle, utility.title)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) { KyroSidebarMenuButton() }
-        }
     }
     #endif
 
