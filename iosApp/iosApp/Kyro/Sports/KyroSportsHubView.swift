@@ -216,6 +216,8 @@ struct KyroSportsHubView: View {
         .toolbar(isSecondaryDestination ? .visible : .hidden, for: .navigationBar)
         .navigationTitle(isSecondaryDestination ? "Sports Hub" : "")
         .navigationBarTitleDisplayMode(.inline)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sports Hub")
         .accessibilityIdentifier("kyroSportsHub")
         .refreshable { await store.refresh() }
         .task {
@@ -365,14 +367,7 @@ struct KyroSportsHubView: View {
     private var sportsFeed: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: SiloTheme.padding) {
-                // Build 67: the player and its tabs already say where you are.
-                if pinnedGameID == nil {
-                    HStack {
-                        KyroSportsHubHeading()
-                        Spacer()
-                        if !isShellHosted { sportsSettingsButton }
-                    }
-                } else if !isShellHosted {
+                if !isShellHosted {
                     HStack { Spacer(); sportsSettingsButton }
                 }
                 if dashboardSettings.value.showLive && (store.selectedCategory == .all || store.selectedCategory.league.map { !dashboardSettings.value.hidden.contains($0) } == true) {
@@ -398,7 +393,7 @@ struct KyroSportsHubView: View {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, SiloTheme.padding)
-            .padding(.top, SiloTheme.smallPadding)
+            .padding(.top, isShellHosted ? 0 : SiloTheme.smallPadding)
             .padding(.bottom, SiloTheme.largePadding)
             #if canImport(UIKit)
             .background(KyroSportsFeedScrollResolver(driver: feedDriver))
@@ -1253,24 +1248,6 @@ private struct KyroSportsDateStrip: View {
 }
 
 // MARK: - Sections and rows
-
-/// The Sports tab's own title, in place of the Build 40 featured hero.
-private struct KyroSportsHubHeading: View {
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "trophy.fill")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(KyroTheme.accentInk)
-                .accessibilityHidden(true)
-            Text("Sports Hub")
-                .font(.title2.bold())
-                .foregroundStyle(KyroTheme.textPrimary)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("kyroSportsHeading")
-    }
-}
 
 private struct KyroSportsSportHeader: View {
     let league: KyroSportLeague

@@ -339,6 +339,11 @@ enum KyroBuild164HostChecks {
     // MARK: Stage 4 — visual consistency
 
     private static func stage4Contracts() throws {
+        let sports = try source("Kyro/Sports/KyroSportsHubView.swift")
+        check(!sports.contains("KyroSportsHubHeading") && sports.contains("accessibilityIdentifier(\"kyroSportsHub\")")
+              && sports.contains("accessibilityLabel(\"Sports Hub\")")
+              && sports.contains("KyroSportsLiveNowSection(model:"),
+              "Sports retains its accessible root and Live Now without the duplicate heading")
         let loading = try source("Screens/Player/iOS/PlayerCinematicLoadingView.swift")
         check(loading.contains("PhoneDetailHeroLayout.compactTitleInset") && loading.contains("static let portraitLogoHeight: CGFloat = 138")
               && loading.contains("static let landscapeLogoHeight: CGFloat = 122"),
