@@ -217,6 +217,9 @@ enum KyroBuild164HostChecks {
         let row = KyroSidebarDestination.allCases.first { $0.global == unpinned }!
         check(KyroSidebarTarget.resolve(.destination(row), tabs: tabs) == .slot(unpinned),
               "the sidebar opens unpinned destinations in the slot")
+        check(KyroSidebarTarget.resolve(.destination(.forYou), tabs: [.home, .sports]) == .slot(.forYou)
+              && KyroSidebarTarget.resolve(.destination(.forYou), tabs: [.home, .forYou]) == .tab(.forYou),
+              "For You is a root in both tab arrangements")
         for utility in [KyroSidebarDestination.search, .downloads, .calendar, .requests, .watchParty, .settings] {
             check(KyroSidebarTarget.resolve(.destination(utility), tabs: tabs) == .utility(.destination(utility)),
                   "\(utility) is a tab-hosted utility root")
@@ -290,6 +293,9 @@ enum KyroBuild164HostChecks {
         check(navigator.contains("if let slot = change.openSlot { navigation.open(slot) }"),
               "the sidebar opens the slot without touching playback")
         check(!navigator.contains("stop(") && !navigator.contains("pause("), "switching never controls playback")
+        check(try source("Kyro/Radio/KyroRadioViews.swift")
+            .contains("KyroSidebarNavigator.shared.open(choice.destination, router: router, navigation: navigation)"),
+              "Radio and Podcast shortcuts switch away from a utility root without touching audio")
         let search = try source("Screens/Search/SearchView.swift")
         check(search.contains(".scrollDismissesKeyboard(.interactively)") && search.contains(".scrollBounceBehavior(.always)")
               && search.contains("TapGesture().onEnded { isSearchFieldFocused = false }"),

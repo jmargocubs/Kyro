@@ -18,8 +18,8 @@ extension KyroAudioDestination {
         if KyroUnifiedNavigation.isActive {
             // Build 164: Radio and Podcasts open as roots (their tab, or in the selected tab's
             // place with the tab bar), never pushed over another page.
+            KyroSidebarNavigator.shared.open(choice.destination, router: router, navigation: navigation)
             router.popToRoot()
-            navigation.open(choice.destination)
             return
         }
         let route = Route.secondaryDestination(secondaryRoute)
