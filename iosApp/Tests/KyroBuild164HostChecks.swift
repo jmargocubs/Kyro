@@ -21,6 +21,7 @@ enum KyroBuild164HostChecks {
         destinationSlot()
         rootPolicy()
         try stage3Contracts()
+        try stage4Contracts()
         print("Build 164 navigation, playback orientation and logos: \(count) checks passed.")
     }
 
@@ -300,6 +301,31 @@ enum KyroBuild164HostChecks {
                      "Kyro/Radio/KyroRadioLibraryHome.swift", "Kyro/Podcasts/KyroPodcastListening.swift"] {
             check(try source(path).contains("KyroOpenSidebarMenuItem()"), "\(path): Open Sidebar in its overflow menu")
         }
+    }
+
+    // MARK: Stage 4 — visual consistency
+
+    private static func stage4Contracts() throws {
+        let loading = try source("Screens/Player/iOS/PlayerCinematicLoadingView.swift")
+        check(loading.contains("PhoneDetailHeroLayout.compactTitleInset") && loading.contains("static let portraitLogoHeight: CGFloat = 138")
+              && loading.contains("static let landscapeLogoHeight: CGFloat = 122"),
+              "the loading logo uses the detail page's logo sizes")
+        let hero = try source("Screens/Detail/Phone/PhoneDetailHero.swift")
+        check(hero.contains("min(max(artworkHeight * 0.24, 104), 138)") && hero.contains("logoHeight: 122)"),
+              "those sizes are still the detail page's")
+        check(loading.contains("PhoneHeroMetadata.splitTitle(content.title)") && loading.contains(".frame(width: 44, height: 3)"),
+              "a title without a logo uses the detail page's title type and a crimson rule")
+        check(loading.contains("PosterImageCache.cachedVariant(\n            of: url, for: CGSize(width: box.width"),
+              "logo decodes still come from the shared cache first")
+        let pageMenu = try source("Kyro/Shell/KyroPageMenu.swift")
+        let sidebarButton = try source("Kyro/Shell/KyroSidebarNavigator.swift")
+        let actions = try source("Components/TabTopBarActions.swift")
+        check(pageMenu.contains(".font(.system(size: 18, weight: .semibold))")
+              && sidebarButton.contains(".font(.system(size: 18, weight: .semibold))")
+              && actions.contains(".font(.system(size: 18, weight: .semibold))"),
+              "every header glyph is 18 pt")
+        check(pageMenu.contains("frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)"),
+              "and every header control has the same 44 pt target")
     }
 
     // MARK: Contracts

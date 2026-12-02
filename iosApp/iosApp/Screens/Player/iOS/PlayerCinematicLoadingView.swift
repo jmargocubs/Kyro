@@ -111,8 +111,12 @@ struct PlayerCinematicLoadingView: View {
     }
 
     private func titleBlock(size: CGSize, isLandscape: Bool) -> some View {
-        let logoBox = CGSize(width: size.width * (isLandscape ? 0.4 : 0.72),
-                             height: size.height * (isLandscape ? 0.3 : 0.16))
+        // Build 164: the logo at the size the detail page drew it (its compact composition in
+        // portrait, its wide one in landscape), so it does not jump between the two screens.
+        let logoBox = isLandscape
+            ? CGSize(width: min(size.width * 0.4, 430), height: Self.landscapeLogoHeight)
+            : CGSize(width: max(size.width - 2 * PhoneDetailHeroLayout.compactTitleInset, 0),
+                     height: Self.portraitLogoHeight)
         return VStack(spacing: 14) {
             Spacer(minLength: 0)
             if let logo = loadedLogo ?? cachedLogo {
@@ -124,13 +128,7 @@ struct PlayerCinematicLoadingView: View {
                     .accessibilityLabel(content.title)
                     .transition(.opacity)
             } else {
-                Text(content.title)
-                    .font(.system(size: isLandscape ? 34 : 30, weight: .heavy, design: .default))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .minimumScaleFactor(0.6)
-                    .shadow(color: .black.opacity(0.6), radius: 10)
-                    .padding(.horizontal, 32)
+                fallbackTitle(isLandscape: isLandscape)
             }
             if let detail = content.detail {
                 Text(detail)
@@ -162,6 +160,42 @@ struct PlayerCinematicLoadingView: View {
         .foregroundStyle(.white)
         .frame(width: size.width, height: size.height)
         .animation(.easeOut(duration: 0.25), value: loadedLogo != nil)
+    }
+
+    /// The detail page's compact logo height at its largest, and its wide-pane height.
+    static let portraitLogoHeight: CGFloat = 138
+    static let landscapeLogoHeight: CGFloat = 122
+
+    /// Build 164: a title without an official logo, in the detail page's own title type (a heavy
+    /// title with its subtitle in small capitals) and a short crimson rule, rather than plain text.
+    private func fallbackTitle(isLandscape: Bool) -> some View {
+        let parts = PhoneHeroMetadata.splitTitle(content.title)
+        return VStack(spacing: 8) {
+            Text(parts.primary)
+                .siloScaledFont(size: isLandscape ? 36 : 32, weight: .heavy, relativeTo: .largeTitle)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+            if let subtitle = parts.subtitle {
+                Text(subtitle.uppercased())
+                    .siloScaledFont(size: 13, weight: .heavy, relativeTo: .footnote)
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.8))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+            Capsule()
+                .fill(LinearGradient(colors: [KyroSignature.crimson, KyroSignature.crimsonDeep],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(width: 44, height: 3)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+        }
+        .shadow(color: .black.opacity(0.6), radius: 10)
+        .frame(maxWidth: isLandscape ? 520 : .infinity)
+        .padding(.horizontal, 32)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityElement(children: .combine)
     }
 
     private var cancelButton: some View {
