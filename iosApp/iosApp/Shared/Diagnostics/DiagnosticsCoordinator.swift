@@ -2867,6 +2867,7 @@ actor DiagnosticsCoordinator {
             _ = Self.publishActiveProfileBreadcrumbEligibility(false, generation: generation)
             return
         }
+        let profileID = AuthService.shared.profileId
         let isChild = await activeProfileIsChild(
             binding: binding,
             persistResult: false
@@ -2875,22 +2876,23 @@ actor DiagnosticsCoordinator {
         // undeterminable status (offline getProfiles failure) fails closed,
         // consistent with the persistent-capture child gate in captureContext().
         let eligible = isChild == false
-        let resolvedEligibility = isChild.flatMap { isChild in
-            AuthService.shared.profileId.map { profileID in
-                (
-                    store: profileEligibilityStore,
-                    isChild: isChild,
-                    profileID: profileID,
-                    binding: binding
-                )
-            }
-        }
+        guard profileID == AuthService.shared.profileId,
+              binding == Self.currentDiagnosticsBinding else { return }
         guard Self.publishActiveProfileBreadcrumbEligibility(
             eligible,
-            generation: generation,
-            resolvedEligibility: resolvedEligibility
+            generation: generation
         ) else {
             return
+        }
+        // UserDefaults synchronously notifies SwiftUI observers. Never call
+        // it under breadcrumbContextLock: a SwiftUI button can hold its
+        // update lock while recording a breadcrumb on the main thread.
+        // This actor serializes cache writes/removals; use the identity
+        // that was actually looked up, not the profile after a switch.
+        if let profileID, let isChild,
+           profileID == AuthService.shared.profileId,
+           binding == Self.currentDiagnosticsBinding {
+            profileEligibilityStore.record(isChild: isChild, profileID: profileID, binding: binding)
         }
         #if os(tvOS)
         ExitSentinel.shared.profileEligibilityDidResolve(
@@ -2934,25 +2936,12 @@ actor DiagnosticsCoordinator {
     @discardableResult
     nonisolated private static func publishActiveProfileBreadcrumbEligibility(
         _ eligible: Bool,
-        generation: UInt64,
-        resolvedEligibility: (
-            store: DiagnosticsProfileEligibilityStore,
-            isChild: Bool,
-            profileID: String,
-            binding: DiagnosticsBinding
-        )? = nil
+        generation: UInt64
     ) -> Bool {
         breadcrumbContextLock.lock()
         guard generation == activeProfileEligibilityGeneration else {
             breadcrumbContextLock.unlock()
             return false
-        }
-        if let resolvedEligibility {
-            resolvedEligibility.store.record(
-                isChild: resolvedEligibility.isChild,
-                profileID: resolvedEligibility.profileID,
-                binding: resolvedEligibility.binding
-            )
         }
         activeProfileBreadcrumbEligible = eligible
         breadcrumbContextLock.unlock()

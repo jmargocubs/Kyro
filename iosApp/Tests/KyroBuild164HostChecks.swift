@@ -22,6 +22,7 @@ enum KyroBuild164HostChecks {
         rootPolicy()
         try stage3Contracts()
         try stage4Contracts()
+        try diagnosticsSidebarDeadlock()
         print("Build 164 navigation, playback orientation and logos: \(count) checks passed.")
     }
 
@@ -373,6 +374,32 @@ enum KyroBuild164HostChecks {
     }
 
     // MARK: Contracts
+
+    /// The physical Build 164 watchdog found the main thread recording a
+    /// breadcrumb while the eligibility task held the context lock inside
+    /// UserDefaults, synchronously notifying SwiftUI. Keep storage out of
+    /// this publication and preserve the identity and generation guards.
+    private static func diagnosticsSidebarDeadlock() throws {
+        let diagnostics = try source("Shared/Diagnostics/DiagnosticsCoordinator.swift")
+        let publish = diagnostics.components(separatedBy: "private static func publishActiveProfileBreadcrumbEligibility(")[1]
+            .components(separatedBy: "/// The live capture gate")[0]
+        check(publish.contains("generation == activeProfileEligibilityGeneration")
+              && publish.contains("activeProfileBreadcrumbEligible = eligible\n        breadcrumbContextLock.unlock()"),
+              "eligibility publication updates the generation-checked in-memory gate under its lock")
+        check(!publish.contains("profileEligibilityStore") && !publish.contains(".store.record(")
+              && !publish.contains("defaults."),
+              "the breadcrumb lock never encloses profile-eligibility persistence")
+        let refresh = diagnostics.components(separatedBy: "func reevaluateActiveProfileBreadcrumbEligibility(")[1]
+            .components(separatedBy: "/// Start an async resolution")[0]
+        check(refresh.contains("let profileID = AuthService.shared.profileId\n        let isChild = await")
+              && refresh.contains("guard profileID == AuthService.shared.profileId,")
+              && refresh.contains("binding == Self.currentDiagnosticsBinding"),
+              "a delayed lookup cannot persist into a different profile or account")
+        let afterPublish = refresh.components(separatedBy: "guard Self.publishActiveProfileBreadcrumbEligibility(")
+        check(afterPublish.count == 2 && afterPublish[1].contains("profileEligibilityStore.record(")
+              && !afterPublish[0].contains("profileEligibilityStore.record("),
+              "the actor persists only after the generation-checked publication released its lock")
+    }
 
     private static func source(_ path: String) throws -> String {
         try String(contentsOfFile: "iosApp/iosApp/" + path, encoding: .utf8)
