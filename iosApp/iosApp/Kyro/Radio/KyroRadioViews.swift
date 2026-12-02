@@ -1140,7 +1140,8 @@ struct KyroHomeRadioRail: View {
     static let maximumStations = 30
 
     var stations: [KyroRadioStation] {
-        let saved = shelf == .favoriteRadio ? library.favorites.map(\.station) + iptvFavorites : library.history.map(\.station)
+        let saved = shelf == .favoriteRadio ? library.favorites.map(\.station) + iptvFavorites
+            : KyroIPTVMusicLibrary.shared.combinedRecentStations
         // Build 139: the shelf size from Customize Home (default 20, the Build 138 limit).
         let limit = KyroAudioShelfLimits.shared.value(shelf == .favoriteRadio ? .favoriteRadio : .recentRadio)
         var seen = Set<String>()

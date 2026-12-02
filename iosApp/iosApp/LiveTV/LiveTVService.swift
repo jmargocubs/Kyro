@@ -131,8 +131,18 @@ final class LiveTVService {
         session.onPlayingReady = { [weak self] channelID, generation in
             self?.recordPlayingReady(channelID: channelID, generation: generation)
         }
+        #if os(iOS)
+        session.controller.onStateChange = { [weak self, weak session] state in
+            guard let self, let session else { return }
+            self.updateRadioListening(state: state, channel: session.playbackChannel,
+                                      isActiveChannel: session.playbackChannel?.id == session.activeChannelID)
+        }
+        #endif
         return session
     }()
+    #if os(iOS)
+    @ObservationIgnored private var radioListeningCheckpoint: Task<Void, Never>?
+    #endif
     /// One full-screen player presentation and Picture in Picture hand-off, shared by the channel
     /// list and the guide.
     @ObservationIgnored let presentation = LiveTVPresentation(scheduler: LiveTVTaskScheduler())
@@ -1585,6 +1595,17 @@ final class LiveTVService {
         let session = playerSession
         let providerID = UUID(uuidString: String(channelID.prefix(36)))
         #if os(iOS)
+        if let channel = session.playbackChannel, channel.id == channelID,
+           session.activeChannelID == channelID, session.controller.generation == generation,
+           session.state == .playing, isPlayable(channel) {
+            let music = KyroIPTVMusicLibrary.shared
+            if let collection = music.classifiedCollection(of: channel) {
+                if let station = music.station(for: channel, collection: collection) {
+                    music.recordPlay(station, at: .now, liveTVMode: channel.musicPlayback)
+                }
+                return
+            }
+        }
         Task { [weak self] in
             guard let self, let providerID else { return }
             let isValid: Bool
@@ -1613,6 +1634,29 @@ final class LiveTVService {
     }
 
     #if os(iOS)
+    private func updateRadioListening(state: LiveTVPlaybackState, channel: LiveTVChannel?, isActiveChannel: Bool) {
+        radioListeningCheckpoint?.cancel()
+        radioListeningCheckpoint = nil
+        let music = KyroIPTVMusicLibrary.shared
+        let recorder = KyroRadioActivityRecorder.shared
+        guard state == .playing, isActiveChannel, let channel,
+              let collection = music.classifiedCollection(of: channel),
+              let station = music.station(for: channel, collection: collection) else {
+            recorder.update(nil, uptime: ProcessInfo.processInfo.systemUptime, transport: .liveTV)
+            return
+        }
+        let identity = KyroRadioActivityIdentity(station: station, verifiedTrack: nil)
+        recorder.update(identity, uptime: ProcessInfo.processInfo.systemUptime, transport: .liveTV)
+        radioListeningCheckpoint = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled else { return }
+                recorder.update(identity, uptime: ProcessInfo.processInfo.systemUptime,
+                                checkpoint: true, transport: .liveTV)
+            }
+        }
+    }
+
     private func finishRecordingPlayingReady(channelID: String, generation: Int,
                                              providerID: UUID, isValid: Bool) {
         let session = playerSession

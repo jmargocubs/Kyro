@@ -22,6 +22,8 @@ struct KyroIPTVHistoryEntry: Codable, Equatable, Identifiable, Sendable {
     let logo: URL?
     let guideID: String?
     var date: Date
+    /// nil for Radio audio sessions and older Radio history.
+    var liveTVMode: LiveTVMusicPlayback? = nil
     var id: String { channelID }
 
     static let key = "kyrox.radio.iptvHistory.v1"
@@ -175,13 +177,28 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
     /// Returns false when the channel no longer exists or isn't music any more.
     @discardableResult
     func play(channelID: String) async -> Bool {
-        guard let providerID = Self.providerID(of: channelID),
-              let channel = await service.musicChannels(providerID: providerID, ids: [channelID]).first else { return false }
-        await refresh()
-        guard let collection = collection(of: channel) ?? preferences.channelOverrides[channelID]?.collection,
-              let station = station(for: channel, collection: collection) else { return false }
-        KyroRadioPlayer.shared.play(station)
+        guard let (channel, station) = await resolvePlayback(channelID: channelID) else { return false }
+        if let mode = history.first(where: { $0.id == channelID })?.liveTVMode {
+            playLiveTV(channel, mode: mode)
+        } else {
+            KyroRadioPlayer.shared.play(station)
+        }
         return true
+    }
+
+    func resolvePlayback(channelID: String) async -> (LiveTVChannel, KyroRadioStation)? {
+        guard let providerID = Self.providerID(of: channelID),
+              let channel = await service.musicChannels(providerID: providerID, ids: [channelID]).first,
+              !Task.isCancelled, let collection = classifiedCollection(of: channel),
+              let station = station(for: channel, collection: collection) else { return nil }
+        return (channel, station)
+    }
+
+    func playLiveTV(_ channel: LiveTVChannel, mode: LiveTVMusicPlayback) {
+        var channel = channel
+        channel.musicPlayback = mode
+        KyroRadioPlayer.shared.stop()
+        service.choose(channel, from: .shell)
     }
 
     /// The Live TV player for the same channel: the video, or a stream the
@@ -210,18 +227,67 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
     }
 
     func recordPlay(_ station: KyroRadioStation) {
+        recordPlay(station, at: .now)
+    }
+
+    func recordPlay(_ station: KyroRadioStation, at date: Date, liveTVMode: LiveTVMusicPlayback? = nil) {
         guard let source = station.iptv else { return }
         history.removeAll { $0.channelID == source.channelID }
-        history.insert(KyroIPTVHistoryEntry(channelID: source.channelID, providerID: source.providerID, name: station.name,
-                                            providerName: source.providerName, category: source.category,
-                                            collection: source.collection, logo: KyroIPTVHistoryEntry.safeLogo(station.favicon),
-                                            guideID: source.guideID, date: Date()), at: 0)
+        let entry = KyroIPTVHistoryEntry(channelID: source.channelID, providerID: source.providerID, name: station.name,
+                                       providerName: source.providerName, category: source.category,
+                                       collection: source.collection, logo: KyroIPTVHistoryEntry.safeLogo(station.favicon),
+                                       guideID: source.guideID, date: date, liveTVMode: liveTVMode)
+        history.insert(entry, at: history.firstIndex { $0.date <= date } ?? history.endIndex)
         if history.count > KyroIPTVHistoryEntry.limit { history.removeLast(history.count - KyroIPTVHistoryEntry.limit) }
         saveHistory()
     }
 
+    private static let importedTVHistoryKey = "kyrox.radio.importedTVHistory.v1"
+
+    /// Older TV recents have ordering but no timestamps. Import them below
+    /// dated activity, in their original order, without rewriting TV history.
+    func reconcileLegacyHistory() async {
+        let records = service.recentlyWatchedRecords
+        let previouslyImported = Set(defaults.stringArray(forKey: Self.importedTVHistoryKey) ?? [])
+        let pending = records.filter { !previouslyImported.contains($0.channelID) }
+        var resolved: [String: LiveTVChannel] = [:]
+        for (provider, records) in Dictionary(grouping: pending, by: \.providerID) {
+            for channel in await service.musicChannels(providerID: provider, ids: records.map(\.channelID)) {
+                resolved[channel.id] = channel
+            }
+            guard !Task.isCancelled else { return }
+        }
+        var imported = Set(defaults.stringArray(forKey: Self.importedTVHistoryKey) ?? [])
+        for (offset, record) in records.enumerated() where !imported.contains(record.channelID) {
+            guard let channel = resolved[record.channelID], let collection = classifiedCollection(of: channel),
+                  let station = station(for: channel, collection: collection) else { continue }
+            if !history.contains(where: { $0.id == record.channelID }) {
+                recordPlay(station, at: Date.distantPast.addingTimeInterval(-Double(offset)), liveTVMode: .standard)
+            }
+            imported.insert(record.channelID)
+        }
+        if imported != previouslyImported { defaults.set(imported.sorted(), forKey: Self.importedTVHistoryKey) }
+    }
+
+    var combinedRecentStations: [KyroRadioStation] {
+        let radio = KyroRadioLibrary.shared.history
+        let ids = KyroRadioLibraryShelves.recent(radio.map { .init(id: $0.id, date: $0.date) },
+                                                history.map { .init(id: $0.id, date: $0.date) },
+                                                limit: radio.count + history.count)
+        let stations = Dictionary((history.map(KyroRadioCollectionActions.station(for:)) + radio.map(\.station))
+            .map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { stations[$0] }
+    }
+
     func removeFromHistory(_ id: String) { history.removeAll { $0.channelID == id }; saveHistory() }
-    func clearHistory() { history = []; saveHistory() }
+    func clearHistory() {
+        // An explicit clear must not be undone by a later catalog restore.
+        let previous = Set(defaults.stringArray(forKey: Self.importedTVHistoryKey) ?? [])
+        defaults.set(previous.union(service.recentlyWatchedRecords.map(\.channelID)).sorted(),
+                     forKey: Self.importedTVHistoryKey)
+        history = []
+        saveHistory()
+    }
 
     private func saveHistory() {
         KyroWidgetPublisher.shared.invalidateRadio()

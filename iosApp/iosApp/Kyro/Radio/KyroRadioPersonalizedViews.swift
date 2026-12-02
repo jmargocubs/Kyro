@@ -24,13 +24,7 @@ private enum KyroRadioPersonalizationInputs {
     }
 
     static var recent: [KyroRadioStation] {
-        let radio: [(Date, KyroRadioStation)] = library.history.map { ($0.date, $0.station) }
-        let iptv: [(Date, KyroRadioStation)] = music.history.map { ($0.date, KyroRadioCollectionActions.station(for: $0)) }
-        let newest = (radio + iptv).sorted { left, right in
-            if left.0 == right.0 { return left.1.id < right.1.id }
-            return left.0 > right.0
-        }
-        return newest.prefix(40).map { $0.1 }
+        Array(music.combinedRecentStations.prefix(40))
     }
 
     /// Only resolve IDs actually needed by the shelf, through the catalog's

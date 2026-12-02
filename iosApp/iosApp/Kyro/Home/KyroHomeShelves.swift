@@ -133,6 +133,13 @@ final class KyroHomeShelfHost {
     var radioFavoritesLoadKey: String {
         "\(isEnabled(.favoriteRadio))|\(liveTV.favoriteChannelIDs.sorted())|\(liveTV.channelCatalogRevision)|\(music.revision)"
     }
+    var radioHistoryLoadKey: String {
+        "\(isEnabled(.recentRadio))|\(liveTV.channelCatalogRevision)|\(music.revision)"
+    }
+
+    func loadRadioHistory() async {
+        if isEnabled(.recentRadio) { await music.reconcileLegacyHistory() }
+    }
 
     func loadRadioFavorites() async {
         guard isEnabled(.favoriteRadio) else { iptvRadioFavorites = []; return }
@@ -156,7 +163,7 @@ final class KyroHomeShelfHost {
         case .recentLiveTV:
             let order = Dictionary(uniqueKeysWithValues: recentRecords.enumerated().map { ($1.channelID, $0) })
             return liveTV.recentlyWatchedChannels
-                .filter { liveTV.canPlay($0) }
+                .filter { liveTV.canPlay($0) && music.classifiedCollection(of: $0) == nil }
                 .sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
         default:
             return []
@@ -234,7 +241,8 @@ final class KyroHomeShelfHost {
     /// Radio shelves draw from the device's saved stations; no network.
     private func radioDiagnostic(for shelf: KyroHomeShelf) -> KyroHomeShelfDiagnostic {
         let library = KyroRadioLibrary.shared
-        let source = shelf == .favoriteRadio ? library.favorites.count + iptvRadioFavorites.count : library.history.count
+        let source = shelf == .favoriteRadio ? library.favorites.count + iptvRadioFavorites.count
+            : music.combinedRecentStations.count
         let shown = min(source, KyroHomeRadioRail.maximumStations)
         guard source > 0 else {
             return .init(shelf: shelf, status: .noSource(shelf == .favoriteRadio ? "no favorite stations" : "no stations played yet"),
@@ -409,6 +417,7 @@ struct KyroHomeShelfHostModifier: ViewModifier {
                 host.logDiagnostics()
             }
             .task(id: host.radioFavoritesLoadKey) { await host.loadRadioFavorites() }
+            .task(id: host.radioHistoryLoadKey) { await host.loadRadioHistory() }
             // Hydrate once per Home task, not on each lazy rail that can
             // restart as it re-enters the viewport.
             .task(id: host.needsPodcastCache) {

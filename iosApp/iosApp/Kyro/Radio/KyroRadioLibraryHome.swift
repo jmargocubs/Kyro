@@ -33,6 +33,9 @@ struct KyroRadioLibraryPersonalSections: View {
         .task(id: "\(LiveTVService.shared.favoriteChannelIDs.count)|\(music.revision)|\(LiveTVService.shared.channelCatalogRevision)") {
             iptvFavorites = await music.favoriteStations()
         }
+        .task(id: "\(music.revision)|\(LiveTVService.shared.channelCatalogRevision)") {
+            await music.reconcileLegacyHistory()
+        }
         .task(id: activity.revision) {
             let snapshot = try? await activity.report(.all)
             if !Task.isCancelled { report = snapshot }

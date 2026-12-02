@@ -93,6 +93,7 @@ final class KyroRadioPlayer {
     @ObservationIgnored private let effects: KyroRadioAudioEffects
     @ObservationIgnored private let activity = KyroRadioActivityRecorder.shared
     @ObservationIgnored private var activityStation: KyroRadioActivityIdentity?
+    @ObservationIgnored private var recordedCurrentStart = false
     @ObservationIgnored private var verifiedActivitySong: KyroRadioActivityIdentity.Song?
     // Build 159: provider now-playing and opt-in recognition.
     @ObservationIgnored private var providerTask: Task<Void, Never>?
@@ -159,6 +160,17 @@ final class KyroRadioPlayer {
         }
         detailsTask?.cancel()
         guard station.playbackCandidates.isEmpty else { start(station); return }
+        if station.iptv != nil {
+            let music = KyroIPTVMusicLibrary.shared
+            let mode = music.history.first { $0.id == station.id }?.liveTVMode
+            detailsTask = Task { [weak self] in
+                guard let (channel, resolved) = await music.resolvePlayback(channelID: station.id),
+                      !Task.isCancelled, let self else { return }
+                if let mode { music.playLiveTV(channel, mode: mode) }
+                else { self.start(resolved) }
+            }
+            return
+        }
         // A favorite restored from a backup has only its ID and name: get its
         // stream from Radio Browser first (one bounded request).
         let client = client
@@ -174,6 +186,7 @@ final class KyroRadioPlayer {
         let isIHeart = station.customSourceID.flatMap { KyroRadioCustomSources.shared.source($0)?.usesIHeartServices } ?? false
         let station = KyroIHeartStreamOverride.playbackStation(station, usesIHeartServices: isIHeart)
         setActivityPlaying(false)
+        recordedCurrentStart = false
         clearTrack(publish: false)
         artwork = nil
         stationArtwork = nil
@@ -224,7 +237,6 @@ final class KyroRadioPlayer {
         switch effect {
         case .recordStart:
             guard let station else { return }
-            library.recordPlay(station)
             // Radio Browser's click report is for its own stations only; an IPTV
             // channel (Build 139) is never reported to a third party.
             guard station.iptv == nil, station.customSourceID == nil else { return }
@@ -493,6 +505,10 @@ final class KyroRadioPlayer {
     private func setActivityPlaying(_ playing: Bool, uptime: Double = ProcessInfo.processInfo.systemUptime,
                                     date: Date = Date()) {
         if playing, machine.state == .playing, let station {
+            if !recordedCurrentStart {
+                recordedCurrentStart = true
+                library.recordPlay(station)
+            }
             if activityStation?.id != station.id {
                 activityStation = .init(station: station, verifiedTrack: nil)
             }

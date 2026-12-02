@@ -9,8 +9,10 @@ struct KyroBuild157HostChecks {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let calendar = UTC()
         meter()
+        unifiedRecentOrdering()
         reports(calendar)
         try await persistence(directory, calendar)
+        try await transportHandoff(directory)
         personalization(calendar)
         try backup()
         try await cache(directory)
@@ -68,6 +70,37 @@ struct KyroBuild157HostChecks {
         _ = meter.boundary(a, uptime: 1_090, date: date)
         meter.reset()
         check(meter.boundary(nil, uptime: 1_094, date: date) == nil, "reset prevents old active interval reappearing")
+    }
+
+    @MainActor private static func transportHandoff(_ root: URL) async throws {
+        let store = KyroRadioActivityStore(file: root.appendingPathComponent("transport.sqlite"))
+        let recorder = KyroRadioActivityRecorder(store: store)
+        let radio = KyroRadioActivityIdentity(station: station(11, "jazz"), verifiedTrack: nil)
+        let tv = KyroRadioActivityIdentity(station: station(12, "country"), verifiedTrack: nil)
+        let now = Date()
+        recorder.update(radio, uptime: 100, date: now)
+        recorder.update(tv, uptime: 105, date: now, transport: .liveTV)
+        recorder.update(nil, uptime: 106, date: now)
+        recorder.update(radio, uptime: 107, date: now, checkpoint: true)
+        recorder.update(nil, uptime: 112, date: now, transport: .liveTV)
+        let report = try await recorder.report(.all)
+        check(report.seconds == 12, "Radio-to-Live-TV handoff counts time once")
+        check(report.stations.first(where: { $0.id == tv.id })?.seconds == 7,
+              "late Radio stops and checkpoints cannot change the Live TV interval")
+    }
+
+    @MainActor private static func unifiedRecentOrdering() {
+        typealias Play = KyroRadioLibraryShelves.Played
+        let now = Date()
+        let radio = [Play(id: "browser", date: now.addingTimeInterval(-2)),
+                     Play(id: "custom:iheart", date: now.addingTimeInterval(-4))]
+        let iptv = [Play(id: "provider:sirius", date: now),
+                    Play(id: "provider:music-choice", date: now.addingTimeInterval(-3)),
+                    Play(id: "provider:sirius", date: .distantPast),
+                    Play(id: "provider:legacy-radio", date: .distantPast)]
+        check(KyroRadioLibraryShelves.recent(radio, iptv) ==
+              ["provider:sirius", "browser", "provider:music-choice", "custom:iheart", "provider:legacy-radio"],
+              "unified history uses actual time, deduplicates identities and puts undated legacy records last")
     }
 
     @MainActor private static func reports(_ cal: Calendar) {

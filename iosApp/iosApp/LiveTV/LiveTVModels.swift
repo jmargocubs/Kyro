@@ -186,7 +186,7 @@ struct LiveTVChannel: Hashable, Identifiable, Sendable {
     var musicPlayback: LiveTVMusicPlayback = .standard
 }
 
-enum LiveTVMusicPlayback: Hashable, Sendable {
+enum LiveTVMusicPlayback: String, Codable, Hashable, Sendable {
     case standard, videoWithAudioFallback, audioOnly
 
     func canFallBack(after failure: LiveTVPlaybackFailure, detail: String?) -> Bool {
@@ -733,6 +733,9 @@ final class LiveTVPlaybackController {
             }
             if oldValue != state {
                 KyroLifecycleJournal.record("livetv", "session_state", "\(oldValue)->\(state)")
+                #if os(iOS)
+                onStateChange?(state)
+                #endif
             }
         }
     }
@@ -751,6 +754,9 @@ final class LiveTVPlaybackController {
     }
 
     @ObservationIgnored weak var output: (any LiveTVPlaybackOutput)?
+    #if os(iOS)
+    @ObservationIgnored var onStateChange: ((LiveTVPlaybackState) -> Void)?
+    #endif
     @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private(set) var activeURL: URL?
     @ObservationIgnored private(set) var hasStartedPlayback = false
@@ -1127,6 +1133,9 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
     @ObservationIgnored private var playingReadyGeneration: Int?
     /// Fired only after the controller accepts a playing transition for its current generation.
     @ObservationIgnored var onPlayingReady: ((String, Int) -> Void)?
+    #if os(iOS)
+    @ObservationIgnored private(set) var playbackChannel: LiveTVChannel?
+    #endif
 
     init(scheduler: any LiveTVScheduling,
          makeEngine: @escaping @MainActor () throws -> any LiveTVEngineDriving,
@@ -1145,6 +1154,9 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
 
     func play(_ channel: LiveTVChannel, startupTrace: LiveTVStartupTrace? = nil) {
         if controller.activeChannelID == channel.id, controller.holdsAudio { return }
+        #if os(iOS)
+        playbackChannel = channel
+        #endif
         self.startupTrace?.finish(.incomplete)
         // Only one video engine plays at a time: a Silo movie in Picture in Picture keeps its own.
         guard !isOtherVideoActive() else {

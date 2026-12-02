@@ -322,18 +322,29 @@ actor KyroRadioActivityStore {
 /// only observe committed batches, not individual playback or metadata events.
 @MainActor @Observable
 final class KyroRadioActivityRecorder {
+    enum Transport { case radio, liveTV }
     static let shared = KyroRadioActivityRecorder(store: .shared)
     private(set) var revision = 0
     private(set) var resetRevision = 0
     private(set) var persistenceFailed = false
     @ObservationIgnored private let store: KyroRadioActivityStore
     @ObservationIgnored private var meter = KyroRadioActivityMeter()
+    @ObservationIgnored private var activeTransport: Transport?
+    @ObservationIgnored private var activeIdentity: KyroRadioActivityIdentity?
     @ObservationIgnored private var pending: [KyroRadioActivitySample] = []
     @ObservationIgnored private var writer: Task<Void, Never>?
 
     init(store: KyroRadioActivityStore) { self.store = store }
 
-    func update(_ identity: KyroRadioActivityIdentity?, uptime: Double, date: Date = Date(), checkpoint: Bool = false) {
+    func update(_ identity: KyroRadioActivityIdentity?, uptime: Double, date: Date = Date(), checkpoint: Bool = false,
+                transport: Transport = .radio) {
+        // A late stop or checkpoint from the former player must not close
+        // or replace the other player's listening interval.
+        if identity == nil || checkpoint {
+            guard activeTransport == transport else { return }
+        }
+        activeTransport = identity == nil ? nil : transport
+        activeIdentity = identity
         if let sample = meter.boundary(identity, uptime: uptime, date: date, checkpoint: checkpoint) {
             pending.append(sample)
         }
@@ -362,7 +373,7 @@ final class KyroRadioActivityRecorder {
 
     func reset(restart identity: KyroRadioActivityIdentity?, uptime: Double) async -> Bool {
         meter.reset()
-        _ = meter.boundary(identity, uptime: uptime, date: Date())
+        _ = meter.boundary(activeTransport == .liveTV ? activeIdentity : identity, uptime: uptime, date: Date())
         pending.removeAll()
         let prior = writer
         let reset = Task { [store] in
