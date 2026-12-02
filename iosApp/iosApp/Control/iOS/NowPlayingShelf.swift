@@ -64,18 +64,19 @@ struct NowPlayingShelfAttachment: ViewModifier {
     /// Shows the shelf as a card above the page instead of the tab bar
     /// accessory, for layouts that hide the system tab bar.
     var showsCard = false
+    var isSuppressed = false
 
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(PageDockHost.self) private var dockHost: PageDockHost?
 
     private var isActive: Bool {
-        NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
+        !isSuppressed && NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
     }
 
     /// The page dock to show in the slot, when the slot is free for it.
     private var slotDock: (any PageDockModel)? {
-        guard !isActive, !showsCard else { return nil }
+        guard !isActive, !showsCard, !isSuppressed else { return nil }
         return dockHost?.dock
     }
 

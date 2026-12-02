@@ -3598,6 +3598,12 @@ struct MainTabView: View {
         serverRegistry.activeServer?.displayName ?? AppBrand.name
     }
 
+    #if os(iOS)
+    private var isSettingsUtilityOpen: Bool {
+        usesGlobalClassicNavigation && KyroSidebarNavigator.shared.utilityRoot?.item == .destination(.settings)
+    }
+    #endif
+
     /// iPhone + iPad compact width: bottom tab bar, single navigation stack.
     private var tabLayout: some View {
         #if os(iOS)
@@ -3614,7 +3620,7 @@ struct MainTabView: View {
             ) { destination in
                 tabContent(forTab: destination)
                     #if os(iOS)
-                    .toolbar(statusColumn == nil ? .automatic : .hidden, for: .tabBar)
+                    .toolbar(statusColumn == nil && !isSettingsUtilityOpen ? .automatic : .hidden, for: .tabBar)
                     #endif
             }
             #if os(iOS)
@@ -3634,7 +3640,7 @@ struct MainTabView: View {
             #if os(iOS)
             .environment(\.statusColumn, statusColumn)
             .siloTabBarMinimizeOnScroll(isEnabled: !pageDockHost.pageIsTooShortToMinimize)
-            .modifier(NowPlayingShelfAttachment(showsCard: statusColumn != nil))
+            .modifier(NowPlayingShelfAttachment(showsCard: statusColumn != nil, isSuppressed: isSettingsUtilityOpen))
             // Outside the attachment, so the slot and every tab read it.
             .environment(pageDockHost)
             // Outside the shelf's bottom inset, which would otherwise shorten
