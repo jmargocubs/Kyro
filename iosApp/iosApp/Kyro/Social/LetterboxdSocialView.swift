@@ -34,7 +34,8 @@ struct LetterboxdSocialView: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
-        .background(Color.siloBackground.ignoresSafeArea())
+        .siloPageBackground(feature: true)
+        .tint(KyroTheme.shellTint)
         .refreshable { await store.refresh() }
         .task(id: RefreshKey(scope: store.scope, members: members, enabled: store.settings.enabled,
                              backgrounded: store.isBackgrounded)) { await store.refreshIfNeeded() }
@@ -208,6 +209,7 @@ struct LetterboxdIntegrationSettings: View {
                 } footer: {
                     Text("Kyro reads recent public activity directly from Letterboxd. This does not sign you in, sync Following, or access private activity. Authenticated account connections are not available. These settings are local to this build and Kyro profile, or to guest mode.")
                 }
+                .kyroSettingsRowSurface()
                 if store.scope != .guest && !store.scope.isTransient && KyroUnifiedNavigation.isActive {
                     Section {
                         Picker("Sidebar Placement", selection: Binding(get: { store.settings.sidebarPlacement },
@@ -226,6 +228,7 @@ struct LetterboxdIntegrationSettings: View {
                     } footer: {
                         Text("Home stays first. When the bar is full, Social temporarily takes the selected position; the previous tab is restored when you unpin or disable Social. With fewer tabs, Social uses the nearest available position.")
                     }
+                    .kyroSettingsRowSurface()
                     .disabled(!store.settings.enabled)
                 }
                 Section("My Public Activity") {
@@ -239,6 +242,7 @@ struct LetterboxdIntegrationSettings: View {
                     }
                     if let ownError { Text(ownError).font(.footnote).foregroundStyle(.red) }
                 }
+                .kyroSettingsRowSurface()
                 Section {
                     TextField("Usernames or profile URLs", text: $username, axis: .vertical)
                         .textInputAutocapitalization(.never)
@@ -251,6 +255,7 @@ struct LetterboxdIntegrationSettings: View {
                 } footer: {
                     Text("Paste multiple usernames or public profile URLs separated by spaces, commas, or new lines. The limit is 24, including your own username.")
                 }
+                .kyroSettingsRowSurface()
                 Section("Selected Members") {
                     if store.settings.members.isEmpty { Text("No members added").foregroundStyle(.secondary) }
                     ForEach(store.settings.members, id: \.self) { name in
@@ -268,7 +273,11 @@ struct LetterboxdIntegrationSettings: View {
                         }
                     }
                 }
+                .kyroSettingsRowSurface()
         }
+        .formStyle(.grouped)
+        .settingsListChrome()
+        .tint(KyroTheme.shellTint)
         .disabled(store.scope.isTransient)
         .navigationTitle("Letterboxd")
         .navigationBarTitleDisplayMode(.inline)
@@ -334,7 +343,7 @@ private struct LetterboxdActivityCard: View {
                 .accessibilityHidden(true)
         }
         .padding(12)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(LetterboxdCardSurface(cornerRadius: 16))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -444,7 +453,8 @@ private struct LetterboxdEntryView: View {
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(Color.siloBackground.ignoresSafeArea())
+        .siloPageBackground(feature: true)
+        .tint(KyroTheme.shellTint)
         .navigationTitle("Letterboxd")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: store.scope) { await lookUp() }
@@ -546,6 +556,21 @@ private struct LetterboxdPoster: View {
     }
 }
 
+private struct LetterboxdCardSurface: View {
+    let cornerRadius: CGFloat
+    private let appearance = KyroAppAppearanceStore.shared
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        if appearance.selection == .signature {
+            shape.fill(KyroSignature.card)
+                .overlay(shape.strokeBorder(KyroSignature.border))
+        } else {
+            shape.fill(.thinMaterial)
+        }
+    }
+}
+
 private enum LetterboxdThumbnail {
     static func load(_ url: URL, avatar: Bool) async -> CGImage? {
         let bytes = try? await (avatar ? LetterboxdFeed.avatarData(url) : LetterboxdFeed.posterData(url))
@@ -622,7 +647,7 @@ struct LetterboxdMovieReviews: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .background(LetterboxdCardSurface(cornerRadius: 12))
                 }
             }
         }
