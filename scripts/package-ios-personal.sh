@@ -24,7 +24,8 @@ OUTPUT_DIR="${OUTPUT_DIR:-$ROOT/iosApp/artifacts/personal}"
 ARCHIVE_PATH="${ARCHIVE_PATH:-$OUTPUT_DIR/Kyro-Personal-${PERSONAL_IPA_LABEL}.xcarchive}"
 IPA_NAME="${PERSONAL_IPA_NAME:-KyroX-Personal-${PERSONAL_IPA_LABEL}-${MARKETING_VERSION}-Build${BUILD_NUMBER}-Unsigned.ipa}"
 IPA_PATH="$OUTPUT_DIR/$IPA_NAME"
-DERIVED_DATA="${DERIVED_DATA:-$OUTPUT_DIR/DerivedData}"
+# Empty DERIVED_DATA => Xcode shared default DerivedData (saves disk vs a private copy).
+DERIVED_DATA="${DERIVED_DATA-}"
 
 mkdir -p "$OUTPUT_DIR"
 
@@ -60,23 +61,28 @@ if archive.exists():
     shutil.rmtree(archive)
 PY
 
-  xcodebuild archive \
-    -project iosApp/Silo.xcodeproj \
-    -scheme "Kyro X Personal" \
-    -configuration Personal \
-    -destination "generic/platform=iOS" \
-    -archivePath "$ARCHIVE_PATH" \
-    -derivedDataPath "$DERIVED_DATA" \
-    -disableAutomaticPackageResolution \
-    -onlyUsePackageVersionsFromResolvedFile \
-    -jobs 2 \
-    -showBuildTimingSummary \
-    MARKETING_VERSION="$MARKETING_VERSION" \
-    CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-    CODE_SIGNING_ALLOWED=NO \
-    CODE_SIGNING_REQUIRED=NO \
-    CODE_SIGN_IDENTITY= \
+  XCODEBUILD_ARGS=(
+    archive
+    -project iosApp/Silo.xcodeproj
+    -scheme "Kyro X Personal"
+    -configuration Personal
+    -destination "generic/platform=iOS"
+    -archivePath "$ARCHIVE_PATH"
+    -disableAutomaticPackageResolution
+    -onlyUsePackageVersionsFromResolvedFile
+    -jobs 2
+    -showBuildTimingSummary
+    MARKETING_VERSION="$MARKETING_VERSION"
+    CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+    CODE_SIGNING_ALLOWED=NO
+    CODE_SIGNING_REQUIRED=NO
+    CODE_SIGN_IDENTITY=
     CODE_SIGN_ENTITLEMENTS=
+  )
+  if [ -n "${DERIVED_DATA}" ]; then
+    XCODEBUILD_ARGS+=(-derivedDataPath "$DERIVED_DATA")
+  fi
+  xcodebuild "${XCODEBUILD_ARGS[@]}"
 
   APP_PATH="$ARCHIVE_PATH/Products/Applications/Silo.app"
   test -d "$APP_PATH" || { echo "Expected app missing: $APP_PATH" >&2; exit 2; }
