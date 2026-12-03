@@ -6,11 +6,11 @@
 	<string>$(APS_ENVIRONMENT)</string>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.cubbiestream.kyro</string>
+		<string>$(KYRO_IOS_APP_GROUP)</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)com.cubbiestream.kyro.shared</string>
+		<string>$(AppIdentifierPrefix)$(KYRO_IOS_KEYCHAIN_SUFFIX)</string>
 	</array>
 </dict>
 </plist>

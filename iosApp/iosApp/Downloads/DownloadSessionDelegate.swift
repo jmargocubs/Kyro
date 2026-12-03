@@ -78,7 +78,7 @@ enum DownloadFailureCause: Sendable, Equatable {
 /// resumes via HTTP Range, so this is an `NSObject` delegate (background
 /// sessions cannot use the async `URLSession` data API).
 final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    static let sessionIdentifier = "com.cubbiestream.kyro.downloads"
+    static let sessionIdentifier = KyroInstallationIdentity.keychainService + ".downloads"
 
     /// Builds before the continuum → silo rename ran their transfers in a
     /// session with this identifier. The system keeps that session's tasks
@@ -271,7 +271,8 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     /// used: they repeat across sessions and scopes. Runs until one drain completes;
     /// later calls return an empty map without touching the old session.
     static func drainLegacySession(defaults: UserDefaults = .standard) async -> [String: Data] {
-        guard !defaults.bool(forKey: legacySessionDrainedKey) else { return [:] }
+        guard !KyroInstallationIdentity.isLabs,
+              !defaults.bool(forKey: legacySessionDrainedKey) else { return [:] }
         let config = URLSessionConfiguration.background(withIdentifier: legacySessionIdentifier)
         let session = URLSession(configuration: config, delegate: LegacySessionDrain(), delegateQueue: nil)
         var resumeData: [String: Data] = [:]

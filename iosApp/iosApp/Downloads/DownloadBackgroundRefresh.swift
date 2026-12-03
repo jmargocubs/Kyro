@@ -13,7 +13,7 @@ enum DownloadBackgroundRefresh {
     /// Must stay listed in `BGTaskSchedulerPermittedIdentifiers`
     /// (iosApp/Info.plist); the scheduler rejects submissions for
     /// identifiers outside that allowlist.
-    static let taskIdentifier = "com.cubbiestream.kyro.downloads-refresh"
+    static let taskIdentifier = KyroInstallationIdentity.keychainService + ".downloads-refresh"
 
     /// The identifier builds before the continuum → silo rename submitted.
     /// A request they left pending survives the update, so it stays
@@ -30,7 +30,8 @@ enum DownloadBackgroundRefresh {
     /// Must run before `didFinishLaunching` returns — the system traps if a
     /// task it launched the app for has no registered handler.
     static func register() {
-        for identifier in [taskIdentifier, legacyTaskIdentifier] {
+        let identifiers = KyroInstallationIdentity.isLabs ? [taskIdentifier] : [taskIdentifier, legacyTaskIdentifier]
+        for identifier in identifiers {
             BGTaskScheduler.shared.register(
                 forTaskWithIdentifier: identifier,
                 using: nil
@@ -42,7 +43,9 @@ enum DownloadBackgroundRefresh {
                 handle(refresh)
             }
         }
-        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: legacyTaskIdentifier)
+        if !KyroInstallationIdentity.isLabs {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: legacyTaskIdentifier)
+        }
     }
 
     /// Submit (or re-submit) the next refresh. Safe to call on every

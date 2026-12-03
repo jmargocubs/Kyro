@@ -568,12 +568,12 @@ enum KyroAlertRoute: Equatable, Sendable {
         case .settings(let area): path = "settings/" + area
         case .guide: path = "guide/open"
         }
-        return URL(string: "kyro://alert/v1/" + path)!
+        return URL(string: "\(SiloURLScheme.current)://alert/v1/" + path)!
     }
 
     init?(_ url: URL) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme == "kyro", parts.host == "alert", parts.port == nil, parts.user == nil,
+              parts.scheme == SiloURLScheme.current, parts.host == "alert", parts.port == nil, parts.user == nil,
               parts.password == nil, parts.query == nil, parts.fragment == nil else { return nil }
         let path = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
         guard path.count == 4, path[0].isEmpty, path[1] == "v1" else { return nil }

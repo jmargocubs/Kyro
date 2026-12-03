@@ -12,7 +12,8 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_PODCAST_HOST_TESTS -D KYRO_BUILD15
 xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_NOTIFICATION_HOST_TESTS -D KYRO_WIDGET_HOST_TESTS -D KYRO_BUILD153_ALERTS \
   -parse-as-library -o "$output/alerts" iosApp/Tests/KyroBuild153HostChecks.swift \
   "$root"/Notifications/KyroNotificationModel.swift "$root"/Notifications/KyroNotificationBackup.swift \
-  "$root"/Settings/Backup/SettingsBackupCore.swift "$root"/Widgets/KyroWidgetSnapshot.swift
+  "$root"/Settings/Backup/SettingsBackupCore.swift "$root"/Widgets/KyroWidgetSnapshot.swift \
+  iosApp/iosApp/Shared/SiloURLScheme.swift
 mkdir -p "$output/widgets"
 "$output/alerts" "$output/widgets"
 if [[ ${1:-} == --behavior-only ]]; then exit 0; fi

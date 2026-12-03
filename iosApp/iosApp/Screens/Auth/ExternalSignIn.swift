@@ -28,7 +28,8 @@ import Security
 enum NativeSignIn {
     /// RFC 8252 private-use scheme: the iOS bundle prefix and the Android
     /// `applicationId`. Distinct from the `kyro://` deep links.
-    static let callbackScheme = "com.cubbiestream.kyro"
+    static let callbackScheme = KyroInstallationIdentity.isLabs
+        ? KyroInstallationIdentity.labsBundle : "com.cubbiestream.kyro"
     static let callbackPath = "/auth/callback"
 
     /// Whether `url` is the handshake's app redirect rather than a deep link.
@@ -391,7 +392,8 @@ final class ExternalSignInService: Sendable {
     private typealias StartTarget = (url: URL, issuer: String)
 
     private static func startURL(of provider: APIv2AuthProvider, serverURL: String) -> StartTarget? {
-        guard let start = SignInOptions.nativeStart(of: provider),
+        guard !KyroInstallationIdentity.isLabs,
+              let start = SignInOptions.nativeStart(of: provider),
               let url = NativeSignIn.startURL(start, onServer: serverURL),
               let issuer = NativeSignIn.origin(ofServerURL: serverURL) else { return nil }
         return (url, issuer)

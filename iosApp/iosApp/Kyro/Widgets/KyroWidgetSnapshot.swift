@@ -59,12 +59,12 @@ enum KyroWidgetRoute: Equatable {
         case .podcasts(let section): path = "podcasts/" + section.rawValue
         case .settings: path = "settings/widgets"
         }
-        return URL(string: "kyro://widget/v1/" + path)!
+        return URL(string: "\(SiloURLScheme.current)://widget/v1/" + path)!
     }
 
     init?(_ url: URL) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme == "kyro", parts.host == "widget", parts.port == nil, parts.user == nil,
+              parts.scheme == SiloURLScheme.current, parts.host == "widget", parts.port == nil, parts.user == nil,
               parts.password == nil, parts.query == nil, parts.fragment == nil else { return nil }
         let path = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
         guard path.count == 4, path[0].isEmpty, path[1] == "v1" else { return nil }
@@ -177,10 +177,11 @@ enum KyroWidgetDiagnosis: Equatable {
 /// entitlements with the provisioning profile's. A remapped Kyro group still
 /// works; a profile that authorizes no Kyro group cannot be repaired in the app.
 enum KyroWidgetContainer {
-    static let canonical = "group.com.cubbiestream.kyro"
+    static let canonical = KyroInstallationIdentity.appGroup
     static let entitlementKey = "com.apple.security.application-groups"
 
     static func isKyroGroup(_ value: String) -> Bool {
+        if KyroInstallationIdentity.isLabs { return value == canonical }
         guard value == canonical || value.contains("com.cubbiestream.kyro") else { return false }
         guard value.hasPrefix("group."), (12...160).contains(value.count), !value.contains("..") else { return false }
         return value.unicodeScalars.allSatisfy { groupID.contains($0) }

@@ -16,7 +16,7 @@ import Security
 enum SharedStorage {
     /// Must match the `com.apple.security.application-groups` entitlement
     /// on both the main app and the extension.
-    static let appGroup = "group.com.cubbiestream.kyro"
+    static let appGroup = KyroInstallationIdentity.appGroup
 
     /// Must match the `keychain-access-groups` entitlement on both sides.
     /// Resolved from a build-expanded Info.plist value so personal-team
@@ -24,10 +24,10 @@ enum SharedStorage {
     static let keychainAccessGroup = RuntimeConfiguration.sharedKeychainAccessGroup
 
     /// Shared Keychain service name. Same on both sides.
-    static let keychainService = "com.cubbiestream.kyro"
+    static let keychainService = KyroInstallationIdentity.keychainService
 
     /// Every Keychain account the apps own starts with this prefix.
-    static let keychainAccountPrefix = "com.cubbiestream.kyro."
+    static let keychainAccountPrefix = keychainService + "."
 
     /// Builds before the continuum → silo rename stored every item under
     /// this service, with `com.continuum.` where accounts now use
@@ -129,7 +129,7 @@ enum SharedStorage {
 }
 
 enum SideloadKeychainFallbackPolicy {
-    private static let canonicalAccessGroup = "com.cubbiestream.kyro.shared"
+    private static let canonicalAccessGroup = KyroInstallationIdentity.keychainSuffix
 
     static func isEnabled(buildChannel: String, isPreIOS26: Bool) -> Bool {
         buildChannel == "sideload" && isPreIOS26
@@ -169,6 +169,7 @@ private enum RuntimeConfiguration {
     /// Release/dev builds, iOS 26+, tvOS, and macOS retain the shared-only
     /// behavior.
     static let allowsAppLocalKeychainFallback: Bool = {
+        if KyroInstallationIdentity.isLabs { return true }
         #if os(iOS) && !DEBUG
         let rawChannel = Bundle.main.object(forInfoDictionaryKey: "SiloBuildChannel") as? String
         let buildChannel = rawChannel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -333,8 +334,8 @@ struct SharedKeychain {
         self.audience = audience
         self.usesUserIndependentKeychain = usesUserIndependentKeychain
         self.allowsAppLocalFallback = allowsAppLocalFallback
-        self.legacyService = legacyService
-            ?? (service == SharedStorage.keychainService ? SharedStorage.legacyKeychainService : nil)
+        self.legacyService = KyroInstallationIdentity.isLabs ? nil : (legacyService
+            ?? (service == SharedStorage.keychainService ? SharedStorage.legacyKeychainService : nil))
     }
 
     func withAudience(_ audience: KeychainAudience) -> SharedKeychain {
@@ -544,6 +545,7 @@ struct SharedKeychain {
     /// the team prefix + current bundle id. Computing the second at
     /// runtime keeps us correct across iOS / tvOS / debug / release.
     private static func legacyFallbackAccessGroups() -> [String?] {
+        guard !KyroInstallationIdentity.isLabs else { return [] }
         var groups: [String?] = [nil]
         if let bundleId = Bundle.main.bundleIdentifier,
            let teamPrefix = RuntimeConfiguration.legacyTeamPrefix {

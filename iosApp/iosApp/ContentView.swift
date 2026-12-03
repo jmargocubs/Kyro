@@ -1093,11 +1093,11 @@ struct ContentView: View {
             return
         }
         #if os(iOS)
-        if url.scheme == "kyro", url.host == KyroShortcutTicket.host {
+        if url.scheme == SiloURLScheme.current, url.host == KyroShortcutTicket.host {
             handleShortcutTicket(url, revision: revision)
             return
         }
-        if url.scheme == "kyro", url.host == "widget" {
+        if url.scheme == SiloURLScheme.current, url.host == "widget" {
             guard let route = KyroWidgetRoute(url) else { return }
             guard router.authState == .authenticated, !launchPreferences.requiresSelectionAfterBackground() else {
                 // Never replay a playback instruction after a profile challenge.
@@ -1112,7 +1112,7 @@ struct ContentView: View {
         }
         // Build 151: a Kyro local notification. Opens content, never plays it,
         // and waits for the authenticated profile like any other link.
-        if url.scheme == "kyro", url.host == "alert" {
+        if url.scheme == SiloURLScheme.current, url.host == "alert" {
             guard let route = KyroAlertRoute(url) else { return }
             guard router.authState == .authenticated, !launchPreferences.requiresSelectionAfterBackground() else {
                 pendingDeepLink = url

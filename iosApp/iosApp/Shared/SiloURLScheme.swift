@@ -1,5 +1,17 @@
 import Foundation
 
+/// The installed bundle is the authority, including in each Labs extension.
+enum KyroInstallationIdentity {
+    static let labsBundle = "com.cubbiestream.kyro.labs"
+    static func isLabsBundle(_ identifier: String?) -> Bool {
+        identifier == labsBundle || identifier?.hasPrefix(labsBundle + ".") == true
+    }
+    static let isLabs = isLabsBundle(Bundle.main.bundleIdentifier)
+    static let keychainService = isLabs ? "com.cubbiestream.kyrolabs" : "com.cubbiestream.kyro"
+    static let appGroup = "group." + keychainService
+    static let keychainSuffix = keychainService + ".shared"
+}
+
 /// The app's custom URL scheme, shared with the Android clients and the
 /// server's web pages.
 ///
@@ -11,11 +23,11 @@ import Foundation
 /// hold such links (Top Shelf items, delivered notifications, Live
 /// Activities), so that scheme stays registered and is accepted as an alias.
 enum SiloURLScheme {
-    static let current = "kyro"
+    static let current = KyroInstallationIdentity.isLabs ? "kyrolabs" : "kyro"
     static let legacy = "silo"
 
     static func isAppURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
-        return scheme == current || scheme == legacy
+        return scheme == current || (!KyroInstallationIdentity.isLabs && scheme == legacy)
     }
 }

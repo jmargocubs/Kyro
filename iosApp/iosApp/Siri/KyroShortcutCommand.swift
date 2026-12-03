@@ -34,7 +34,7 @@ struct KyroShortcutTicket {
 
     static let host = "shortcut"
     static let life: TimeInterval = 45
-    var url: URL { URL(string: "kyro://shortcut/v1/" + id.uuidString.lowercased())! }
+    var url: URL { URL(string: "\(SiloURLScheme.current)://shortcut/v1/" + id.uuidString.lowercased())! }
 
     func accepts(_ url: URL, at now: Date) -> Bool {
         url.absoluteString == self.url.absoluteString && (0..<Self.life).contains(now.timeIntervalSince(time))
