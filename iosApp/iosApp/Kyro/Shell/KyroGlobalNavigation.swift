@@ -14,6 +14,7 @@ enum KyroGlobalDestination: String, Codable, CaseIterable, Identifiable, Sendabl
     case favorites
     case radio
     case podcasts
+    case social
     case liveTV
 
     var id: String { rawValue }
@@ -33,6 +34,7 @@ enum KyroGlobalDestination: String, Codable, CaseIterable, Identifiable, Sendabl
         case .sports: (KyroFourthTab.sports.title, KyroFourthTab.sports.systemImage)
         case .radio: (KyroFourthTab.radio.title, KyroFourthTab.radio.systemImage)
         case .podcasts: (KyroFourthTab.podcasts.title, KyroFourthTab.podcasts.systemImage)
+        case .social: ("Social", "person.2")
         case .forYou: (KyroFourthTab.forYou.title, KyroFourthTab.forYou.systemImage)
         case .favorites: (KyroFourthTab.favorites.title, KyroFourthTab.favorites.systemImage)
         }
@@ -320,7 +322,28 @@ final class KyroGlobalNavigationStore {
 
     /// The five tabs the bar shows now.
     var tabDestinations: [KyroGlobalDestination] {
-        preferences.primaryTabs.all
+        Self.placingSocial(at: socialTabSlot, in: preferences.primaryTabs.all)
+    }
+
+    // Social is projected from the current profile, not persisted in the shared tab layout.
+    private(set) var socialTabSlot: Int?
+
+    static func placingSocial(at slot: Int?, in tabs: [KyroGlobalDestination]) -> [KyroGlobalDestination] {
+        guard let slot, (1...KyroPrimaryTabs.limit).contains(slot) else { return tabs }
+        var result = tabs
+        if result.count <= KyroPrimaryTabs.limit {
+            result.insert(.social, at: min(slot, result.count))
+        } else {
+            result[slot] = .social
+        }
+        return result
+    }
+
+    func updateSocialTab(slot: Int?, enabled: Bool) {
+        socialTabSlot = enabled ? slot : nil
+        if !enabled, openDestination == .social { closeOpenDestination() }
+        if !tabDestinations.contains(selectedDestination) { selectedDestination = .home }
+        if openDestination == .social, tabDestinations.contains(.social) { selectedDestination = .social }
     }
 
     /// Selects a destination only if it is one of the visible tabs.

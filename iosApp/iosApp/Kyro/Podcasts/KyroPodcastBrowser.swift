@@ -79,12 +79,14 @@ struct KyroAudioSectionPicker<Selection: Hashable>: View {
 struct KyroAudioGuestAccess: ViewModifier {
     @State private var presented = false
     @State private var presentsSocial = false
+    @State private var letterboxd = LetterboxdSocialStore.shared
     @State private var browsing = KyroPodcastBrowsing()
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
                 Button("Browse Podcasts Without Signing In", systemImage: "headphones") { presented = true }
-                Button("Browse Letterboxd Social", systemImage: "person.2") { presentsSocial = true }
+                Button(letterboxd.settings.enabled ? "Browse Letterboxd Social" : "Set Up Letterboxd Social",
+                       systemImage: "person.2") { presentsSocial = true }
             }
             .font(.subheadline.weight(.semibold))
             .padding(.vertical, 8)

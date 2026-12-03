@@ -8,6 +8,7 @@ enum IOSSettingsOverviewGroup: String, CaseIterable {
     case sports = "Sports"
     case audio = "Radio & Podcasts"
     case account = "Account & Server"
+    case integrations = "Integrations"
     case data = "Backup & Data"
     case advanced = "Advanced"
 }
@@ -17,6 +18,7 @@ enum IOSSettingsOverviewGroup: String, CaseIterable {
 enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
     case appearanceNavigation, notifications, widgets, playback, liveTV, sports, radio, podcasts, siriShortcuts
     case accountConnections
+    case letterboxd
     case backup, downloadsStorage
     case privacy, advancedDiagnostics, aboutKyro
 
@@ -30,6 +32,7 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
         case .sports: .sports
         case .radio, .podcasts, .siriShortcuts: .audio
         case .accountConnections: .account
+        case .letterboxd: .integrations
         case .backup, .downloadsStorage: .data
         case .privacy, .advancedDiagnostics, .aboutKyro: .advanced
         }
@@ -49,6 +52,7 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
         case .downloadsStorage: "Downloads & Storage"
         case .backup: "Backup & Restore"
         case .accountConnections: "Account & Connections"
+        case .letterboxd: "Letterboxd"
         case .privacy: "Privacy"
         case .advancedDiagnostics: "Advanced & Diagnostics"
         case .aboutKyro: "About Kyro X"
@@ -81,6 +85,8 @@ enum IOSSettingsOverviewCategory: String, CaseIterable, Identifiable {
             ["backup", "restore", "export settings", "import settings", "backup & data"]
         case .accountConnections:
             ["account & connections", "account", "connections", "general", "profile", "startup", "server", "sign in", "tv", "sign out"]
+        case .letterboxd:
+            ["letterboxd", "social", "public rss", "members", "reviews", "integration"]
         case .privacy:
             ["privacy", "privacy & support", "privacy policy", "crash reports", "crash reporting", "consent", "diagnostics sharing"]
         case .advancedDiagnostics:
@@ -305,6 +311,10 @@ struct IOSSettingsOverview: View {
                 SettingsOverviewRow(title: category.title, subtitle: "Sport order and visibility", systemImage: "sportscourt")
             }
         case .radio: KyroRadioSettingsRow()
+        case .letterboxd:
+            NavigationLink { LetterboxdIntegrationSettings(router: router) } label: {
+                SettingsOverviewRow(title: category.title, subtitle: "Public activity, members, and Social placement", systemImage: "person.2")
+            }
         case .podcasts:
             NavigationLink { KyroPodcastSettings() } label: {
                 SettingsOverviewRow(title: category.title, subtitle: "Player appearance, feed refresh, and downloads", systemImage: "headphones")

@@ -7,10 +7,10 @@ struct LetterboxdSocialView: View {
     @State private var member: String?
     @State private var mode = Mode.activity
     @State private var managesMembers = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.kyroShellHeader) private var shellHeader
 
     private enum Mode: String, CaseIterable, Identifiable {
-        case activity = "Activity", watched = "Watched", popular = "Popular", topRated = "Top Rated"
+        case activity = "Activity", reviews = "Reviews", watched = "Watched", popular = "Popular", topRated = "Top Rated"
         var id: Self { self }
     }
 
@@ -19,64 +19,70 @@ struct LetterboxdSocialView: View {
     }
 
     var body: some View {
+        let members = store.members
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 header
-                if !store.members.isEmpty {
+                if store.settings.enabled && !members.isEmpty {
                     filters
                     feed
                 }
             }
-            .padding(SiloTheme.safePadding)
+            .padding(.horizontal, SiloTheme.padding)
+            .padding(.top, SiloTheme.smallPadding)
+            .padding(.bottom, SiloTheme.padding)
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
         .background(Color.siloBackground.ignoresSafeArea())
         .refreshable { await store.refresh() }
-        .task { await store.refreshIfNeeded() }
-        .onChange(of: store.isBackgrounded) { _, backgrounded in
-            if !backgrounded { Task { await store.refreshIfNeeded() } }
+        .task(id: RefreshKey(scope: store.scope, members: members, enabled: store.settings.enabled,
+                             backgrounded: store.isBackgrounded)) { await store.refreshIfNeeded() }
+        .onChange(of: store.scope) { _, _ in
+            member = nil
+            mode = .activity
+            managesMembers = false
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let shellHeader { Color.clear.frame(height: shellHeader.runway) }
+        }
+        .toolbar(shellHeader == nil ? .visible : .hidden, for: .navigationBar)
         .navigationTitle("Social")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $managesMembers, onDismiss: {
             if let member, !store.members.contains(member) { self.member = nil }
-            Task { await store.refreshIfNeeded() }
         }) {
-            LetterboxdMemberManager(store: store)
+            NavigationStack {
+                LetterboxdIntegrationSettings(router: router, showsBrowse: false, showsDone: true)
+            }
         }
     }
 
+    private struct RefreshKey: Equatable {
+        let scope: LetterboxdScope
+        let members: [String]
+        let enabled: Bool
+        let backgrounded: Bool
+    }
+
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("LETTERBOXD", systemImage: "person.2.fill")
-                .font(.caption.weight(.semibold))
-                .tracking(2)
-                .foregroundStyle(Color.siloSecondaryText)
-            Text("What they’re watching").font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text("Recent public film activity from your selected members.")
-                .font(.subheadline)
-                .foregroundStyle(Color.siloSecondaryText)
-            if store.members.isEmpty {
-                Button("Add Selected Members", systemImage: "person.badge.plus") { managesMembers = true }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 4)
-            } else {
-                HStack {
-                    Button("Manage Members", systemImage: "person.2") { managesMembers = true }
-                    Spacer()
-                    Button("Refresh Letterboxd", systemImage: "arrow.clockwise") {
-                        Task { await store.refresh() }
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                LetterboxdBrandLink()
+                Spacer(minLength: 8)
+                Button("Letterboxd Settings", systemImage: "gearshape") { managesMembers = true }
                     .labelStyle(.iconOnly)
-                    .disabled(store.isRefreshing)
-                }
-                .buttonStyle(.bordered)
-                .font(.subheadline)
+                    .buttonStyle(.bordered)
+            }
+            if shellHeader != nil { Text("Social").font(.title.bold()).accessibilityAddTraits(.isHeader) }
+            if !store.settings.enabled {
+                Text("Enable Social in Letterboxd settings to browse public activity.")
+                    .foregroundStyle(Color.siloSecondaryText)
+            } else if store.members.isEmpty {
+                Button("Add Members", systemImage: "person.badge.plus") { managesMembers = true }
+                    .buttonStyle(.borderedProminent)
             }
         }
-        .padding(.vertical, 8)
     }
 
     private var filters: some View {
@@ -84,7 +90,9 @@ struct LetterboxdSocialView: View {
             Menu {
                 Picker("Member", selection: $member) {
                     Text("All Selected Members").tag(nil as String?)
-                    ForEach(store.members, id: \.self) { name in Text("@\(name)").tag(Optional(name)) }
+                    ForEach(store.members, id: \.self) { name in
+                        Text(name == store.settings.ownUsername ? "My Activity (@\(name))" : "@\(name)").tag(Optional(name))
+                    }
                 }
             } label: {
                 Label(member.map { "@\($0)" } ?? "All Selected Members", systemImage: "person.crop.circle")
@@ -98,10 +106,18 @@ struct LetterboxdSocialView: View {
                     Link("Member profile on Letterboxd", destination: url).font(.caption)
                 }
             }
-            Picker("Activity view", selection: $mode) {
-                ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+            HStack {
+                Picker("Activity view", selection: $mode) {
+                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.menu)
+                Spacer()
+                Button("Refresh Letterboxd", systemImage: "arrow.clockwise") {
+                    Task { await store.refresh() }
+                }
+                .labelStyle(.iconOnly)
+                .disabled(store.isRefreshing)
             }
-            .modifier(LetterboxdModePickerStyle(useMenu: dynamicTypeSize.isAccessibilitySize))
         }
     }
 
@@ -116,19 +132,19 @@ struct LetterboxdSocialView: View {
                 .foregroundStyle(Color.siloSecondaryText)
         }
         switch mode {
-        case .activity, .watched:
+        case .activity, .reviews, .watched:
             let entries = mode == .watched
                 ? filtered.filter { $0.watched != nil }.sorted {
                     ($0.watched ?? .distantPast, $0.published, $0.id) >
                     ($1.watched ?? .distantPast, $1.published, $1.id)
                 }
-                : filtered
+                : filtered.filter { mode != .reviews || $0.review != nil }
             if entries.isEmpty { emptyFeed }
             ForEach(entries) { entry in
                 NavigationLink { [entryID = entry.id] in
-                    LetterboxdEntryDestination(entryID: entryID, router: router)
+                    LetterboxdEntryDestination(entryID: entryID, scope: store.scope, router: router)
                 } label: {
-                    LetterboxdActivityCard(entry: entry, summary: nil)
+                    LetterboxdActivityCard(entry: entry, summary: nil, fallbackPoster: store.posterFallbacks[entry.filmKey])
                 }
                 .buttonStyle(.plain)
             }
@@ -140,9 +156,9 @@ struct LetterboxdSocialView: View {
             if ranked.isEmpty { emptyFeed }
             ForEach(ranked) { film in
                 NavigationLink { [entryID = film.entry.id] in
-                    LetterboxdEntryDestination(entryID: entryID, router: router)
+                    LetterboxdEntryDestination(entryID: entryID, scope: store.scope, router: router)
                 } label: {
-                    LetterboxdActivityCard(entry: film.entry, summary: film)
+                    LetterboxdActivityCard(entry: film.entry, summary: film, fallbackPoster: store.posterFallbacks[film.entry.filmKey])
                 }
                 .buttonStyle(.plain)
             }
@@ -167,39 +183,77 @@ struct LetterboxdSocialView: View {
     }
 }
 
-private struct LetterboxdModePickerStyle: ViewModifier {
-    let useMenu: Bool
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if useMenu { content.pickerStyle(.menu) }
-        else { content.pickerStyle(.segmented) }
-    }
-}
-
-private struct LetterboxdMemberManager: View {
-    let store: LetterboxdSocialStore
+struct LetterboxdIntegrationSettings: View {
+    var router: AppRouter? = nil
+    var showsBrowse = true
+    var showsDone = false
+    @State private var store = LetterboxdSocialStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var username = ""
     @State private var inputError: String?
+    @State private var own = ""
+    @State private var ownError: String?
 
     var body: some View {
-        NavigationStack {
-            Form {
+        Form {
                 Section {
-                    TextField("Letterboxd username", text: $username)
+                    Toggle("Enable Social", isOn: Binding(get: { store.settings.enabled },
+                        set: { value in store.update { $0.enabled = value } }))
+                    if showsBrowse && store.settings.enabled {
+                        NavigationLink("Open Social") { LetterboxdSocialView(router: router) }
+                    }
+                    LetterboxdBrandLink()
+                } header: {
+                    Text("Public RSS")
+                } footer: {
+                    Text("Kyro reads recent public activity directly from Letterboxd. This does not sign you in, sync Following, or access private activity. Authenticated account connections are not available. These settings are local to this build and Kyro profile, or to guest mode.")
+                }
+                if store.scope != .guest && !store.scope.isTransient && KyroUnifiedNavigation.isActive {
+                    Section {
+                        Picker("Sidebar Placement", selection: Binding(get: { store.settings.sidebarPlacement },
+                            set: { value in store.update { $0.sidebarPlacement = value } })) {
+                            ForEach(LetterboxdSettings.SidebarPlacement.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        Picker("Tab Bar Placement", selection: Binding(get: { store.settings.tabSlot },
+                            set: { value in store.update { $0.tabSlot = value } })) {
+                            Text("Not Pinned").tag(nil as Int?)
+                            ForEach(1...KyroPrimaryTabs.limit, id: \.self) { slot in
+                                Text("Position \(slot + 1)").tag(Optional(slot))
+                            }
+                        }
+                    } header: {
+                        Text("Navigation")
+                    } footer: {
+                        Text("Home stays first. When the bar is full, Social temporarily takes the selected position; the previous tab is restored when you unpin or disable Social. With fewer tabs, Social uses the nearest available position.")
+                    }
+                    .disabled(!store.settings.enabled)
+                }
+                Section("My Public Activity") {
+                    TextField("Your username or profile URL", text: $own)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit(saveOwn)
+                    Button("Save My Username", action: saveOwn)
+                    if store.settings.ownUsername != nil {
+                        Button("Clear My Username", role: .destructive) { own = ""; saveOwn() }
+                    }
+                    if let ownError { Text(ownError).font(.footnote).foregroundStyle(.red) }
+                }
+                Section {
+                    TextField("Usernames or profile URLs", text: $username, axis: .vertical)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
                         .onSubmit(add)
-                    Button("Add Member", systemImage: "person.badge.plus", action: add)
+                    Button("Add Members", systemImage: "person.badge.plus", action: add)
                         .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if let inputError { Text(inputError).font(.footnote).foregroundStyle(.red) }
                 } footer: {
-                    Text("Select up to 24 public members by username. Kyro doesn’t sign in to Letterboxd or sync your Following list.")
+                    Text("Paste multiple usernames or public profile URLs separated by spaces, commas, or new lines. The limit is 24, including your own username.")
                 }
                 Section("Selected Members") {
-                    if store.members.isEmpty { Text("No members added").foregroundStyle(.secondary) }
-                    ForEach(store.members, id: \.self) { name in
+                    if store.settings.members.isEmpty { Text("No members added").foregroundStyle(.secondary) }
+                    ForEach(store.settings.members, id: \.self) { name in
                         LabeledContent {
                             Button("Remove @\(name)", systemImage: "minus.circle", role: .destructive) {
                                 store.remove(name)
@@ -214,10 +268,18 @@ private struct LetterboxdMemberManager: View {
                         }
                     }
                 }
-            }
-            .navigationTitle("Selected Members")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .disabled(store.scope.isTransient)
+        .navigationTitle("Letterboxd")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showsDone { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .onChange(of: store.scope, initial: true) { _, _ in
+            own = store.settings.ownUsername ?? ""
+            username = ""
+            inputError = nil
+            ownError = nil
         }
     }
 
@@ -225,15 +287,21 @@ private struct LetterboxdMemberManager: View {
         inputError = store.add(username)
         if inputError == nil { username = "" }
     }
+
+    private func saveOwn() {
+        ownError = store.setOwnUsername(own)
+        if ownError == nil { own = store.settings.ownUsername ?? "" }
+    }
 }
 
 private struct LetterboxdActivityCard: View {
     let entry: LetterboxdActivity
     let summary: LetterboxdFilmSummary?
+    let fallbackPoster: URL?
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            LetterboxdPoster(url: entry.poster, width: 66)
+            LetterboxdPoster(url: entry.poster, fallback: fallbackPoster, width: 66)
             VStack(alignment: .leading, spacing: 6) {
                 Text(entry.title).font(.headline)
                 if let year = entry.year { Text(String(year)).font(.caption).foregroundStyle(.secondary) }
@@ -246,9 +314,17 @@ private struct LetterboxdActivityCard: View {
                     }
                 } else {
                     LetterboxdEntryByline(entry: entry)
-                    if entry.review != nil {
-                        Label("Written review", systemImage: "text.quote")
-                            .font(.caption).foregroundStyle(.secondary)
+                    if let review = entry.review {
+                        if entry.containsSpoilers {
+                            Label("Review contains spoilers", systemImage: "eye.slash")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            Text(verbatim: review)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.siloOnSurface)
+                                .lineLimit(4)
+                                .padding(.top, 3)
+                        }
                     }
                 }
             }
@@ -269,7 +345,10 @@ private struct LetterboxdEntryByline: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(entry.displayName).font(.subheadline.weight(.medium))
+            HStack(spacing: 7) {
+                LetterboxdMemberAvatar(entry: entry)
+                Text(entry.displayName).font(.subheadline.weight(.medium))
+            }
             if let rating = entry.rating {
                 let halves = Int((rating * 2).rounded())
                 HStack(spacing: 3) {
@@ -299,11 +378,13 @@ private struct LetterboxdEntryByline: View {
 
 private struct LetterboxdEntryDestination: View {
     let entryID: String
+    let scope: LetterboxdScope
     let router: AppRouter?
     @State private var store = LetterboxdSocialStore.shared
 
     var body: some View {
-        if let entry = store.activity.first(where: { $0.id == entryID }) {
+        if scope == store.scope, store.settings.enabled,
+           let entry = store.activity.first(where: { $0.id == entryID }) {
             LetterboxdEntryView(entry: entry, router: router)
         } else if store.isRefreshing {
             ProgressView("Refreshing Letterboxd…")
@@ -320,6 +401,7 @@ private struct LetterboxdEntryView: View {
     @State private var store = LetterboxdSocialStore.shared
     @State private var movie: RequestMediaDetail?
     @State private var libraryContentID: String?
+    @State private var libraryPoster: String?
     @State private var isLookingUp = false
     @State private var lookupFailed = false
     @State private var showsReview = false
@@ -328,7 +410,9 @@ private struct LetterboxdEntryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .center, spacing: 18) {
-                    LetterboxdPoster(url: entry.poster, width: 102)
+                    LetterboxdPoster(url: entry.poster, fallback: store.posterFallbacks[entry.filmKey],
+                                     serverArtwork: libraryPoster ?? RequestImageURL.build(movie?.posterPath, size: .poster),
+                                     width: 102)
                     VStack(alignment: .leading, spacing: 8) {
                         Text(entry.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
                         if let year = entry.year { Text(String(year)).foregroundStyle(.secondary) }
@@ -336,12 +420,19 @@ private struct LetterboxdEntryView: View {
                     }
                 }
                 if let review = entry.review, store.members.contains(entry.member) {
-                    DisclosureGroup("Read Review", isExpanded: $showsReview) {
+                    DisclosureGroup(entry.containsSpoilers ? "Reveal Review with Spoilers" : "Read Review",
+                                    isExpanded: $showsReview) {
                         Text(verbatim: review).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                     }
                 }
                 Link(destination: entry.link) { Label("Original Entry", systemImage: "arrow.up.right.square") }
-                if let router, let id = entry.tmdbID { libraryAction(router: router, id: id) }
+                if let router, let id = entry.tmdbID {
+                    libraryAction(router: router, id: id)
+                } else {
+                    Label(router == nil ? "Connect to Silo to check availability" : "No verified film match",
+                          systemImage: "film")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if let overview = movie?.overview, !overview.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Overview").font(.headline)
@@ -356,16 +447,18 @@ private struct LetterboxdEntryView: View {
         .background(Color.siloBackground.ignoresSafeArea())
         .navigationTitle("Letterboxd")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: KyroSidebarNavigator.currentOwner) { await lookUp() }
+        .task(id: store.scope) { await lookUp() }
     }
 
     @ViewBuilder private func libraryAction(router: AppRouter, id: Int) -> some View {
         if isLookingUp {
             ProgressView("Checking Silo library…").font(.footnote)
         } else if let contentID = libraryContentID {
+            Label("In Your Library", systemImage: "checkmark.circle.fill")
+                .font(.footnote.weight(.semibold))
             Button {
                 router.navigate(to: .itemDetail(contentId: contentID))
-            } label: { Label("In Library · Open Movie", systemImage: "play.rectangle") }
+            } label: { Label("Open Movie to Play", systemImage: "play.rectangle") }
                 .buttonStyle(.borderedProminent)
         } else if movie?.availability == .missing && RequestsFeatureStore.shared.isEnabled {
             Button {
@@ -384,13 +477,14 @@ private struct LetterboxdEntryView: View {
     private func lookUp() async {
         movie = nil
         libraryContentID = nil
+        libraryPoster = nil
         lookupFailed = false
-        guard router != nil, let id = entry.tmdbID else { return }
+        guard router != nil, store.scope != .guest, let id = entry.tmdbID else { return }
         isLookingUp = true
         defer { isLookingUp = false }
-        let owner = KyroSidebarNavigator.currentOwner
+        let scope = store.scope
         let result = try? await SiloAPI.shared.requestsDetail(mediaType: .movie, tmdbId: id)
-        guard !Task.isCancelled, owner == KyroSidebarNavigator.currentOwner else { return }
+        guard !Task.isCancelled, scope == store.scope else { return }
         movie = result?.tmdbId == id && result?.mediaType == .movie ? result : nil
         if movie?.availability == .available, let contentID = movie?.libraryContentId {
             libraryContentID = contentID
@@ -404,11 +498,12 @@ private struct LetterboxdEntryView: View {
             candidate.type == "movie" && candidate.title.compare(entry.title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
         }
         for candidate in candidates.prefix(3) {
-            guard !Task.isCancelled, owner == KyroSidebarNavigator.currentOwner else { return }
+            guard !Task.isCancelled, scope == store.scope else { return }
             let detail = try? await SiloAPI.shared.itemDetail(contentId: candidate.contentId)
-            guard !Task.isCancelled, owner == KyroSidebarNavigator.currentOwner else { return }
+            guard !Task.isCancelled, scope == store.scope else { return }
             if detail?.tmdbId.flatMap(Int.init) == id {
                 libraryContentID = candidate.contentId
+                libraryPoster = detail?.posterUrl
                 return
             }
         }
@@ -418,6 +513,8 @@ private struct LetterboxdEntryView: View {
 
 private struct LetterboxdPoster: View {
     let url: URL?
+    var fallback: URL? = nil
+    var serverArtwork: String? = nil
     let width: CGFloat
     @State private var image: UIImage?
 
@@ -426,6 +523,9 @@ private struct LetterboxdPoster: View {
             RoundedRectangle(cornerRadius: 8).fill(.quaternary)
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
+            } else if let serverArtwork {
+                AsyncImageView(url: serverArtwork, targetSize: CGSize(width: width, height: width * 1.5),
+                               contentMode: .fill)
             } else {
                 Image(systemName: "film").foregroundStyle(.secondary)
             }
@@ -433,20 +533,71 @@ private struct LetterboxdPoster: View {
         .frame(width: width, height: width * 1.5)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .accessibilityHidden(true)
-        .task(id: url) {
+        .task(id: [url, fallback]) {
             image = nil
-            guard let url, let thumbnail = await Self.thumbnail(from: url), !Task.isCancelled else { return }
-            image = UIImage(cgImage: thumbnail)
+            let candidates = [url, fallback == url ? nil : fallback].compactMap { $0 }
+            for candidate in candidates {
+                if let thumbnail = await LetterboxdThumbnail.load(candidate, avatar: false), !Task.isCancelled {
+                    image = UIImage(cgImage: thumbnail)
+                    break
+                }
+            }
         }
     }
+}
 
-    private nonisolated static func thumbnail(from url: URL) async -> CGImage? {
-        guard let bytes = try? await LetterboxdFeed.posterData(url), !Task.isCancelled,
+private enum LetterboxdThumbnail {
+    static func load(_ url: URL, avatar: Bool) async -> CGImage? {
+        let bytes = try? await (avatar ? LetterboxdFeed.avatarData(url) : LetterboxdFeed.posterData(url))
+        guard let bytes, !Task.isCancelled,
               let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 480
+            kCGImageSourceThumbnailMaxPixelSize: avatar ? 96 : 480
         ] as CFDictionary)
+    }
+}
+
+private struct LetterboxdMemberAvatar: View {
+    let entry: LetterboxdActivity
+    @State private var image: UIImage?
+    @ScaledMetric(relativeTo: .caption) private var size = 24.0
+
+    var body: some View {
+        ZStack {
+            Circle().fill(.quaternary)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                let initials = entry.displayName.split(whereSeparator: { $0.isWhitespace || $0 == "_" })
+                    .prefix(2).compactMap(\.first)
+                Text(String(initials).uppercased()).font(.caption2.weight(.semibold))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+        .task(id: entry.avatar) {
+            image = nil
+            if let url = entry.avatar, let thumbnail = await LetterboxdThumbnail.load(url, avatar: true),
+               !Task.isCancelled {
+                image = UIImage(cgImage: thumbnail)
+            }
+        }
+    }
+}
+
+private struct LetterboxdBrandLink: View {
+    var body: some View {
+        Link(destination: URL(string: "https://letterboxd.com/")!) {
+            HStack(spacing: 8) {
+                Image("LetterboxdLinkDots").resizable().scaledToFit().frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
+                Text("Letterboxd").font(.headline)
+                Image(systemName: "arrow.up.right").font(.caption2).accessibilityHidden(true)
+            }
+        }
+        .accessibilityHint("Opens letterboxd.com")
     }
 }
 

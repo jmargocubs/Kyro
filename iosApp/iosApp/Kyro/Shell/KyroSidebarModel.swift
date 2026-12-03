@@ -23,6 +23,7 @@ enum KyroSidebarDestination: String, Codable, CaseIterable, Identifiable, Sendab
     case requests
     /// Build 164: Watch Party, when the feature is on (it was only in the header's avatar menu).
     case watchParty
+    case social
     case settings
 
     var id: String { rawValue }
@@ -37,6 +38,7 @@ enum KyroSidebarDestination: String, Codable, CaseIterable, Identifiable, Sendab
         case .sports: .sports
         case .radio: .radio
         case .podcasts: .podcasts
+        case .social: .social
         case .forYou: .forYou
         case .favorites: .favorites
         case .search, .downloads, .calendar, .requests, .watchParty, .settings: nil
@@ -72,7 +74,7 @@ enum KyroSidebarDestination: String, Codable, CaseIterable, Identifiable, Sendab
     var isRequired: Bool { self == .home || self == .settings }
 
     /// Shown only while the server or device offers it.
-    var isConditional: Bool { self == .downloads || self == .requests || self == .watchParty }
+    var isConditional: Bool { self == .downloads || self == .requests || self == .watchParty || self == .social }
 }
 
 /// Identity of a sidebar row: a fixed destination or a server library root (opaque key).

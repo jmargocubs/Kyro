@@ -25,6 +25,8 @@ struct KyroRootPageView: View {
             KyroRadioView(browsing: radioBrowsing())
         case .podcasts:
             KyroPodcastBrowser(isSecondaryDestination: false, browsing: podcastBrowsing())
+        case .social:
+            LetterboxdSocialView(router: nil)
         }
     }
 }

@@ -46,6 +46,23 @@ final class LetterboxdSocialTests: XCTestCase {
         XCTAssertEqual(try parse("").count, 0)
     }
 
+    func testAlternateCDNPosterAndExplicitAvatarSlot() throws {
+        let markup = #"<p><img alt='Poster' src='https://a.ltrbxd.com/resized/sm/upload/aa/bb/movie-0-600-0-900-crop.jpg?v=123'/></p><p>A review.</p>"#
+        let entry = try XCTUnwrap(parse(
+            "<image><url>https://a.ltrbxd.com/resized/avatar/test.jpg</url></image>" +
+            item(id: "alternate", day: 1, description: markup)
+        ).first)
+        XCTAssertEqual(entry.poster?.lastPathComponent, "movie-0-600-0-900-crop.jpg")
+        XCTAssertEqual(entry.avatar?.lastPathComponent, "test.jpg")
+        XCTAssertEqual(entry.review, "A review.")
+        let ignoredAvatar = try XCTUnwrap(parse(
+            "<image><url>https://example.test/resized/avatar/test.jpg</url></image>" +
+            item(id: "ignored", day: 1, description: "<p>This review may contain spoilers. A review.</p>")
+        ).first)
+        XCTAssertNil(ignoredAvatar.avatar)
+        XCTAssertTrue(ignoredAvatar.containsSpoilers)
+    }
+
     func testRankingUsesDistinctMembersAndLatestRating() throws {
         let memberA = try parse(item(id: "new", day: 2, rating: "4.5") + item(id: "old", day: 1, rating: "1"))
         let memberB = try parse(item(id: "other", day: 1, rating: "3.5", tmdb: "")
@@ -61,26 +78,34 @@ final class LetterboxdSocialTests: XCTestCase {
         let suite = "LetterboxdSocialTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = LetterboxdSocialStore(defaults: defaults)
+        let first = LetterboxdScope(serverID: "one", accountID: "account", profileID: "viewer")
+        let second = LetterboxdScope(serverID: "one", accountID: "account", profileID: "other")
+        let third = LetterboxdScope(serverID: "two", accountID: "account", profileID: "viewer")
+        let fourth = LetterboxdScope(serverID: "one", accountID: "different", profileID: "viewer")
+        let store = LetterboxdSocialStore(defaults: defaults, scope: first, variant: "personal")
         XCTAssertTrue(store.members.isEmpty)
-        XCTAssertNil(store.add(" @Sample_Member "))
+        XCTAssertFalse(store.settings.enabled)
+        store.update { $0.enabled = true; $0.sidebarPlacement = .top; $0.tabSlot = 2 }
+        XCTAssertNil(store.add(" @Sample_Member,\nhttps://letterboxd.com/Another/?ref=share ; another "))
         XCTAssertNotNil(store.add("sample_member"))
-        XCTAssertNotNil(store.add("https://letterboxd.com/sample_member"))
-        XCTAssertNotNil(store.add("one/../two"))
-        XCTAssertEqual(LetterboxdSocialStore(defaults: defaults).members, ["sample_member"])
-        #if KYRO_PUBLIC_BUILD
-        let variant = "public"
-        #elseif KYRO_PERSONAL_BUILD
-        let variant = "personal"
-        #else
-        let variant = "development"
-        #endif
-        for key in ["public", "personal", "development"] {
-            let names = defaults.stringArray(forKey: "kyro.social.letterboxd.\(key).members")
-            XCTAssertEqual(names, key == variant ? ["sample_member"] : nil)
+        for invalid in ["one/../two", "https://letterboxd.com/sample_member/films/",
+                        "https://letterboxd.com.example.test/sample_member", "https://evil@letterboxd.com/sample_member",
+                        "https://letterboxd.com/%73ample_member", "http://letterboxd.com/sample_member"] {
+            XCTAssertNotNil(store.add("valid, \(invalid)"))
         }
+        XCTAssertNil(store.setOwnUsername("letterboxd.com/my_profile/"))
+        XCTAssertEqual(store.members, ["another", "my_profile", "sample_member"])
+        let saved = store.settings
+        for other in [second, third, fourth, .guest, .unavailable] {
+            store.selectScope(other)
+            XCTAssertEqual(store.settings, .init())
+        }
+        store.selectScope(first)
+        XCTAssertEqual(store.settings, saved)
+        XCTAssertEqual(LetterboxdSocialStore(defaults: defaults, scope: first, variant: "personal").settings, saved)
+        XCTAssertEqual(LetterboxdSocialStore(defaults: defaults, scope: first, variant: "public").settings, .init())
         store.remove("sample_member")
-        XCTAssertTrue(LetterboxdSocialStore(defaults: defaults).members.isEmpty)
+        XCTAssertEqual(store.members, ["another", "my_profile"])
     }
 
     @MainActor
@@ -91,6 +116,7 @@ final class LetterboxdSocialTests: XCTestCase {
             defer { defaults.removePersistentDomain(forName: suite) }
             let probe = LoadProbe()
             let store = LetterboxdSocialStore(defaults: defaults) { try await probe.fetch($0) }
+            store.update { $0.enabled = true }
             for index in 0..<count { XCTAssertNil(store.add("member_\(index)")) }
             if count == 24 { XCTAssertNotNil(store.add("one_more")) }
             let start = ContinuousClock.now
@@ -126,6 +152,7 @@ final class LetterboxdSocialTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let probe = LoadProbe()
         let store = LetterboxdSocialStore(defaults: defaults) { try await probe.fetch($0) }
+        store.update { $0.enabled = true }
         for name in ["healthy", "offline", "unavailable", "renamed"] { XCTAssertNil(store.add(name)) }
         await store.refresh()
         XCTAssertEqual(Set(store.activity.map(\.member)), ["healthy"])
@@ -150,6 +177,7 @@ final class LetterboxdSocialTests: XCTestCase {
             XCTFail("Backgrounding did not cancel the active feed")
             return []
         }
+        store.update { $0.enabled = true }
         XCTAssertNil(store.add("active_member"))
         let refresh = Task { await store.refresh() }
         var iterator = started.makeAsyncIterator()
@@ -160,6 +188,62 @@ final class LetterboxdSocialTests: XCTestCase {
         XCTAssertTrue(store.activity.isEmpty)
         XCTAssertTrue(store.issues.isEmpty)
         XCTAssertFalse(store.isRefreshing)
+    }
+
+    @MainActor
+    func testOldScopeCannotPublishAfterSwitchEvenIfProviderReturnsResults() async throws {
+        let suite = "LetterboxdSocialTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (release, resume) = AsyncStream<Void>.makeStream()
+        let oldEntries = try parse(item(id: "late", day: 1))
+        let probe = LoadProbe()
+        let store = LetterboxdSocialStore(defaults: defaults) { name in
+            guard name == "sample_member" else { return try await probe.fetch(name) }
+            signal.yield(())
+            for await _ in release { break }
+            return oldEntries
+        }
+        store.update { $0.enabled = true }
+        XCTAssertNil(store.add("sample_member"))
+        let oldRefresh = Task { await store.refresh() }
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
+        store.selectScope(.init(serverID: "server", profileID: "new"))
+        XCTAssertTrue(store.activity.isEmpty)
+        store.update { $0.enabled = true }
+        XCTAssertNil(store.add("new_member"))
+        await store.refresh()
+        resume.finish()
+        signal.finish()
+        await oldRefresh.value
+        XCTAssertEqual(Set(store.activity.map(\.member)), ["new_member"])
+        store.update { $0.enabled = false }
+        XCTAssertTrue(store.activity.isEmpty)
+        await store.refresh()
+        let stats = await probe.stats()
+        XCTAssertEqual(stats.calls, 1)
+    }
+
+    @MainActor
+    func testScopedSocialTabDoesNotRewriteOrdinaryTabs() throws {
+        let suite = "LetterboxdSocialTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let navigation = KyroGlobalNavigationStore(defaults: defaults)
+        let original = navigation.tabDestinations
+        navigation.updateSocialTab(slot: 3, enabled: true)
+        XCTAssertEqual(navigation.tabDestinations, [.home, .movies, .series, .social, .liveTV])
+        XCTAssertEqual(navigation.preferences.primaryTabs.all, original)
+        XCTAssertEqual(KyroGlobalNavigationStore(defaults: defaults).tabDestinations, original)
+        XCTAssertTrue(navigation.selectIfTab(.social))
+        navigation.updateSocialTab(slot: 3, enabled: false)
+        XCTAssertEqual(navigation.selectedDestination, .home)
+        XCTAssertEqual(navigation.tabDestinations, original)
+        XCTAssertEqual(KyroGlobalNavigationStore.placingSocial(at: 4, in: [.home, .movies]),
+                       [.home, .movies, .social])
+        XCTAssertEqual(KyroSidebarTarget.resolve(.destination(.social), tabs: original), .slot(.social))
     }
 
     private func parse(_ items: String, member: String = "sample_member") throws -> [LetterboxdActivity] {

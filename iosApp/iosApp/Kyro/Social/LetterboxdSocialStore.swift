@@ -1,58 +1,135 @@
 import Foundation
 import Observation
 
+struct LetterboxdScope: Equatable, Sendable {
+    var serverID: String? = nil
+    var accountID: String? = nil
+    var profileID: String? = nil
+    var isTransient = false
+
+    static let guest = Self()
+    static let unavailable = Self(isTransient: true)
+
+    var storageSuffix: String {
+        if self == .guest { return "guest" }
+        return [serverID, accountID, profileID].map { value in
+            value.map { Data($0.utf8).base64EncodedString() } ?? "-"
+        }.joined(separator: ".")
+    }
+}
+
+struct LetterboxdSettings: Codable, Equatable, Sendable {
+    var enabled = false
+    var members: [String] = []
+    var ownUsername: String?
+    var sidebarPlacement: SidebarPlacement = .bottom
+    var tabSlot: Int?
+
+    enum SidebarPlacement: String, Codable, CaseIterable {
+        case hidden = "Hidden", top = "After Home", bottom = "Before Settings"
+    }
+}
+
 @MainActor @Observable
 final class LetterboxdSocialStore {
     typealias FeedLoader = @Sendable (String) async throws -> [LetterboxdActivity]
     static let shared = LetterboxdSocialStore()
 
-    private nonisolated static var rosterKey: String {
+    nonisolated static var buildVariant: String {
         #if KYRO_PERSONAL_BUILD
-        "kyro.social.letterboxd.personal.members"
+        "personal"
         #elseif KYRO_PUBLIC_BUILD
-        "kyro.social.letterboxd.public.members"
+        "public"
         #else
-        "kyro.social.letterboxd.development.members"
+        "development"
         #endif
     }
 
-    private(set) var members: [String]
+    private(set) var scope: LetterboxdScope
+    private(set) var settings: LetterboxdSettings
+    var members: [String] { Array(Set(settings.members + [settings.ownUsername].compactMap { $0 })).sorted() }
     private(set) var activity: [LetterboxdActivity] = []
+    private(set) var posterFallbacks: [String: URL] = [:]
     private(set) var issues: [String: String] = [:]
     private(set) var isRefreshing = false
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let loader: FeedLoader
+    @ObservationIgnored private let variant: String
     @ObservationIgnored private var loadedRoster: [String]?
     @ObservationIgnored private var refreshRevision = 0
     @ObservationIgnored private var activeLoad: Task<[Result], Never>?
     private(set) var isBackgrounded = false
 
-    init(defaults: UserDefaults = .standard, loader: @escaping FeedLoader = { try await LetterboxdFeed.fetch($0) }) {
+    init(defaults: UserDefaults = .standard, scope: LetterboxdScope = .guest,
+         variant: String = LetterboxdSocialStore.buildVariant,
+         source: any LetterboxdActivitySource = LetterboxdRSSSource(), loader: FeedLoader? = nil) {
         self.defaults = defaults
-        self.loader = loader
-        members = Array(Set((defaults.stringArray(forKey: Self.rosterKey) ?? [])
-            .compactMap(LetterboxdFeed.username)).sorted().prefix(LetterboxdFeed.memberLimit))
+        self.scope = scope
+        self.variant = variant
+        self.loader = loader ?? { try await source.activity(for: $0) }
+        settings = Self.read(defaults, variant, scope)
+    }
+
+    private static func key(_ variant: String, _ scope: LetterboxdScope) -> String {
+        "kyro.social.letterboxd.\(variant).v2.\(scope.storageSuffix)"
+    }
+
+    private static func read(_ defaults: UserDefaults, _ variant: String, _ scope: LetterboxdScope) -> LetterboxdSettings {
+        guard !scope.isTransient else { return .init() }
+        return defaults.data(forKey: key(variant, scope))
+            .flatMap { try? JSONDecoder().decode(LetterboxdSettings.self, from: $0) } ?? .init()
+    }
+
+    func selectScope(_ scope: LetterboxdScope) {
+        guard self.scope != scope else { return }
+        clearSnapshot()
+        self.scope = scope
+        settings = Self.read(defaults, variant, scope)
+    }
+
+    func update(_ edit: (inout LetterboxdSettings) -> Void) {
+        guard !scope.isTransient else { return }
+        let oldMembers = members
+        edit(&settings)
+        if !settings.enabled { clearSnapshot() }
+        if oldMembers != members {
+            cancelRefresh()
+            let allowed = Set(members)
+            activity.removeAll { !allowed.contains($0.member) }
+            issues = issues.filter { allowed.contains($0.key) }
+            loadedRoster = nil
+            indexPosters()
+        }
+        if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: Self.key(variant, scope)) }
     }
 
     func add(_ input: String) -> String? {
-        guard let name = LetterboxdFeed.username(input) else {
-            return "Enter a Letterboxd username, not a profile URL."
+        let tokens = input.split { $0.isWhitespace || $0 == "," || $0 == ";" }
+        guard !tokens.isEmpty, tokens.allSatisfy({ LetterboxdFeed.profileName(String($0)) != nil }) else {
+            return "Use usernames or public Letterboxd profile URLs, separated by spaces, commas, or new lines."
         }
-        guard !members.contains(name) else { return "@\(name) is already selected." }
-        guard members.count < LetterboxdFeed.memberLimit else { return "You can select up to 24 members." }
-        members = (members + [name]).sorted()
-        save()
+        let names = Set(tokens.compactMap { LetterboxdFeed.profileName(String($0)) })
+        let roster = Set(settings.members).union(names)
+        guard roster != Set(settings.members) else { return "These members are already selected." }
+        guard roster.union([settings.ownUsername].compactMap { $0 }).count <= LetterboxdFeed.memberLimit else {
+            return "You can select up to 24 members, including your own username."
+        }
+        update { $0.members = roster.sorted() }
         return nil
     }
 
-    func remove(_ name: String) {
-        members.removeAll { $0 == name }
-        activity.removeAll { $0.member == name }
-        issues[name] = nil
-        save()
+    func setOwnUsername(_ input: String) -> String? {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = LetterboxdFeed.profileName(value)
+        guard value.isEmpty || name != nil else { return "Enter a username or public profile URL." }
+        guard Set(settings.members + [name].compactMap { $0 }).count <= LetterboxdFeed.memberLimit else {
+            return "Remove a selected member before adding your username."
+        }
+        update { $0.ownUsername = name }
+        return nil
     }
 
-    private func save() { defaults.set(members, forKey: Self.rosterKey) }
+    func remove(_ name: String) { update { $0.members.removeAll { $0 == name } } }
 
     func refreshIfNeeded() async {
         guard loadedRoster != members else { return }
@@ -62,40 +139,50 @@ final class LetterboxdSocialStore {
     func setBackgrounded(_ backgrounded: Bool) {
         isBackgrounded = backgrounded
         guard backgrounded else { return }
-        refreshRevision += 1
-        activeLoad?.cancel()
+        clearSnapshot()
+    }
+
+    private func clearSnapshot() {
+        cancelRefresh()
         activity.removeAll()
+        posterFallbacks.removeAll()
         issues.removeAll()
         loadedRoster = nil
     }
 
+    private func cancelRefresh() {
+        refreshRevision += 1
+        activeLoad?.cancel()
+        activeLoad = nil
+        isRefreshing = false
+    }
+
+    private func indexPosters() {
+        posterFallbacks = Dictionary(activity.compactMap { entry in
+            entry.poster.map { (entry.filmKey, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     func refresh() async {
-        // Roster changes discard superseded results. If one happens during a
-        // refresh, the running caller takes the new snapshot on completion.
-        guard !isBackgrounded, !isRefreshing else { return }
+        guard settings.enabled, !isBackgrounded, !isRefreshing else { return }
         isRefreshing = true
-        defer { isRefreshing = false }
-        repeat {
-            let snapshot = members
-            let revision = refreshRevision
-            let loader = self.loader
-            let load = Task { await Self.load(snapshot, loader: loader) }
-            activeLoad = load
-            let results = await withTaskCancellationHandler {
-                await load.value
-            } onCancel: {
-                load.cancel()
-            }
-            activeLoad = nil
-            guard !Task.isCancelled, !isBackgrounded else { return }
-            if snapshot != members || revision != refreshRevision { continue }
-            activity = LetterboxdActivity.timeline(results.flatMap(\.activity))
-            issues = Dictionary(uniqueKeysWithValues: results.compactMap { result in
-                result.issue.map { (result.member, $0) }
-            })
-            loadedRoster = snapshot
-            return
-        } while !Task.isCancelled
+        let snapshot = members
+        let revision = refreshRevision
+        let loader = self.loader
+        let load = Task { await Self.load(snapshot, loader: loader) }
+        activeLoad = load
+        let results = await load.value
+        // The shared snapshot can finish after the initiating view disappears,
+        // but never after disabling, backgrounding, or switching owners/rosters.
+        guard revision == refreshRevision else { return }
+        activeLoad = nil
+        isRefreshing = false
+        activity = LetterboxdActivity.timeline(results.flatMap(\.activity))
+        indexPosters()
+        issues = Dictionary(uniqueKeysWithValues: results.compactMap { result in
+            result.issue.map { (result.member, $0) }
+        })
+        loadedRoster = snapshot
     }
 
     private struct Result: Sendable {

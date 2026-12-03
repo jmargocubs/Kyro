@@ -15,6 +15,8 @@ struct LetterboxdActivity: Identifiable, Sendable {
     let review: String?
     let poster: URL?
     let link: URL
+    var avatar: URL? = nil
+    var containsSpoilers = false
 
     var filmKey: String { tmdbID.map { "tmdb:\($0)" } ?? "letterboxd:\(filmSlug)" }
 
@@ -59,6 +61,17 @@ enum LetterboxdFeedError: Error, Sendable {
     case unavailable, renamed(String), temporary, invalidFeed
 }
 
+/// Provider boundary: account authorization and credentials never belong to an activity view.
+protocol LetterboxdActivitySource: Sendable {
+    func activity(for member: String) async throws -> [LetterboxdActivity]
+}
+
+struct LetterboxdRSSSource: LetterboxdActivitySource {
+    func activity(for member: String) async throws -> [LetterboxdActivity] {
+        try await LetterboxdFeed.fetch(member)
+    }
+}
+
 enum LetterboxdFeed {
     static let memberLimit = 24
 
@@ -67,6 +80,17 @@ enum LetterboxdFeed {
         let handle = value.hasPrefix("@") ? String(value.dropFirst()) : value
         guard handle.range(of: #"\A[A-Za-z0-9_]{1,30}\z"#, options: .regularExpression) != nil else { return nil }
         return handle.lowercased()
+    }
+
+    static func profileName(_ input: String) -> String? {
+        if let name = username(input) { return name }
+        let raw = input.contains("://") ? input : "https://\(input)"
+        guard let url = safeURL(raw, host: "letterboxd.com") ?? safeURL(raw, host: "www.letterboxd.com"),
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.percentEncodedPath.range(of: #"\A/[A-Za-z0-9_]{1,30}/?\z"#,
+                                               options: .regularExpression) != nil,
+              let segment = url.path.split(separator: "/").first else { return nil }
+        return username(String(segment))
     }
 
     static func safeURL(_ raw: String, host: String) -> URL? {
@@ -118,6 +142,15 @@ enum LetterboxdFeed {
 
     static func posterData(_ url: URL) async throws -> Data {
         guard posterURL(url.absoluteString) != nil else { throw LetterboxdFeedError.invalidFeed }
+        return try await imageData(url)
+    }
+
+    static func avatarData(_ url: URL) async throws -> Data {
+        guard avatarURL(url.absoluteString) != nil else { throw LetterboxdFeedError.invalidFeed }
+        return try await imageData(url)
+    }
+
+    private static func imageData(_ url: URL) async throws -> Data {
         let (bytes, response) = try await session.bytes(from: url, delegate: NoRedirect())
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               ["image/jpeg", "image/png", "image/webp"].contains(response.mimeType ?? "") else {
@@ -128,7 +161,15 @@ enum LetterboxdFeed {
 
     fileprivate static func posterURL(_ raw: String) -> URL? {
         guard let url = safeURL(raw, host: "a.ltrbxd.com"),
-              url.path.hasPrefix("/resized/film-poster/"),
+              (url.path.hasPrefix("/resized/film-poster/") ||
+               (url.path.hasPrefix("/resized/sm/upload/") && url.path.contains("-crop."))),
+              ["jpg", "jpeg", "png", "webp"].contains(url.pathExtension.lowercased()) else { return nil }
+        return url
+    }
+
+    fileprivate static func avatarURL(_ raw: String) -> URL? {
+        guard let url = safeURL(raw, host: "a.ltrbxd.com"),
+              url.path.hasPrefix("/resized/avatar/"),
               ["jpg", "jpeg", "png", "webp"].contains(url.pathExtension.lowercased()) else { return nil }
         return url
     }
@@ -154,7 +195,12 @@ enum LetterboxdFeed {
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
         guard parser.parse(), delegate.isRSS else { throw LetterboxdFeedError.invalidFeed }
-        return LetterboxdActivity.timeline(delegate.entries)
+        let avatar = delegate.avatar
+        return LetterboxdActivity.timeline(delegate.entries.map {
+            var entry = $0
+            entry.avatar = avatar
+            return entry
+        })
     }
 }
 
@@ -169,6 +215,10 @@ private final class FeedParser: NSObject, XMLParserDelegate {
     let member: String
     var entries: [LetterboxdActivity] = []
     var isRSS = false
+    private var channelImage = ""
+    var avatar: URL? {
+        LetterboxdFeed.avatarURL(channelImage.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
     private var path: [String] = []
     private var fields: [String: String] = [:]
     private let published = DateFormatter()
@@ -200,6 +250,9 @@ private final class FeedParser: NSObject, XMLParserDelegate {
     }
 
     private func append(_ text: String) {
+        if path == ["rss", "channel", "image", "url"], channelImage.utf8.count < 4096 {
+            channelImage += text
+        }
         guard path.count == 4, path[0] == "rss", path[1] == "channel", path[2] == "item" else { return }
         let key = path[3]
         guard fields[key, default: ""].utf8.count < 64_000 else { return }
@@ -224,13 +277,12 @@ private final class FeedParser: NSObject, XMLParserDelegate {
         let rating = Double(value("letterboxd:memberRating")).flatMap { (0.5...5).contains($0) ? $0 : nil }
         let description = value("description")
         // Only the feed's leading poster slot may initiate a resource load.
-        let posterMarkup = description.range(of: #"(?is)\A<p>\s*<img\s+src="[^"]+"[^>]*>\s*</p>"#,
+        let posterMarkup = description.range(of: #"(?is)\A<p>\s*<img\s+[^>]*?\bsrc\s*=\s*["'][^"']+["'][^>]*>\s*</p>"#,
                                              options: .regularExpression)
         let poster = posterMarkup.flatMap { range -> URL? in
             let markup = String(description[range])
-            guard let start = markup.firstIndex(of: "\""),
-                  let end = markup[markup.index(after: start)...].firstIndex(of: "\"") else { return nil }
-            return LetterboxdFeed.posterURL(decodeEntities(String(markup[markup.index(after: start)..<end])))
+            guard let match = markup.firstMatch(of: #/(?i)\ssrc\s*=\s*["']([^"']+)["']/#) else { return nil }
+            return LetterboxdFeed.posterURL(decodeEntities(String(match.1)))
         }
         let review = guid.hasPrefix("letterboxd-review-") ? plainReview(description) : nil
         let name = value("dc:creator")
@@ -240,7 +292,9 @@ private final class FeedParser: NSObject, XMLParserDelegate {
             tmdbID: Int(value("tmdb:movieId")).flatMap { $0 > 0 ? $0 : nil }, filmSlug: String(parts[2]),
             published: date, watched: watched.date(from: value("letterboxd:watchedDate")),
             rewatched: value("letterboxd:rewatch").lowercased() == "yes",
-            rating: rating, review: review, poster: poster, link: link
+            rating: rating, review: review, poster: poster, link: link,
+            containsSpoilers: ["yes", "true"].contains(value("letterboxd:spoiler").lowercased())
+                || review?.lowercased().hasPrefix("this review may contain spoilers") == true
         )
     }
 

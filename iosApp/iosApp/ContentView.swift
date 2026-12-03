@@ -218,6 +218,9 @@ struct ContentView: View {
             #endif
         }
         #if os(iOS)
+        .onChange(of: letterboxdScope, initial: true) { _, scope in
+            LetterboxdSocialStore.shared.selectScope(scope)
+        }
         .onChange(of: isAuthenticatedAppVisible, initial: true) { _, _ in updateWidgetAuthorization() }
         .onChange(of: launchPreferences.behavior) { _, _ in updateWidgetAuthorization() }
         .onChange(of: scenePhase) { _, phase in
@@ -1473,6 +1476,15 @@ struct ContentView: View {
         )
     }
 
+    #if os(iOS)
+    private var letterboxdScope: LetterboxdScope {
+        guard router.authState == .authenticated else { return .guest }
+        guard let account = AccountScope.current, account.serverId == serverRegistry.activeServerId,
+              let profile = account.profileId, profile == serverRegistry.activeProfileId else { return .unavailable }
+        return .init(serverID: account.serverId, accountID: account.localAccountId, profileID: profile)
+    }
+    #endif
+
     private func canCompletePlayDeepLink(
         revision: UInt,
         identity: DeepLinkIdentity
@@ -2673,6 +2685,7 @@ enum KyroRootPage: Hashable {
     #if os(iOS)
     case radio
     case podcasts
+    case social
     #endif
 }
 
@@ -2729,6 +2742,8 @@ struct MainTabDestination: Identifiable, Equatable {
             .kyroRoot(.radio, choice: .radio)
         case .podcasts:
             .kyroRoot(.podcasts, choice: .podcasts)
+        case .social:
+            .init(id: .kyroRoot(.social), title: "Social", icon: "person.2", selectedIcon: "person.2.fill")
         case .liveTV:
             .init(id: .liveTV, title: "Live TV", icon: "dot.radiowaves.left.and.right",
                   selectedIcon: "dot.radiowaves.left.and.right")
@@ -2769,6 +2784,7 @@ func kyroUnpinnedRoute(for destination: KyroGlobalDestination) -> Route? {
     case .sports: .secondaryDestination(.sports)
     case .radio: .secondaryDestination(.radio)
     case .podcasts: .secondaryDestination(.podcasts)
+    case .social: .letterboxdSocial
     case .forYou: .secondaryDestination(.app(.recommendations))
     case .favorites: .favorites
     }
@@ -2784,6 +2800,7 @@ func kyroGlobalDestination(for id: MainTabDestinationID) -> KyroGlobalDestinatio
     case .kyroRoot(.favorites): .favorites
     case .kyroRoot(.radio): .radio
     case .kyroRoot(.podcasts): .podcasts
+    case .kyroRoot(.social): .social
     case .liveTV: .liveTV
     default: nil
     }
@@ -3565,9 +3582,11 @@ struct MainTabView: View {
                 router.navigate(to: route)
             })
         }
-        items.append(KyroMoreMenuItem(id: "kyro-letterboxd-social", title: "Social", systemImage: "person.2") {
-            router.navigate(to: .letterboxdSocial)
-        })
+        if LetterboxdSocialStore.shared.settings.enabled && !kyroNavigation.tabDestinations.contains(.social) {
+            items.append(KyroMoreMenuItem(id: "kyro-letterboxd-social", title: "Social", systemImage: "person.2") {
+                KyroSidebarNavigator.shared.open(KyroGlobalDestination.social, router: router, navigation: kyroNavigation)
+            })
+        }
         return KyroMoreMenuContext(items: items)
     }
 #endif
@@ -3673,6 +3692,9 @@ struct MainTabView: View {
             .environment(\.kyroMoreMenu, moreMenuContext)
             #endif
             #if os(iOS)
+            .onChange(of: LetterboxdSocialStore.shared.settings, initial: true) { _, settings in
+                kyroNavigation.updateSocialTab(slot: settings.tabSlot, enabled: settings.enabled)
+            }
             .onChange(of: sidebarOwner) { _, _ in
                 KyroSidebarNavigator.shared.forgetSavedStacks()
                 kyroNavigation.closeOpenDestination()
@@ -3719,8 +3741,7 @@ struct MainTabView: View {
             guard let item = KyroSidebarNavigator.item(for: route), case .extra = item else { return nil }
             return KyroSidebarExtra(id: item, title: destination.title, systemImage: destination.icon, route: route)
         }
-        return libraries + [KyroSidebarExtra(id: .extra("letterboxdSocial"), title: "Social",
-                                              systemImage: "person.2", route: .letterboxdSocial)]
+        return libraries
     }
 
     /// Built once per opening of the sidebar (Build 164), never per frame of the swipe.
@@ -3741,15 +3762,24 @@ struct MainTabView: View {
                 action()
             }
         }
-        let snapshot = KyroSidebarSnapshot(
-            destinations: sidebar.preferences.visible { destination in
+        var destinations = sidebar.preferences.visible { destination in
                 switch destination {
+                case .social: false // Profile-scoped placement, not shared sidebar preferences.
                 case .downloads: DownloadManager.shared.downloadsEnabled
                 case .requests: RequestsFeatureStore.shared.isEnabled
                 case .watchParty: WatchPartyEntry.isAvailable
                 default: true
                 }
-            },
+        }
+        let social = LetterboxdSocialStore.shared.settings
+        if social.enabled && social.sidebarPlacement != .hidden {
+            let index = social.sidebarPlacement == .top
+                ? (destinations.firstIndex(of: .home).map { $0 + 1 } ?? 0)
+                : (destinations.firstIndex(of: .settings) ?? destinations.endIndex)
+            destinations.insert(.social, at: index)
+        }
+        let snapshot = KyroSidebarSnapshot(
+            destinations: destinations,
             extras: extras,
             current: navigator.current(router: router, navigation: kyroNavigation),
             profile: KyroSidebarProfile(name: profile?.name ?? "", avatarEmoji: profile?.avatarEmoji,
@@ -4197,7 +4227,11 @@ struct MainTabView: View {
             LiveTVView(service: .shared)
         case .kyroRoot(let page):
             #if os(iOS)
-            KyroRootPageView(page: page, radioBrowsing: radioBrowsing, podcastBrowsing: podcastBrowsing)
+            if page == .social {
+                LetterboxdSocialView(router: router)
+            } else {
+                KyroRootPageView(page: page, radioBrowsing: radioBrowsing, podcastBrowsing: podcastBrowsing)
+            }
             #else
             EmptyView()
             #endif
@@ -4266,7 +4300,7 @@ struct MainTabView: View {
         #if os(iOS)
         case .kyroRoot(.sports):
             return MainTabDestination.global(.sports)
-        case .kyroRoot(.favorites), .kyroRoot(.radio), .kyroRoot(.podcasts):
+        case .kyroRoot(.favorites), .kyroRoot(.radio), .kyroRoot(.podcasts), .kyroRoot(.social):
             return nil
         #else
         case .kyroRoot:
@@ -4335,6 +4369,7 @@ struct MainTabView: View {
         #if os(iOS)
         case .letterboxdSocial:
             LetterboxdSocialView(router: router)
+                .environment(\.kyroShellHeader, nil)
         #endif
         case .secondaryDestination(let id):
             secondaryDestinationContent(for: MainTabDestinationID(id))

@@ -81,6 +81,7 @@ struct KyroNavigationSettingsView: View {
                 ForEach(Array(items.enumerated()), id: \.element) { index, destination in
                     selectedRow(destination, at: index)
                 }
+                NavigationLink("Social Placement") { LetterboxdIntegrationSettings() }
             }
             Section {
                 ForEach(KyroGlobalDestination.moreDestinations(primary: store.tabDestinations)) { destination in

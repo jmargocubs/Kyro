@@ -439,7 +439,16 @@ struct KyroSidebarEditor: View {
         List {
             Section {
                 ForEach(store.preferences.order) { destination in
-                    row(destination)
+                    if destination == .social {
+                        NavigationLink {
+                            LetterboxdIntegrationSettings()
+                        } label: {
+                            Label("Social Placement", systemImage: destination.systemImage)
+                        }
+                        .moveDisabled(true)
+                    } else {
+                        row(destination)
+                    }
                 }
                 .onMove { store.preferences.move(fromOffsets: $0, toOffset: $1) }
             } footer: {

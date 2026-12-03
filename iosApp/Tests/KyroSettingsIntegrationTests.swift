@@ -181,6 +181,7 @@ final class KyroSettingsIntegrationTests: XCTestCase {
                 "Podcast Settings",
                 "Siri & Shortcuts",
                 "Account & Connections",
+                "Letterboxd",
                 "Backup & Restore",
                 "Downloads & Storage",
                 "Privacy",
@@ -189,11 +190,11 @@ final class KyroSettingsIntegrationTests: XCTestCase {
             ]
         )
         XCTAssertEqual(IOSSettingsOverviewGroup.allCases.map(\.rawValue),
-                       ["Appearance", "Media & Playback", "Live TV", "Sports", "Radio & Podcasts", "Account & Server", "Backup & Data", "Advanced"])
+                       ["Appearance", "Media & Playback", "Live TV", "Sports", "Radio & Podcasts", "Account & Server", "Integrations", "Backup & Data", "Advanced"])
         XCTAssertEqual(
             IOSSettingsOverviewCategory.allCases.map(\.group),
             [.appearance, .appearance, .appearance, .media, .liveTV, .sports, .audio, .audio, .audio,
-             .account, .data, .data, .advanced, .advanced, .advanced]
+             .account, .integrations, .data, .data, .advanced, .advanced, .advanced]
         )
         XCTAssertEqual(IOSSettingsOverviewCategory.visible(downloadsEnabled: true), IOSSettingsOverviewCategory.allCases)
     }
@@ -203,7 +204,7 @@ final class KyroSettingsIntegrationTests: XCTestCase {
             "Interface", "Navigation", "Subtitles", "Quality", "Live TV", "EPG",
             "Diagnostics", "Playback Health", "Experimental", "Downloads", "Server",
             "Appearance & Navigation", "Account & Connections", "Privacy & Support",
-            "Debug", "Audiobooks", "Watch Party", "About", "Replay Introduction",
+            "Debug", "Audiobooks", "Watch Party", "About", "Replay Introduction", "Letterboxd", "Public RSS",
         ]
 
         for query in queries {
@@ -228,6 +229,7 @@ final class KyroSettingsIntegrationTests: XCTestCase {
                 "Podcast Settings",
                 "Siri & Shortcuts",
                 "Account & Connections",
+                "Letterboxd",
                 "Backup & Restore",
                 "Privacy",
                 "Advanced & Diagnostics",
