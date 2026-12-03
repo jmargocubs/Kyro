@@ -30,6 +30,7 @@ def unsigned(path):
 host = info(app)
 require(host.get("CFBundleIdentifier") == bundle, "host bundle ID")
 require(host.get("CFBundleDisplayName") == "Kyro Labs", "display name")
+require(host.get("KyroInstallationClass") == "Labs", "host installation class")
 require(host.get("CFBundleVersion") == build and host.get("CFBundleShortVersionString") == f"1.0.{build}", "version")
 require(host.get("MinimumOSVersion") == "18.0", "minimum iOS")
 require(host.get("KyroBuildVariant") == "Public" and "NorthsideTelemetryOrigin" not in host, "Public variant only")
@@ -47,6 +48,7 @@ for path in (app / "PlugIns").glob("*.appex"):
     identifier = config.get("CFBundleIdentifier")
     require(identifier not in extensions, "duplicate extension ID")
     require(not config.get("CFBundleURLTypes"), f"extension URL schemes: {path.name}")
+    require(config.get("KyroInstallationClass") == "Labs", f"installation class: {path.name}")
     require(config.get("CFBundleVersion") == build, f"extension build: {path.name}")
     unsigned(path)
     extensions[identifier] = config

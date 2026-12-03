@@ -1,12 +1,13 @@
 import Foundation
 
-/// The installed bundle is the authority, including in each Labs extension.
+/// Preserve the Labs namespace if a sideload signer remaps the bundle ID.
 enum KyroInstallationIdentity {
     static let labsBundle = "com.cubbiestream.kyro.labs"
     static func isLabsBundle(_ identifier: String?) -> Bool {
         identifier == labsBundle || identifier?.hasPrefix(labsBundle + ".") == true
     }
-    static let isLabs = isLabsBundle(Bundle.main.bundleIdentifier)
+    static let isLabs = (Bundle.main.object(forInfoDictionaryKey: "KyroInstallationClass") as? String) == "Labs"
+        || isLabsBundle(Bundle.main.bundleIdentifier)
     static let keychainService = isLabs ? "com.cubbiestream.kyrolabs" : "com.cubbiestream.kyro"
     static let appGroup = "group." + keychainService
     static let keychainSuffix = keychainService + ".shared"

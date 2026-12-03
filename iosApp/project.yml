@@ -31,6 +31,7 @@ settings:
   base:
     SWIFT_VERSION: "5"
     KYRO_IOS_DISPLAY_NAME: Kyro X
+    KYRO_IOS_INSTALLATION_CLASS: Stable
     KYRO_IOS_URL_SCHEME: kyro
     KYRO_IOS_APP_GROUP: group.com.cubbiestream.kyro
     KYRO_IOS_KEYCHAIN_SUFFIX: com.cubbiestream.kyro.shared

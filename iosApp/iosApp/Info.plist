@@ -16,6 +16,8 @@
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>$(KYRO_IOS_DISPLAY_NAME)</string>
+	<key>KyroInstallationClass</key>
+	<string>$(KYRO_IOS_INSTALLATION_CLASS)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconName</key>

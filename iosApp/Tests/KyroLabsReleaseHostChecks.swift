@@ -4,8 +4,10 @@ import Foundation
 @main
 enum KyroLabsReleaseHostChecks {
     static func main() {
-        let labs = CommandLine.arguments.dropFirst().first == "labs"
-        let expectedBundle = labs ? "com.cubbiestream.kyro.labs" : "com.cubbiestream.kyro"
+        let variant = CommandLine.arguments.dropFirst().first
+        let labs = variant == "labs" || variant == "remapped"
+        let expectedBundle = variant == "remapped" ? "test.signer.remapped"
+            : (labs ? "com.cubbiestream.kyro.labs" : "com.cubbiestream.kyro")
         let expectedNamespace = labs ? "com.cubbiestream.kyrolabs" : "com.cubbiestream.kyro"
         precondition(Bundle.main.bundleIdentifier == expectedBundle)
         precondition(KyroInstallationIdentity.isLabs == labs)
@@ -25,7 +27,7 @@ enum KyroLabsReleaseHostChecks {
         } else {
             precondition(KyroWidgetContainer.candidateGroups(profile: [stableGroup], signature: [stableGroup]) == [stableGroup])
         }
-        print("PASS: \(labs ? "Labs" : "stable") runtime identity, URL handling and widget container selection")
+        print("PASS: \(variant ?? "unknown") runtime identity, URL handling and widget container selection")
     }
 }
 #endif

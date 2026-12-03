@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>SiloKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)$(KYRO_IOS_KEYCHAIN_SUFFIX)</string>
+	<key>KyroInstallationClass</key>
+	<string>$(KYRO_IOS_INSTALLATION_CLASS)</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

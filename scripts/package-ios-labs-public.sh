@@ -42,7 +42,7 @@ xcodebuild archive -project iosApp/Silo.xcodeproj -scheme 'Kyro X Public' -confi
   SILO_IOS_BUNDLE_ID="$bundle" KYRO_WIDGET_BUNDLE_ID="$bundle.Widgets" \
   SILO_NOTIFICATION_SERVICE_BUNDLE_ID="$bundle.NotificationService" \
   SILO_DOWNLOADS_ACTIVITY_BUNDLE_ID="$bundle.DownloadsActivity" \
-  KYRO_IOS_DISPLAY_NAME='Kyro Labs' KYRO_IOS_URL_SCHEME=kyrolabs \
+  KYRO_IOS_DISPLAY_NAME='Kyro Labs' KYRO_IOS_INSTALLATION_CLASS=Labs KYRO_IOS_URL_SCHEME=kyrolabs \
   KYRO_IOS_APP_GROUP="group.$namespace" KYRO_IOS_KEYCHAIN_SUFFIX="$namespace.shared" \
   KYRO_IOS_TASK_PREFIX="$namespace" INFOPLIST_PREPROCESSOR_DEFINITIONS=KYRO_LABS_PLIST=1
 
