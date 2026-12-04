@@ -6,28 +6,28 @@ extension Color {
     /// Pure black background (#000000)
     #if os(tvOS)
     /// Kyro X cinematic near-black, shared by every television page.
-    static let siloBackground = Color(hex: "#0B0B0E")
+    static let siloBackground = Color(hex: "#0B0B0C")
     #else
     static let siloBackground = Color(hex: "#000000")
     #endif
 
     /// Barely-visible surface (#0A0A0A)
     #if os(tvOS)
-    static let siloSurface = Color(hex: "#131317")
+    static let siloSurface = Color(hex: "#141415")
     #else
     static let siloSurface = Color(hex: "#0A0A0A")
     #endif
 
     /// Surface variant for containers (#0E0F12)
     #if os(tvOS)
-    static let siloSurfaceVariant = Color(hex: "#1B1B20")
+    static let siloSurfaceVariant = Color(hex: "#1C1C1E")
     #else
     static let siloSurfaceVariant = Color(hex: "#0E0F12")
     #endif
 
     /// Surface for elevated containers like episode cards (#15171C)
     #if os(tvOS)
-    static let siloSurfaceElevated = Color(hex: "#2A2A31")
+    static let siloSurfaceElevated = Color(hex: "#29292B")
     #else
     static let siloSurfaceElevated = Color(hex: "#15171C")
     #endif

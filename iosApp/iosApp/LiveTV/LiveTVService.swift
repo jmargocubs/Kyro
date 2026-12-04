@@ -155,6 +155,9 @@ final class LiveTVService {
     @ObservationIgnored private var pictureInPictureMonitor: LiveTVPictureInPictureMonitor?
     #endif
 
+    /// Catch-up: what each channel can replay, and what this device has seen work.
+    @ObservationIgnored private(set) lazy var archive = LiveTVArchiveCenter(service: self)
+
     private static let providersKey = "liveTV.providers.v1"
     private static let favoritesKey = "liveTV.favorites.v1"
     private static let maximumPlaylistBytes = LiveTVCatalogLimits.maximumPlaylistBytes
@@ -213,7 +216,7 @@ final class LiveTVService {
     }
 
     var channels: [LiveTVChannel] {
-        guard let selectedProviderID, selectedProvider?.liveEnabled == true else { return [] }
+        guard let selectedProviderID else { return [] }
         return channelCatalogs[selectedProviderID] ?? []
     }
 
@@ -298,7 +301,6 @@ final class LiveTVService {
     /// catalog yet this session, or the last download is old. Explicit refreshes skip this check.
     func prepareSelectedProvider(now: Date = .now) async {
         guard let providerID = selectedProviderID else { return }
-        guard providers.first(where: { $0.id == providerID })?.liveEnabled == true else { return }
         await restoreCachedState(for: providerID)
         guard selectedProviderID == providerID, needsAutomaticRefresh(providerID, now: now) else { return }
         automaticRefreshAttempts[providerID] = now
@@ -315,9 +317,7 @@ final class LiveTVService {
     }
 
     @discardableResult
-    func saveConfiguration(name: String, playlistURL: String, xmltvURL: String?,
-                           selection: IPTVContentSelection = .legacyLiveOnly) throws -> UUID {
-        guard selection.isValid(for: .m3u) else { throw LiveTVError.invalidConfiguration }
+    func saveConfiguration(name: String, playlistURL: String, xmltvURL: String?) throws -> UUID {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanPlaylistURL = playlistURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanXMLTVURL = xmltvURL?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -330,13 +330,11 @@ final class LiveTVService {
             playlistURL: cleanPlaylistURL,
             xmltvURL: cleanXMLTVURL?.nilIfEmpty
         )
-        return try store(configuration, name: cleanName, kind: .m3u, selection: selection)
+        return try store(configuration, name: cleanName, kind: .m3u)
     }
 
     @discardableResult
-    func saveXtreamConfiguration(name: String, serverURL: String, username: String, password: String,
-                                  selection: IPTVContentSelection = .legacyLiveOnly) throws -> UUID {
-        guard selection.isValid(for: .xtream) else { throw LiveTVError.invalidConfiguration }
+    func saveXtreamConfiguration(name: String, serverURL: String, username: String, password: String) throws -> UUID {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanServer = serverURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let cleanUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -346,55 +344,17 @@ final class LiveTVService {
             playlistURL: nil, xmltvURL: nil, kind: .xtream,
             serverURL: cleanServer, username: cleanUsername, password: password
         )
-        return try store(configuration, name: cleanName, kind: .xtream, selection: selection)
+        return try store(configuration, name: cleanName, kind: .xtream)
     }
 
-    func setVODEnabled(_ enabled: Bool, for providerID: UUID) {
-        guard let index = providers.firstIndex(where: { $0.id == providerID && $0.kind == .xtream }) else { return }
-        _ = setContentSelection(.init(liveTV: providers[index].liveEnabled, movies: enabled, series: enabled),
-                                for: providerID)
-    }
-
-    func setVODEnabled(_ enabled: Bool, kind: String, for providerID: UUID) {
-        guard let index = providers.firstIndex(where: { $0.id == providerID && $0.kind == .xtream }) else { return }
-        var selection = providers[index].contentSelection
-        if kind == "movie" { selection.movies = enabled }
-        if kind == "series" { selection.series = enabled }
-        _ = setContentSelection(selection, for: providerID)
-    }
-
-    @discardableResult
-    func setContentSelection(_ selection: IPTVContentSelection, for providerID: UUID) -> Bool {
-        guard let index = providers.firstIndex(where: { $0.id == providerID }),
-              selection.isValid(for: providers[index].kind) else { return false }
-        providers[index].liveEnabled = selection.liveTV
-        providers[index].vodMoviesEnabled = selection.movies
-        providers[index].vodSeriesEnabled = selection.series
-        providers[index].vodEnabled = selection.movies || selection.series
-        persistProviders()
-        return true
-    }
-
-    func xtreamVODConfiguration(for providerID: UUID) -> LiveTVSourceConfiguration? {
-        guard providers.contains(where: { $0.id == providerID && $0.kind == .xtream && $0.vodEnabled }),
-              let source = loadSourceConfiguration(providerID: providerID), source.kind == .xtream else { return nil }
-        return source
-    }
-
-    private func store(_ configuration: LiveTVSourceConfiguration, name: String, kind: LiveTVProviderKind,
-                       selection: IPTVContentSelection) throws -> UUID {
+    private func store(_ configuration: LiveTVSourceConfiguration, name: String, kind: LiveTVProviderKind) throws -> UUID {
         let id = UUID()
         let encoded = try JSONEncoder().encode(configuration)
         guard let serialized = String(data: encoded, encoding: .utf8),
               secretStore.save(serialized, account: Self.secretAccount(id)) else {
             throw LiveTVError.keychainUnavailable
         }
-        var provider = LiveTVProvider(id: id, name: name, channelCount: 0, lastRefreshed: nil, kind: kind)
-        provider.liveEnabled = selection.liveTV
-        provider.vodMoviesEnabled = selection.movies
-        provider.vodSeriesEnabled = selection.series
-        provider.vodEnabled = selection.movies || selection.series
-        providers.append(provider)
+        providers.append(LiveTVProvider(id: id, name: name, channelCount: 0, lastRefreshed: nil, kind: kind))
         selectedProviderID = id
         scheduleHomePreviewRebuild()
         persistProviders()
@@ -458,6 +418,12 @@ final class LiveTVService {
     func deleteProviderFiles(_ id: UUID) async {
         await channelSnapshotStore.remove(providerID: id)
         await epg.remove(providerID: id)
+        #if os(tvOS)
+        // Older builds cached IPTV movies and series here. Nothing reads them any more.
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            try? FileManager.default.removeItem(at: caches.appendingPathComponent("IPTVVOD", isDirectory: true))
+        }
+        #endif
     }
 
     func refreshSelectedProvider() async {
@@ -465,24 +431,16 @@ final class LiveTVService {
         await refresh(providerID: selectedProviderID)
     }
 
-    /// A VOD-only setup deliberately publishes an empty Live TV result without requesting live
-    /// streams or EPG. The full-screen coordinator then starts only the selected VOD catalogs.
+    /// First-time setup of a provider that was just saved, shown full screen.
     func startSetup(providerID: UUID) async {
-        guard let provider = providers.first(where: { $0.id == providerID }),
-              importProgress?.isTerminal != false else { return }
-        if provider.liveEnabled {
-            await refresh(providerID: providerID, presentation: .onboarding)
-        } else {
-            importProgress = LiveTVImportProgress(providerID: providerID, providerName: provider.name,
-                stage: .ready, count: .init(processed: 0, total: nil, accepted: 0),
-                message: "Live TV was not selected.", presentation: .onboarding)
-        }
+        guard importProgress?.isTerminal != false else { return }
+        await refresh(providerID: providerID, presentation: .onboarding)
     }
 
     /// Whether a refresh of this provider's live channels can start right now.
     func canRefreshLive(providerID: UUID) -> Bool {
         playlistRefresh == nil && importProgress?.isTerminal != false
-            && providers.first(where: { $0.id == providerID })?.liveEnabled == true
+            && providers.contains { $0.id == providerID }
     }
 
     func cancelImport() {
@@ -496,13 +454,18 @@ final class LiveTVService {
         }
     }
 
+    /// Leaves first-time setup once the channels are usable; the guide finishes behind the page.
+    func continueSetupInBackground() {
+        guard importProgress?.stage == .guide || importProgress?.stage == .saving else { return }
+        importProgress?.presentation = .compact
+    }
+
     func clearFinishedImport() {
         if importProgress?.isTerminal == true { importProgress = nil }
     }
 
     func refresh(providerID: UUID, presentation: LiveTVImportPresentation = .compact) async {
         guard playlistRefresh == nil, importProgress?.isTerminal != false else { return }
-        guard providers.first(where: { $0.id == providerID })?.liveEnabled == true else { return }
         guard providers.contains(where: { $0.id == providerID }),
               let serialized = secretStore.read(account: Self.secretAccount(providerID)),
               let data = serialized.data(using: .utf8),
@@ -722,7 +685,7 @@ final class LiveTVService {
     }
 
     var categories: [String] {
-        guard let selectedProviderID, selectedProvider?.liveEnabled == true else { return [] }
+        guard let selectedProviderID else { return [] }
         return categoryCatalogs[selectedProviderID] ?? []
     }
 
@@ -733,7 +696,8 @@ final class LiveTVService {
         let authURL = try XtreamURLBuilder.apiURL(server: server, username: username, password: password)
         let authData = try await fetch(authURL, maximumBytes: 1024 * 1024)
         try Task.checkCancellation()
-        let outputFormats = try XtreamResponseParser.account(from: authData)
+        let account = try XtreamResponseParser.accountDetails(from: authData)
+        let outputFormats = account.outputFormats
 
         updateImportStage(.downloading, token: token)
         var categoryNames: [String: String] = [:]
@@ -803,7 +767,8 @@ final class LiveTVService {
                 channels.append(LiveTVChannel(id: "\(providerID.uuidString):\(digest)",
                     guideID: record.epgChannelID?.nilIfEmpty ?? String(streamID), name: name, streamURL: streamURL,
                     logoURL: record.streamIcon.flatMap(Self.webURL),
-                    category: record.categoryID.flatMap { categoryNames[$0] } ?? "Other", streamID: streamID))
+                    category: record.categoryID.flatMap { categoryNames[$0] } ?? "Other", streamID: streamID,
+                    archive: record.archiveSupport))
                 accepted += 1
             }
             let final = LiveTVImportCount(processed: processed, total: total, accepted: accepted,
@@ -819,6 +784,7 @@ final class LiveTVService {
         guard !parsed.channels.isEmpty else { throw LiveTVError.noChannels }
         if let providerIndex = providers.firstIndex(where: { $0.id == providerID }) {
             providers[providerIndex].allowedOutputFormats = outputFormats
+            providers[providerIndex].panelClock = account.panelClock
             persistProviders()
         }
         return parsed
@@ -990,6 +956,14 @@ final class LiveTVService {
     /// player request boundary rather than treating presentation as playback initialization.
     func playPresentedChannel(_ channel: LiveTVChannel) {
         let trace = pendingStartupTraces.removeValue(forKey: channel.id)
+        // Re-presenting the player over this channel's archive keeps the programme and its position.
+        if LiveTVArchiveContinuity.keepsArchive(presentedChannelID: channel.id,
+                                                activeChannelID: playerSession.activeChannelID,
+                                                activeArchive: playerSession.activeArchive,
+                                                state: playerSession.state) {
+            trace?.finish(.incomplete)
+            return
+        }
         playerSession.play(channel, startupTrace: trace)
     }
 
@@ -1637,6 +1611,8 @@ final class LiveTVService {
     }
 
     /// Whether the provider shows a full guide, not just Xtream short-guide listings.
+    func hasFullGuide(_ providerID: UUID) -> Bool { showsFullGuide(providerID) }
+
     private func showsFullGuide(_ providerID: UUID) -> Bool {
         guideIndexes[providerID].map { !$0.isShortGuideOnly } ?? false
     }
@@ -1817,3 +1793,38 @@ private extension Optional {
     }
 }
 #endif
+
+// MARK: - Archive access
+//
+// The only places that touch the provider account for catch-up. Every URL built here carries the
+// account's credentials, so none of them is logged, stored outside the session or shown.
+extension LiveTVService {
+    /// The provider's panel clock, from its last account refresh.
+    func panelClock(providerID: UUID) -> LiveTVPanelClock? {
+        providers.first { $0.id == providerID }?.panelClock
+    }
+
+    /// `get_simple_data_table` for one channel: its past and future listings with `has_archive`.
+    func fetchArchiveListingData(for channel: LiveTVChannel) async throws -> Data {
+        guard let streamID = channel.streamID,
+              let providerID = UUID(uuidString: String(channel.id.prefix(36))),
+              let source = loadSourceConfiguration(providerID: providerID), source.kind == .xtream,
+              let server = source.serverURL, let username = source.username, let password = source.password else {
+            throw LiveTVError.invalidConfiguration
+        }
+        let url = try XtreamURLBuilder.apiURL(server: server, username: username, password: password,
+                                             action: "get_simple_data_table", streamID: streamID)
+        return try await fetch(url, maximumBytes: 2 * 1024 * 1024)
+    }
+
+    /// The archive address for a request, in the panel's zone.
+    func archiveURL(for request: LiveTVArchiveRequest, providerID: UUID, zone: TimeZone,
+                    format: XtreamArchiveURLFormat) -> URL? {
+        guard let source = loadSourceConfiguration(providerID: providerID), source.kind == .xtream,
+              let server = source.serverURL, let username = source.username, let password = source.password else {
+            return nil
+        }
+        return try? XtreamArchiveURLBuilder.url(server: server, username: username, password: password,
+                                                request: request, zone: zone, format: format)
+    }
+}

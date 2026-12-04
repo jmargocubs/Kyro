@@ -40,7 +40,13 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
     func load(_ url: URL, route: LiveTVStreamRoute) async throws {
         // Live only, fast-zap joins. HLS takes the engine's live HLS route, whose ingest fallback
         // covers HEVC-in-TS carriage and refused mounts; everything else is read by the engine.
-        let options = LoadOptions(isLive: true, liveJoinProfile: .fastZap, nativeRemoteHLS: route == .hls)
+        var options = LoadOptions(isLive: true, liveJoinProfile: .fastZap, nativeRemoteHLS: route == .hls)
+        if case .archive(let duration) = route {
+            // Xtream archives answer every Range with a plausible 206 whose body is elsewhere
+            // (AetherEngine #346), so the source is declared sequential and its length stated;
+            // seeks land only inside what is held, and anything else is requested again.
+            options = LoadOptions(isLive: false, sequentialOrigin: true, declaredDurationSeconds: duration)
+        }
         do {
             _ = try await engine.load(url: url, options: options)
         } catch is CancellationError {
@@ -51,6 +57,25 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
     }
 
     func recoverLiveSource() -> Bool { engine.retryLiveSourceRecovery() }
+
+    var playbackPosition: Double? {
+        switch engine.playbackPhase {
+        case .idle, .loading, .error: nil
+        default: engine.clock.currentTime
+        }
+    }
+
+    /// The engine announces a refused seek synchronously, before `seek` returns, on its seek-event
+    /// stream; that is the only signal that a forward-only archive cannot reach the target.
+    func seek(to seconds: Double) async -> Bool {
+        var refused = false
+        let watcher = engine.seekEvents.sink { event in
+            if case .rejected = event.outcome, abs(event.target - seconds) < 1 { refused = true }
+        }
+        await engine.seek(to: seconds)
+        watcher.cancel()
+        return !refused
+    }
 
     func play() { engine.play() }
 
@@ -95,7 +120,11 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
         finishRuntimeDiagnostics(phase: "replaced")
         runtimeID = sessionID
         runtimeGeneration = generation
-        runtimeRoute = route == .hls ? "hls" : "transport_stream"
+        runtimeRoute = switch route {
+        case .hls: "hls"
+        case .transportStream: "transport_stream"
+        case .archive: "archive"
+        }
     }
 
     private func beginRuntimeDiagnostics() {

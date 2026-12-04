@@ -25,18 +25,15 @@ struct TVKyroAmbientBackdrop: View {
         ZStack {
             KyroTheme.background
 
-            RadialGradient(
-                colors: [Color(hex: "#1E1E26").opacity(0.9), .clear],
-                center: UnitPoint(x: 0.18, y: 0.08),
-                startRadius: 0,
-                endRadius: 820
-            )
+            // Neutral charcoal. A blue-tinted gray reads as washed-out purple on a television.
+            LinearGradient(colors: [Color(hex: "#1B1B1C"), Color(hex: "#0F0F10"), KyroTheme.background],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
 
             RadialGradient(
-                colors: [KyroTheme.accent.opacity(0.10), .clear],
-                center: UnitPoint(x: 0.92, y: 0.94),
+                colors: [KyroTheme.accent.opacity(0.07), .clear],
+                center: UnitPoint(x: 0.96, y: 1),
                 startRadius: 0,
-                endRadius: 700
+                endRadius: 620
             )
         }
         .ignoresSafeArea()

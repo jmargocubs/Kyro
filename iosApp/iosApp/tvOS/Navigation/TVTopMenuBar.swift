@@ -901,8 +901,8 @@ struct TVSkylinePanelChrome: ViewModifier {
                 shape.fill(
                     LinearGradient(
                         colors: [
-                            Color(hex: "#23252C").opacity(0.92),
-                            Color(hex: "#141519").opacity(0.95),
+                            Color(hex: "#242426").opacity(0.92),
+                            Color(hex: "#141415").opacity(0.95),
                         ],
                         startPoint: .top,
                         endPoint: .bottom

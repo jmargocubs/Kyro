@@ -65,7 +65,7 @@ enum TVKyroFocus {
     static let keylineWidth: CGFloat = 2
     static let selectedFill = KyroTheme.selectedFill
     /// Text and icons on a focused (white) control.
-    static let focusedInk = Color(hex: "#0B0B0E")
+    static let focusedInk = Color(hex: "#0B0B0C")
     static let duration: Double = 0.12
 
     enum Role: Equatable {

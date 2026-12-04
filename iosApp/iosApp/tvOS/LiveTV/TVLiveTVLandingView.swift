@@ -7,8 +7,7 @@ struct TVLiveTVLandingTarget: Hashable {
     let channelID: String
 }
 
-/// A shelf of real channels: the viewer's favorites, what they watched, and more from the
-/// categories they use.
+/// A shelf of real channels.
 struct TVLiveTVLandingRow: Identifiable, Equatable {
     let id: String
     let title: String
@@ -18,42 +17,91 @@ struct TVLiveTVLandingRow: Identifiable, Equatable {
     var firstTarget: TVLiveTVLandingTarget { TVLiveTVLandingTarget(rowID: id, channelID: channels[0].id) }
 
     static let channelLimit = 20
-    static let categoryLimit = 4
+    static let categoryLimit = 6
+    /// Channels checked against the guide per category, and categories checked beyond the viewer's own.
+    private static let candidateLimit = 40
+    private static let otherCategoryLimit = 40
+    /// A category the viewer never chose needs this many programs on now to earn a shelf.
+    private static let otherCategoryMinimum = 4
 
-    /// Categories come from the viewer's own channels first, then from the provider's order. One
-    /// pass over the catalog that stops as soon as every shelf is full, so a playlist of tens of
-    /// thousands of channels costs no more than a small one.
-    static func rows(favorites: [LiveTVChannel], recents: [LiveTVChannel],
-                     visible: [LiveTVChannel]) -> [TVLiveTVLandingRow] {
-        var wanted: [String] = []
-        for channel in recents + favorites where !wanted.contains(channel.category) {
-            wanted.append(channel.category)
-            if wanted.count == categoryLimit { break }
-        }
-        var shelves: [String: [LiveTVChannel]] = [:]
-        var full = 0
-        for channel in visible {
-            if !wanted.contains(channel.category) {
-                guard wanted.count < categoryLimit else { continue }
-                wanted.append(channel.category)
-            }
-            let count = shelves[channel.category, default: []].count
-            guard count < channelLimit else { continue }
-            shelves[channel.category, default: []].append(channel)
-            if count + 1 == channelLimit { full += 1 }
-            if full == categoryLimit { break }
-        }
+    /// Favorites, recent channels and live sports come first, then the viewer's own categories
+    /// (pinned, watched, favorited), then other categories with programs on now. Channels without
+    /// guide information go last in the viewer's own categories and never open a shelf of their
+    /// own; they stay in All Channels and Categories. `isAiring` is nil when no guide is loaded.
+    static func rows(favorites: [LiveTVChannel], recents: [LiveTVChannel], sports: [LiveTVChannel] = [],
+                     pinned: [String] = [], visible: [LiveTVChannel],
+                     isAiring: ((LiveTVChannel) -> Bool)?) -> [TVLiveTVLandingRow] {
         var rows: [TVLiveTVLandingRow] = []
-        if !favorites.isEmpty {
-            rows.append(.init(id: "favorites", title: "Favorites", channels: Array(favorites.prefix(channelLimit))))
+        func add(_ id: String, _ title: String, _ channels: some Sequence<LiveTVChannel>) {
+            let channels = Array(channels.prefix(channelLimit))
+            if !channels.isEmpty { rows.append(.init(id: id, title: title, channels: channels)) }
         }
-        if !recents.isEmpty {
-            rows.append(.init(id: "recent", title: "Watched Recently", channels: Array(recents.prefix(channelLimit))))
+        add("favorites", "Favorites", favorites)
+        add("recent", "Watched Recently", recents)
+        add("sports", "Live Sports", sports)
+
+        var candidates: [String: [LiveTVChannel]] = [:]
+        var order: [String] = []
+        for channel in visible {
+            let count = candidates[channel.category]?.count ?? 0
+            if count == 0 { order.append(channel.category) }
+            if count < candidateLimit { candidates[channel.category, default: []].append(channel) }
         }
-        return rows + wanted.compactMap { category in
-            guard let channels = shelves[category], !channels.isEmpty else { return nil }
-            return TVLiveTVLandingRow(id: "category.\(category)", title: category, channels: channels)
+        var chosen: [String] = []
+        for category in pinned + (recents + favorites).map(\.category)
+        where candidates[category] != nil && !chosen.contains(category) {
+            chosen.append(category)
         }
+        var shelves = 0
+        for category in chosen.prefix(categoryLimit) {
+            let all = candidates[category] ?? []
+            let airing = isAiring.map(all.filter) ?? all
+            let ids = Set(airing.map(\.id))
+            add("category.\(category)", category, airing + all.filter { !ids.contains($0.id) })
+            shelves += 1
+        }
+        for category in order.lazy.filter({ !chosen.contains($0) }).prefix(otherCategoryLimit) {
+            guard shelves < categoryLimit else { break }
+            let all = candidates[category] ?? []
+            let airing = isAiring.map(all.filter) ?? all
+            guard isAiring == nil || airing.count >= otherCategoryMinimum else { continue }
+            add("category.\(category)", category, airing)
+            shelves += 1
+        }
+        return rows
+    }
+}
+
+/// Everything the landing depends on, so its shelves are built off the main actor. A catalog of
+/// tens of thousands of channels is filtered once per change, never on a focus move.
+struct TVLiveTVLandingRequest: Sendable {
+    let favorites: [LiveTVChannel]
+    let recents: [LiveTVChannel]
+    /// The best channel for each live event, from the same matcher the Sports Hub uses.
+    let sportsChannelIDs: [String]
+    let pinned: [String]
+    let channels: [LiveTVChannel]
+    let hidden: TVLiveTVVisibilitySnapshot
+    let guide: EPGIndex?
+
+    func build(now: Date = .now) async -> [TVLiveTVLandingRow] {
+        await Task.detached(priority: .userInitiated) {
+            let policy = TVLiveTVVisibilityPolicy(snapshot: hidden, catalog: channels)
+            let visible = policy.visibleChannels(channels)
+            let wanted = Set(sportsChannelIDs)
+            let byID = Dictionary(visible.lazy.filter { wanted.contains($0.id) }.map { ($0.id, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+            let moment = DateInterval(start: now, duration: 1)
+            return TVLiveTVLandingRow.rows(
+                favorites: favorites.filter(policy.isVisible), recents: recents.filter(policy.isVisible),
+                sports: sportsChannelIDs.compactMap { byID[$0] }, pinned: pinned, visible: visible,
+                isAiring: guide.map { guide in
+                    { channel in
+                        guard let key = guide.channelKey(guideID: channel.guideID, name: channel.name) else { return false }
+                        return !guide.matchingPrograms(channelKey: key, overlapping: moment).isEmpty
+                    }
+                })
+        }.value
     }
 }
 
@@ -91,7 +139,7 @@ struct TVLiveTVChannelFace: View {
     var logoSize = CGSize(width: 200, height: 104)
 
     var body: some View {
-        LinearGradient(colors: [Color(hex: "#2A2A31"), Color(hex: "#17171B")],
+        LinearGradient(colors: [Color(hex: "#29292B"), Color(hex: "#161617")],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {

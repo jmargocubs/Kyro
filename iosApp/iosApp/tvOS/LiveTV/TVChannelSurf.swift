@@ -1,8 +1,9 @@
 #if os(tvOS)
 import Foundation
 
-/// Where the viewer is in the channel overlay: one channel row and one moment in time. Moving
-/// never tunes. Free of SwiftUI so its rules are unit-tested.
+/// Where the viewer is in the channel overlay: one channel row and one moment in time, which may
+/// lie in the past on a channel with catch-up. Moving never tunes or opens a replay. Free of
+/// SwiftUI so its rules are unit-tested.
 struct TVChannelSurf: Equatable {
     static let visibleRows = 5
     /// Hours of listings the overlay can reach.
@@ -33,6 +34,7 @@ struct TVChannelSurf: Equatable {
     /// The visible window starts on a half hour and slides only when the selection leaves it.
     var windowStart: Date {
         let base = Self.halfHour(before: openedAt)
+        if time < base { return Self.halfHour(before: time) }
         let overshoot = time.timeIntervalSince(base) - (Self.window - Self.slot)
         guard overshoot > 0 else { return base }
         return base.addingTimeInterval((overshoot / Self.slot).rounded(.up) * Self.slot)
@@ -49,20 +51,34 @@ struct TVChannelSurf: Equatable {
         time = openedAt
     }
 
-    /// Right goes to the start of the following programme.
+    /// Right goes to the following programme, and always passes through now on the way back from
+    /// the past.
     mutating func moveLater(in programs: [EPGProgram]) {
-        guard let next = programs.filter({ $0.start > time }).min(by: { $0.start < $1.start }),
-              next.start < openedAt.addingTimeInterval(Self.horizon) else { return }
-        time = next.start
+        let next = programs.filter { $0.start > time }.min { $0.start < $1.start }
+        if time < openedAt, next.map({ $0.end > openedAt }) ?? true {
+            time = openedAt
+        } else if let next, next.start < openedAt.addingTimeInterval(Self.horizon) {
+            time = next.start
+        }
     }
 
-    /// Left goes back one programme and stops at the one on now.
-    mutating func moveEarlier(in programs: [EPGProgram]) {
-        guard time > openedAt else { return }
+    /// Left goes back one programme. It stops at the one on now unless the channel can replay
+    /// earlier ones, and then at `earliest`, the oldest moment worth showing.
+    mutating func moveEarlier(in programs: [EPGProgram], earliest: Date? = nil) {
         let start = selected(in: programs)?.start ?? time
         let previous = programs.filter { $0.start < start }.max { $0.start < $1.start }
-        time = max(openedAt, previous?.start ?? openedAt)
+        guard let previous, previous.end <= openedAt else {
+            time = previous.map { max(openedAt, $0.start) } ?? min(time, openedAt)
+            return
+        }
+        if time > openedAt {
+            time = openedAt
+        } else if let earliest, previous.start >= earliest {
+            time = previous.start
+        }
     }
+
+    var isInPast: Bool { time < openedAt }
 
     func selected(in programs: [EPGProgram]) -> EPGProgram? {
         programs.first { $0.start <= time && time < $0.end }
@@ -90,14 +106,23 @@ enum TVLivePlayerLayer: Equatable {
 }
 
 enum TVLivePlayerAction: String, CaseIterable, Identifiable {
-    case retry, pause, resume, guide, favorite, unfavorite, options
+    case retry, pause, resume, skipBack, skipForward, returnToLive, startOver, earlier
+    case guide, favorite, unfavorite, options
     var id: String { rawValue }
+
+    static let skipBackSeconds: TimeInterval = 10
+    static let skipForwardSeconds: TimeInterval = 30
 
     var title: String {
         switch self {
         case .retry: "Try Again"
         case .pause: "Pause"
         case .resume: "Resume"
+        case .skipBack: "10 Seconds"
+        case .skipForward: "30 Seconds"
+        case .returnToLive: "Return to Live"
+        case .startOver: "Start Over"
+        case .earlier: "Earlier Programs"
         case .guide: "Channels"
         case .favorite: "Add to Favorites"
         case .unfavorite: "Remove Favorite"
@@ -110,6 +135,11 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         case .retry: "arrow.clockwise"
         case .pause: "pause.fill"
         case .resume: "play.fill"
+        case .skipBack: "gobackward.10"
+        case .skipForward: "goforward.30"
+        case .returnToLive: "dot.radiowaves.left.and.right"
+        case .startOver: "backward.end.fill"
+        case .earlier: "clock.arrow.circlepath"
         case .guide: "list.bullet"
         case .favorite: "star"
         case .unfavorite: "star.fill"
@@ -117,9 +147,11 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Only actions that work right now.
-    static func available(state: LiveTVPlaybackState, canRetry: Bool, isFavorite: Bool,
-                          hasOptions: Bool) -> [TVLivePlayerAction] {
+    /// Only actions that work right now. `isReplay` is whether the archive, not the live stream, is
+    /// on screen; `canStartOver` and `hasCatchUp` come from the channel's own provider.
+    static func available(state: LiveTVPlaybackState, canRetry: Bool, isFavorite: Bool, hasOptions: Bool,
+                          isReplay: Bool = false, canStartOver: Bool = false,
+                          hasCatchUp: Bool = false) -> [TVLivePlayerAction] {
         var actions: [TVLivePlayerAction] = []
         if state == .failed, canRetry { actions.append(.retry) }
         switch LiveTVTransportControl(state: state) {
@@ -127,10 +159,52 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         case .resume: actions.append(.resume)
         case nil: break
         }
+        if isReplay {
+            if hasOptions { actions += [.skipBack, .skipForward] }
+            actions.append(.returnToLive)
+        } else if canStartOver {
+            actions.append(.startOver)
+        }
+        if hasCatchUp { actions.append(.earlier) }
         actions.append(.guide)
-        actions.append(isFavorite ? .unfavorite : .favorite)
+        if !isReplay { actions.append(isFavorite ? .unfavorite : .favorite) }
         if hasOptions { actions.append(.options) }
         return actions
     }
+}
+
+/// What a channel can replay: whether it advertises catch-up Kyro can request, and how a listing
+/// stands against the provider's retention and the panel's own per-programme flags.
+struct TVReplayRules: Equatable {
+    let support: LiveTVArchiveSupport?
+    let panelZoneKnown: Bool
+    /// The panel's `has_archive` per programme start, once its listings are loaded.
+    var archived: [Int64: Bool] = [:]
+
+    /// Catch-up the viewer can actually use. An M3U playlist that only describes catch-up, a panel
+    /// without a known clock, or a channel without a stated window offers nothing.
+    var isOffered: Bool {
+        support?.isPlaybackImplemented == true && support?.retention != nil && panelZoneKnown
+    }
+
+    func earliest(now: Date) -> Date? {
+        guard isOffered, let retention = support?.retention else { return nil }
+        return now.addingTimeInterval(-retention)
+    }
+
+    func availability(_ program: EPGProgram, now: Date) -> LiveTVCatchupAvailability {
+        .evaluate(start: program.start, end: program.end, now: now, support: support,
+                  panelZoneKnown: panelZoneKnown, hasArchive: archived[Self.key(program.start)])
+    }
+
+    func entry(for program: EPGProgram, now: Date) -> LiveTVProgrammeTimeline.Entry {
+        LiveTVProgrammeTimeline.Entry(
+            id: program.id, title: program.title, subtitle: program.subtitle, summary: program.summary,
+            start: program.start, end: program.end,
+            phase: program.end <= now ? .past : (program.start <= now ? .current : .upcoming),
+            availability: availability(program, now: now))
+    }
+
+    static func key(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970.rounded()) }
 }
 #endif

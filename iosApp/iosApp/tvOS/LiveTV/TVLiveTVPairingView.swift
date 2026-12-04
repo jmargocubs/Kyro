@@ -9,8 +9,6 @@ struct TVLiveTVPairingView: View {
     @Bindable var service: LiveTVService
     let onStartWatching: () -> Void
     @State private var receiver: TVLiveTVPairingReceiver
-    @State private var choosingContent = false
-    @State private var contentSelection = IPTVContentSelection.legacyLiveOnly
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focus: Focus?
 
@@ -27,7 +25,7 @@ struct TVLiveTVPairingView: View {
             TVKyroAmbientBackdrop()
             if case .completed(let name) = receiver.status,
                let progress = service.importProgress, progress.providerName == name {
-                TVLiveTVImportView(progress: progress, service: service,
+                TVProviderSetupView(progress: progress, service: service,
                     onClose: { service.clearFinishedImport(); onStartWatching(); dismiss() },
                     onManage: { service.clearFinishedImport(); dismiss() })
             } else {
@@ -53,7 +51,7 @@ struct TVLiveTVPairingView: View {
         case .saving:
             message(title: "Saving provider…", detail: nil, symbol: "lock.shield", showsDone: false)
         case .completed(let name):
-            message(title: "Added \(name)", detail: "Preparing provider import…",
+            message(title: "Added \(name)", detail: "Getting your channels",
                     symbol: "checkmark.circle.fill", showsDone: false)
         case .failed(let failure):
             failureView(failure)
@@ -87,7 +85,8 @@ struct TVLiveTVPairingView: View {
             }
 
             VStack(alignment: .leading, spacing: 26) {
-                Text("Set up with phone").font(.system(size: 52, weight: .heavy))
+                TVKyroWordmarkView(width: 170)
+                Text("Set up with iPhone").font(.system(size: 56, weight: .bold))
                 VStack(alignment: .leading, spacing: 10) {
                     step("1", "Open Kyro on your iPhone and go to Live TV.")
                     step("2", "Choose a provider, then Send to Apple TV.")
@@ -97,7 +96,7 @@ struct TVLiveTVPairingView: View {
                     Text("Pairing code").font(.system(size: 23, weight: .bold)).foregroundStyle(Color.siloSecondaryText)
                     Text(receiver.displayCode)
                         .font(.system(size: 64, weight: .heavy))
-                        .foregroundStyle(KyroTheme.accentInk)
+                        .foregroundStyle(.white)
                         .accessibilityLabel("Pairing code \(receiver.displayCode.map(String.init).joined(separator: " "))")
                 }
                 Text(statusLine).font(.system(size: 26, weight: .semibold))
@@ -135,8 +134,9 @@ struct TVLiveTVPairingView: View {
 
     private func approval(summary: LiveTVPairingPayload.Summary, deviceName: String) -> some View {
         VStack(alignment: .leading, spacing: 38) {
-            Text(choosingContent ? "Choose Content" : "Add this provider?")
-                .font(.system(size: 64, weight: .heavy))
+            TVKyroWordmarkView(width: 190)
+            Text("Add this provider?")
+                .font(.system(size: 68, weight: .bold))
             VStack(alignment: .leading, spacing: 18) {
                 Text(summary.name).font(.system(size: 48, weight: .bold))
                 Text("\(summary.kind == .xtream ? "Xtream Codes" : "M3U playlist") · \(summary.host)")
@@ -145,36 +145,19 @@ struct TVLiveTVPairingView: View {
             }
             .padding(42)
             .frame(maxWidth: .infinity, minHeight: 210, alignment: .leading)
-            .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            if choosingContent {
-                TVIPTVContentSelectionView(selection: $contentSelection,
-                                           kind: summary.kind == .xtream ? .xtream : .m3u)
-            } else {
-                Text("Only allow this if you just sent it from your own iPhone. Credentials are saved in the Apple TV keychain.")
-                    .font(.system(size: 30, weight: .medium)).foregroundStyle(Color.siloOnSurface)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .background(Color.siloSurfaceVariant, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            Text("Only add it if you just sent it from your own iPhone. Sign-in details stay in this Apple TV’s keychain.")
+                .font(.system(size: 29)).foregroundStyle(KyroTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("Expires in \(Self.clock(receiver.remaining))")
-                .font(.system(size: 30, weight: .semibold).monospacedDigit()).foregroundStyle(Color.siloOnSurface)
-            HStack(spacing: 40) {
-                Button(choosingContent ? "Add Service" : "Allow") {
-                    if choosingContent {
-                        receiver.approve(selection: contentSelection)
-                    } else {
-                        contentSelection = .newProvider(for: summary.kind == .xtream ? .xtream : .m3u)
-                        choosingContent = true
-                    }
-                }
-                    .buttonStyle(TVKyroChipStyle(isSelected: true, fontSize: 32, minHeight: 88, horizontalPadding: 48))
+                .font(.system(size: 25).monospacedDigit()).foregroundStyle(KyroTheme.textSecondary)
+            HStack(spacing: 20) {
+                Button("Add Provider") { receiver.approve() }
+                    .buttonStyle(TVKyroActionStyle(isPrimary: true))
                     .focused($focus, equals: .allow)
                     .accessibilityIdentifier("liveTV.approval.allow")
-                    .disabled(choosingContent && !contentSelection.isValid(for: summary.kind == .xtream ? .xtream : .m3u))
-                if choosingContent {
-                    Button("Back") { choosingContent = false }
-                        .buttonStyle(TVKyroChipStyle())
-                }
                 Button("Decline") { receiver.decline() }
-                    .buttonStyle(TVKyroChipStyle(isDestructive: true, fontSize: 32, minHeight: 88, horizontalPadding: 48))
+                    .buttonStyle(TVKyroActionStyle())
                     .focused($focus, equals: .decline)
                     .accessibilityIdentifier("liveTV.approval.decline")
             }
@@ -193,7 +176,7 @@ struct TVLiveTVPairingView: View {
 
     private func message(title: String, detail: String?, symbol: String, showsDone: Bool, canRetry: Bool = false) -> some View {
         VStack(spacing: 24) {
-            Image(systemName: symbol).font(.system(size: 80)).foregroundStyle(KyroTheme.accentInk)
+            Image(systemName: symbol).font(.system(size: 80)).foregroundStyle(.white)
             Text(title).font(.system(size: 46, weight: .heavy))
             if let detail {
                 Text(detail).font(.system(size: 26)).foregroundStyle(Color.siloSecondaryText).multilineTextAlignment(.center)

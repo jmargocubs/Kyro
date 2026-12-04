@@ -2,20 +2,9 @@ import Foundation
 import CryptoKit
 import Observation
 
-struct IPTVContentSelection: Codable, Equatable, Sendable {
-    var liveTV: Bool
-    var movies: Bool
-    var series: Bool
-
-    static let legacyLiveOnly = Self(liveTV: true, movies: false, series: false)
-    static func newProvider(for kind: LiveTVProviderKind) -> Self {
-        kind == .xtream ? Self(liveTV: true, movies: true, series: true) : .legacyLiveOnly
-    }
-    func isValid(for kind: LiveTVProviderKind) -> Bool {
-        (liveTV || movies || series) && (kind == .xtream || (liveTV && !movies && !series))
-    }
-}
-
+/// A source of live channels. Older builds could also import an IPTV provider's movies and series;
+/// their `liveEnabled` and `vod…` keys are ignored, so a provider saved without Live TV becomes an
+/// ordinary Live TV provider and keeps its credentials.
 struct LiveTVProvider: Codable, Hashable, Identifiable, Sendable {
     let id: UUID
     var name: String
@@ -23,14 +12,12 @@ struct LiveTVProvider: Codable, Hashable, Identifiable, Sendable {
     var lastRefreshed: Date?
     var kind: LiveTVProviderKind = .m3u
     var allowedOutputFormats: [String] = []
-    var liveEnabled = true
-    var vodEnabled = false
-    var vodMoviesEnabled = false
-    var vodSeriesEnabled = false
     /// Nil means the provider predates persisted import completeness metadata.
     var catalogWasTruncated: Bool?
+    /// The panel's own clock, needed to address its archive. Refreshed with the account.
+    var panelClock: LiveTVPanelClock?
 
-    private enum CodingKeys: String, CodingKey { case id, name, channelCount, lastRefreshed, kind, allowedOutputFormats, catalogWasTruncated, liveEnabled, vodEnabled, vodMoviesEnabled, vodSeriesEnabled }
+    private enum CodingKeys: String, CodingKey { case id, name, channelCount, lastRefreshed, kind, allowedOutputFormats, catalogWasTruncated, panelClock }
 
     init(id: UUID, name: String, channelCount: Int, lastRefreshed: Date?, kind: LiveTVProviderKind = .m3u, allowedOutputFormats: [String] = [], catalogWasTruncated: Bool? = nil) {
         self.id = id
@@ -50,15 +37,8 @@ struct LiveTVProvider: Codable, Hashable, Identifiable, Sendable {
         lastRefreshed = try values.decodeIfPresent(Date.self, forKey: .lastRefreshed)
         kind = try values.decodeIfPresent(LiveTVProviderKind.self, forKey: .kind) ?? .m3u
         allowedOutputFormats = Self.normalizedOutputFormats((try? values.decode([String].self, forKey: .allowedOutputFormats)) ?? [])
-        liveEnabled = try values.decodeIfPresent(Bool.self, forKey: .liveEnabled) ?? true
-        vodEnabled = try values.decodeIfPresent(Bool.self, forKey: .vodEnabled) ?? false
-        vodMoviesEnabled = try values.decodeIfPresent(Bool.self, forKey: .vodMoviesEnabled) ?? vodEnabled
-        vodSeriesEnabled = try values.decodeIfPresent(Bool.self, forKey: .vodSeriesEnabled) ?? vodEnabled
         catalogWasTruncated = try values.decodeIfPresent(Bool.self, forKey: .catalogWasTruncated)
-    }
-
-    var contentSelection: IPTVContentSelection {
-        .init(liveTV: liveEnabled, movies: vodMoviesEnabled, series: vodSeriesEnabled)
+        panelClock = try? values.decodeIfPresent(LiveTVPanelClock.self, forKey: .panelClock)
     }
 
     static func normalizedOutputFormats(_ formats: [String]) -> [String] {
@@ -209,6 +189,9 @@ struct LiveTVChannel: Hashable, Identifiable, Sendable {
     let logoURL: URL?
     let category: String
     var streamID: Int? = nil
+    /// The provider's advertised catch-up, set at import. Nil for a channel restored from cache,
+    /// which is not playable until the playlist is downloaded again.
+    var archive: LiveTVArchiveSupport? = nil
 }
 
 /// The list blocks only when there are no channels to browse; refresh failures become banners
@@ -447,8 +430,32 @@ struct XtreamAccountResponse: Decodable, Sendable {
             allowedOutputFormats = try? c.decode([String].self, forKey: .allowedOutputFormats)
         }
     }
+    /// Build 165: the panel's clock. Every field is optional; panels omit or rename them.
+    struct ServerInfo: Decodable, Sendable {
+        let timezone: String?
+        let timestampNow: Int?
+        let timeNow: String?
+        enum CodingKeys: String, CodingKey { case timezone; case timestampNow = "timestamp_now"; case timeNow = "time_now" }
+        init(timezone: String?, timestampNow: Int?, timeNow: String?) {
+            self.timezone = timezone
+            self.timestampNow = timestampNow
+            self.timeNow = timeNow
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            timezone = try? c.decode(String.self, forKey: .timezone)
+            timestampNow = (try? c.decode(XtreamFlexibleInt.self, forKey: .timestampNow))?.value
+            timeNow = try? c.decode(String.self, forKey: .timeNow)
+        }
+    }
     let userInfo: UserInfo?
-    enum CodingKeys: String, CodingKey { case userInfo = "user_info" }
+    var serverInfo: ServerInfo?
+    enum CodingKeys: String, CodingKey { case userInfo = "user_info"; case serverInfo = "server_info" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        userInfo = try c.decodeIfPresent(UserInfo.self, forKey: .userInfo)
+        serverInfo = try? c.decode(ServerInfo.self, forKey: .serverInfo)
+    }
 }
 
 struct XtreamCategoryResponse: Decodable, Sendable {
@@ -464,10 +471,31 @@ struct XtreamLiveStreamResponse: Decodable, Sendable {
     let categoryID: String?
     let epgChannelID: String?
     let containerExtension: String?
+    /// Build 165: `tv_archive` (1 = archived) and `tv_archive_duration` (days). Panels send both
+    /// as numbers or numeric strings.
+    let tvArchive: Int?
+    let tvArchiveDuration: Int?
     enum CodingKeys: String, CodingKey {
         case streamID = "stream_id", name
         case streamIcon = "stream_icon", categoryID = "category_id"
         case epgChannelID = "epg_channel_id", containerExtension = "container_extension"
+        case tvArchive = "tv_archive", tvArchiveDuration = "tv_archive_duration"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        streamID = try c.decodeIfPresent(Int.self, forKey: .streamID)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        streamIcon = try c.decodeIfPresent(String.self, forKey: .streamIcon)
+        categoryID = try c.decodeIfPresent(String.self, forKey: .categoryID)
+        epgChannelID = try c.decodeIfPresent(String.self, forKey: .epgChannelID)
+        containerExtension = try c.decodeIfPresent(String.self, forKey: .containerExtension)
+        tvArchive = (try? c.decodeIfPresent(XtreamFlexibleInt.self, forKey: .tvArchive))?.value
+        tvArchiveDuration = (try? c.decodeIfPresent(XtreamFlexibleInt.self, forKey: .tvArchiveDuration))?.value
+    }
+
+    var archiveSupport: LiveTVArchiveSupport? {
+        .xtream(archive: tvArchive, durationDays: tvArchiveDuration)
     }
 }
 
@@ -515,14 +543,25 @@ enum XtreamURLBuilder {
 }
 
 enum XtreamResponseParser {
+    struct AccountDetails: Sendable {
+        let outputFormats: [String]
+        let panelClock: LiveTVPanelClock
+    }
+
     @discardableResult static func account(from data: Data, now: Date = .now) throws -> [String] {
+        try accountDetails(from: data, now: now).outputFormats
+    }
+
+    /// Build 165: the account check plus the panel clock from the same response.
+    static func accountDetails(from data: Data, now: Date = .now) throws -> AccountDetails {
         guard let response = try? JSONDecoder().decode(XtreamAccountResponse.self, from: data),
               let info = response.userInfo, let auth = info.auth else { throw LiveTVError.invalidXtreamResponse }
         guard auth == 1 else { throw LiveTVError.authenticationFailed }
         if let status = info.status?.lowercased(), status != "active" { throw LiveTVError.accountExpired }
         if let rawDate = info.expDate, let timestamp = TimeInterval(rawDate), timestamp > 0,
            Date(timeIntervalSince1970: timestamp) <= now { throw LiveTVError.accountExpired }
-        return LiveTVProvider.normalizedOutputFormats(info.allowedOutputFormats ?? [])
+        return AccountDetails(outputFormats: LiveTVProvider.normalizedOutputFormats(info.allowedOutputFormats ?? []),
+                              panelClock: LiveTVPanelClock(serverInfo: response.serverInfo, received: now))
     }
 
     static func categories(from data: Data) throws -> [XtreamCategoryResponse] {
@@ -616,6 +655,8 @@ enum LiveTVPlaybackState: Equatable, Sendable {
 
 /// The AetherEngine route a stream URL takes.
 enum LiveTVStreamRoute: Equatable, Sendable {
+    /// Catch-up or Start Over: not live, one sequential request of a stated length.
+    case archive(durationSeconds: Double)
     /// MPEG-TS or another container over one long-lived HTTP request, read by the engine itself.
     case transportStream
     /// An HLS playlist: the engine's live HLS route, with its live-ingest fallback.
@@ -652,10 +693,28 @@ protocol LiveTVEngineDriving: AnyObject {
     func load(_ url: URL, route: LiveTVStreamRoute) async throws
     /// The engine's in-place live source renewal. False means a full load is needed.
     func recoverLiveSource() -> Bool
+    /// Seconds into the loaded source, or nil before it has one.
+    var playbackPosition: Double? { get }
+    /// Seeks an archive. False when the target lies outside what the forward-only source holds;
+    /// the caller then requests the archive again from that point.
+    func seek(to seconds: Double) async -> Bool
     func play()
     func pause()
     /// Ends the session. Only a final stop, Live TV closing, may release the audio session.
     func stop(final: Bool, releaseAudioSession: Bool)
+}
+
+extension LiveTVEngineDriving {
+    var playbackPosition: Double? { nil }
+    func seek(to seconds: Double) async -> Bool { false }
+}
+
+/// What the controller tells its session about an archive request.
+enum LiveTVArchiveEvent: Equatable, Sendable {
+    /// The archive reached moving video: the request shape is verified for this provider.
+    case started(LiveTVArchiveRequest)
+    /// The archive played to its end.
+    case ended(LiveTVArchiveRequest)
 }
 
 /// What the playback controller asks of the session.
@@ -730,6 +789,8 @@ final class LiveTVPlaybackController {
     /// Privacy-safe failure token for diagnostics: an engine error kind and code, never a URL.
     private(set) var failureDetail: String?
     private(set) var activeChannelID: String?
+    /// The archive request being played, nil for the live stream.
+    private(set) var activeArchive: LiveTVArchiveRequest?
     var isPaused: Bool { state == .paused }
     var canRetry: Bool { state == .failed && activeURL != nil }
     /// Whether Live TV holds the shared audio session, for Silo's ownership registry.
@@ -741,6 +802,10 @@ final class LiveTVPlaybackController {
     }
 
     @ObservationIgnored weak var output: (any LiveTVPlaybackOutput)?
+    @ObservationIgnored var onArchiveEvent: ((LiveTVArchiveEvent) -> Void)?
+    /// An archive failed before its first frame. Returning true means the session started another
+    /// address for it.
+    @ObservationIgnored var onArchiveStartFailure: ((LiveTVArchiveRequest, LiveTVPlaybackFailure) -> Bool)?
     @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private(set) var activeURL: URL?
     @ObservationIgnored private(set) var hasStartedPlayback = false
@@ -772,14 +837,21 @@ final class LiveTVPlaybackController {
 
     /// Replaying the channel that is already active is a no-op, so a restarted SwiftUI task
     /// cannot throw away a healthy stream.
-    func play(channelID: String, url: URL) {
-        guard activeChannelID != channelID || !holdsAudio else { return }
-        start(channelID: channelID, url: url)
+    func play(channelID: String, url: URL, archive: LiveTVArchiveRequest? = nil) {
+        // The same channel live and from its archive are different streams.
+        guard activeChannelID != channelID || activeArchive != archive || !holdsAudio else { return }
+        start(channelID: channelID, url: url, archive: archive)
     }
 
     func retry() {
         guard state == .failed, let channelID = activeChannelID, let url = activeURL else { return }
-        start(channelID: channelID, url: url)
+        start(channelID: channelID, url: url, archive: activeArchive)
+    }
+
+    /// The same archive request at another address (the panel's other URL form).
+    func restartArchive(url: URL) {
+        guard let channelID = activeChannelID, let activeArchive else { return }
+        start(channelID: channelID, url: url, archive: activeArchive)
     }
 
     /// Shows a failure for a channel without loading it, keeping Retry available.
@@ -787,6 +859,7 @@ final class LiveTVPlaybackController {
         invalidateCurrentStream()
         output?.clear(final: false)
         activeChannelID = channelID
+        activeArchive = nil
         activeURL = url
         hasStartedPlayback = false
         state = .failed
@@ -809,7 +882,7 @@ final class LiveTVPlaybackController {
                 output?.resume()
             } else if let channelID = activeChannelID, let url = activeURL {
                 // Paused before the first frame, or the source died meanwhile: reconnect.
-                start(channelID: channelID, url: url)
+                start(channelID: channelID, url: url, archive: activeArchive)
             }
         case .failed:
             retry()
@@ -822,6 +895,7 @@ final class LiveTVPlaybackController {
         invalidateCurrentStream()
         output?.clear(final: true)
         activeChannelID = nil
+        activeArchive = nil
         activeURL = nil
         hasStartedPlayback = false
         systemPauseAwaitingResume = false
@@ -872,6 +946,7 @@ final class LiveTVPlaybackController {
                 interruptionMayResumeAutomatically = false
                 sourceLostWhilePaused = false
             }
+            if !hasStartedPlayback, let activeArchive { onArchiveEvent?(.started(activeArchive)) }
             hasStartedPlayback = true
             isRetuneInFlight = false
             cancelStartupTimer()
@@ -887,6 +962,11 @@ final class LiveTVPlaybackController {
             // Nothing in Live TV paused it: an interruption, a lost route, or the system.
             if state == .playing || state == .buffering { pauseForSystem() }
         case .ended:
+            // An archive that played to its end finished; it did not fail.
+            if let activeArchive, hasStartedPlayback {
+                onArchiveEvent?(.ended(activeArchive))
+                return
+            }
             fail(.streamEnded, detail: nil)
         case .failed(let failure, let detail):
             fail(failure, detail: detail)
@@ -944,9 +1024,10 @@ final class LiveTVPlaybackController {
 
     // MARK: Private
 
-    private func start(channelID: String, url: URL) {
+    private func start(channelID: String, url: URL, archive: LiveTVArchiveRequest? = nil) {
         invalidateCurrentStream()
         activeChannelID = channelID
+        activeArchive = archive
         activeURL = url
         errorMessage = nil
         failureDetail = nil
@@ -1018,6 +1099,7 @@ final class LiveTVPlaybackController {
 
     private func fail(_ failure: LiveTVPlaybackFailure, detail: String?) {
         KyroLifecycleJournal.record("livetv", "session_failed", "\(failure)")
+        if let activeArchive, !hasStartedPlayback, onArchiveStartFailure?(activeArchive, failure) == true { return }
         invalidateCurrentStream()
         output?.clear(final: false)
         state = .failed
@@ -1062,6 +1144,11 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
     var isPaused: Bool { controller.isPaused }
     var canRetry: Bool { controller.canRetry }
     var activeChannelID: String? { controller.activeChannelID }
+    /// The archive request playing, nil while live.
+    var activeArchive: LiveTVArchiveRequest? { controller.activeArchive }
+    /// Seconds into the loaded source. Polled by the controls while they are visible.
+    var playbackPosition: Double? { engine?.playbackPosition }
+    @ObservationIgnored private(set) var playbackChannel: LiveTVChannel?
 
     @ObservationIgnored private let makeEngine: @MainActor () throws -> any LiveTVEngineDriving
     @ObservationIgnored private let isOtherVideoActive: @MainActor () -> Bool
@@ -1088,7 +1175,9 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
     }
 
     func play(_ channel: LiveTVChannel, startupTrace: LiveTVStartupTrace? = nil) {
-        if controller.activeChannelID == channel.id, controller.holdsAudio { return }
+        // The live stream of a channel playing from its archive is a new tune (Return to Live).
+        if controller.activeChannelID == channel.id, controller.activeArchive == nil, controller.holdsAudio { return }
+        playbackChannel = channel
         self.startupTrace?.finish(.incomplete)
         // Only one video engine plays at a time: a Silo movie in Picture in Picture keeps its own.
         guard !isOtherVideoActive() else {
@@ -1098,6 +1187,28 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         }
         self.startupTrace = startupTrace
         controller.play(channelID: channel.id, url: channel.streamURL)
+    }
+
+    /// Plays `request` from the channel's archive through the same engine and session. The live
+    /// stream stops first (one connection to the provider at a time).
+    func playArchive(_ channel: LiveTVChannel, url: URL, request: LiveTVArchiveRequest) {
+        playbackChannel = channel
+        startupTrace?.finish(.incomplete)
+        startupTrace = nil
+        guard !isOtherVideoActive() else {
+            controller.refuse(channelID: channel.id, url: url, failure: .otherVideoActive)
+            return
+        }
+        controller.play(channelID: channel.id, url: url, archive: request)
+    }
+
+    /// Another URL form for the archive request that just failed to start.
+    func restartArchive(url: URL) { controller.restartArchive(url: url) }
+
+    /// A seek inside the loaded archive. False means a new request is needed.
+    func seekArchive(toEnginePosition seconds: Double) async -> Bool {
+        guard controller.activeArchive != nil, let engine else { return false }
+        return await engine.seek(to: max(0, seconds))
     }
 
     func retry() {
@@ -1132,11 +1243,17 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         // Stop the outgoing stream first so nothing it publishes while the load task is being
         // scheduled is tagged with the new generation.
         engine.stop(final: false, releaseAudioSession: false)
-        let route = LiveTVStreamRoute(url: url)
+        let route: LiveTVStreamRoute = if let archive = controller.activeArchive {
+            .archive(durationSeconds: max(60, archive.programmeEnd.timeIntervalSince(archive.requestStart)))
+        } else {
+            LiveTVStreamRoute(url: url)
+        }
         if let liveTVEngine = engine as? AetherLiveTVEngine {
             liveTVEngine.prepareRuntimeDiagnostics(sessionID: startupTrace?.id ?? UUID(), generation: generation, route: route)
         }
         loadTask = Task { @MainActor [weak self] in
+            // Rapid channel changes queue several of these; only the newest may reach the engine.
+            guard !Task.isCancelled, self?.controller.generation == generation else { return }
             do {
                 try await engine.load(url, route: route)
                 self?.controller.loadReturned(generation: generation)
@@ -1370,6 +1487,8 @@ enum LiveTVM3UParser {
         var seenIDs = Set<String>()
         var seenEntries = Set<String>()
         var pending: (name: String, attributes: [String: String])?
+        /// Playlist-wide catch-up defaults.
+        var headerAttributes: [String: String] = [:]
         var hitChannelLimit = false
         let lines = text.split(whereSeparator: \.isNewline)
         // The response is already buffered for parsing. This local pass does not re-download it.
@@ -1408,6 +1527,10 @@ enum LiveTVM3UParser {
             if processed % 256 == 0 { try Task.checkCancellation() }
             let line = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
             index = lines.index(after: index)
+            if line.hasPrefix("#EXTM3U") {
+                headerAttributes.merge(parseAttributes(line)) { first, _ in first }
+                continue
+            }
             if line.hasPrefix("#EXTINF:") {
                 if hasPendingRecord { finishRecord() }
                 hasPendingRecord = true
@@ -1456,7 +1579,8 @@ enum LiveTVM3UParser {
                 name: item.name,
                 streamURL: url,
                 logoURL: logo,
-                category: category
+                category: category,
+                archive: .m3u(attributes: item.attributes, header: headerAttributes)
             ))
             outcome = .accepted
         }

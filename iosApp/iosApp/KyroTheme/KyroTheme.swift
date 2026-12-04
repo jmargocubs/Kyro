@@ -47,19 +47,19 @@ enum KyroTheme {
 
     /// Cinematic black.
     #if os(tvOS)
-    static let background = Color(hex: "#0B0B0E")
+    static let background = Color(hex: "#0B0B0C")
     #else
     static let background = Color(hex: "#000000")
     #endif
     /// Opaque glass for Reduce Transparency: deep blue-black.
     #if os(tvOS)
-    static let glassOpaque = Color(hex: "#1B1B20")
+    static let glassOpaque = Color(hex: "#1C1C1E")
     #else
     static let glassOpaque = Color(hex: "#0A0E22")
     #endif
     /// The blue cast laid over clear-glass material.
     #if os(tvOS)
-    static let glassTint = Color(hex: "#1B1B20").opacity(0.6)
+    static let glassTint = Color(hex: "#1C1C1E").opacity(0.6)
     #else
     static let glassTint = depth.opacity(0.42)
     #endif

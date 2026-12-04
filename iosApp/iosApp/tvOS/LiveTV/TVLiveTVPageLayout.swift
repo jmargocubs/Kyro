@@ -12,8 +12,9 @@ enum TVLiveTVPageLayout {
     static let categoryColumns = [
         GridItem(.adaptive(minimum: minimumCardWidth, maximum: 460), spacing: columnSpacing)
     ]
+    /// Top-aligned, so one-line and two-line channel names share a row evenly.
     static let channelColumns = [
-        GridItem(.adaptive(minimum: minimumCardWidth, maximum: 460), spacing: columnSpacing)
+        GridItem(.adaptive(minimum: minimumCardWidth, maximum: 460), spacing: columnSpacing, alignment: .top)
     ]
 
     /// Category card content height: a two-line 27 pt title over the 23 pt channel count. Every
@@ -31,6 +32,7 @@ enum TVLiveTVPageLayout {
 struct TVLiveTVCategoryCardLabel: View {
     let title: String
     let count: Int
+    var isPinned = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 18) {
@@ -39,11 +41,15 @@ struct TVLiveTVCategoryCardLabel: View {
                     .font(.system(size: 27, weight: .semibold))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(count) channels")
+                Text(count == 1 ? "1 channel" : "\(count.formatted()) channels")
                     .font(.system(size: 23))
                     .foregroundStyle(Color.siloSecondaryText)
             }
             Spacer(minLength: 0)
+            if isPinned {
+                Image(systemName: "pin.fill").font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
+                    .accessibilityLabel("Pinned")
+            }
         }
         .frame(maxWidth: .infinity, minHeight: TVLiveTVPageLayout.categoryCardContentHeight,
                maxHeight: TVLiveTVPageLayout.categoryCardContentHeight, alignment: .topLeading)

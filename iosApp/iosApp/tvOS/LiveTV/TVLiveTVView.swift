@@ -34,14 +34,51 @@ enum TVLiveTVChannelMenuAction: CaseIterable, Equatable {
 }
 
 enum TVLiveTVCategoryMenuAction: CaseIterable, Equatable {
-    case browse, guide, hide
+    case browse, guide, pin, unpin, moveEarlier, moveLater, hide
+
+    /// Pinned categories come first in the grid and can be reordered among themselves.
+    static func available(for category: String, pinned: [String]) -> [Self] {
+        guard let index = pinned.firstIndex(of: category) else { return [.browse, .guide, .pin, .hide] }
+        var actions: [Self] = [.browse, .guide, .unpin]
+        if index > 0 { actions.append(.moveEarlier) }
+        if index < pinned.count - 1 { actions.append(.moveLater) }
+        return actions + [.hide]
+    }
+
+    var symbol: String {
+        switch self {
+        case .browse: "rectangle.stack"
+        case .guide: "calendar.day.timeline.left"
+        case .pin: "pin"
+        case .unpin: "pin.slash"
+        case .moveEarlier: "arrow.left"
+        case .moveLater: "arrow.right"
+        case .hide: "eye.slash"
+        }
+    }
 
     var title: String {
         switch self {
         case .browse: "Browse Channels"
+        case .pin: "Pin to Top"
+        case .unpin: "Unpin"
+        case .moveEarlier: "Move Earlier"
+        case .moveLater: "Move Later"
         case .guide: "Open TV Guide"
         case .hide: "Hide Category"
         }
+    }
+}
+
+enum TVLiveTVCategoryOrder {
+    /// Pinned categories in the viewer's order, then the rest in provider order, filtered by name.
+    static func arranged(_ categories: [String], pinned: [String], query: String) -> [String] {
+        let words = LiveTVCategorySearch.tokens(query)
+        let available = Set(categories)
+        let first = pinned.filter(available.contains)
+        let pinnedSet = Set(first)
+        return (first + categories.filter { !pinnedSet.contains($0) })
+            .filter { LiveTVCategorySearch.matches($0, query: words) }
     }
 }
 
@@ -164,6 +201,14 @@ struct TVLiveTVRootView: View {
     /// The last channel card focused in the current list, for re-entry with Down.
     @State private var lastContentChannel: String?
     @State private var landingRows: [TVLiveTVLandingRow] = []
+    /// New shelves that would remove the focused card wait here until focus leaves the landing.
+    @State private var pendingLandingRows: [TVLiveTVLandingRow]?
+    @State private var landingRevision = 0
+    /// The provider whose shelves are built; until then the landing shows a loading page.
+    @State private var landingProviderID: UUID?
+    /// The grid's categories: hidden ones out, pinned ones first, narrowed by the search field.
+    @State private var visibleCategories: [String] = []
+    @State private var categoryPreferences = LiveTVCategoryPreferences()
     /// The last landing card focused: the hero's subject and the target for re-entry with Down.
     @State private var lastLandingTarget: TVLiveTVLandingTarget?
     @State private var categoryCounts: [String: Int] = [:]
@@ -181,12 +226,45 @@ struct TVLiveTVRootView: View {
         return TVLiveTVVisibilityScope(profileID: profileID ?? "local", providerID: providerID)
     }
 
-    private var visibleCategories: [String] { policy.visibleCategories(service.categories) }
     /// Search runs only over `policy.visibleChannels`, and results from a superseded pass are
     /// dropped, so a hidden channel cannot come back through a cached or in-flight result.
     private var visibleMatches: [LiveTVChannel] { search.matches }
 
     var body: some View {
+        catalogUpdates
+        .onChange(of: service.favoriteChannelIDs) { updateSearch() }
+        .onChange(of: service.favoriteChannels.map(\.id)) { updateLanding() }
+        .onChange(of: service.recentlyWatchedChannels.map(\.id)) { updateLanding() }
+        .onChange(of: service.channelCatalogRevision) { refreshVisibleCatalog() }
+        .onChange(of: visibility.revision) {
+            rebuildPolicy()
+            updateLanding()
+            if let category = navigation.selectedCategory, policy.snapshot.categories.contains(category) {
+                _ = navigation.back()
+            }
+            updateSearch()
+            updateCategoryCounts()
+        }
+        .onChange(of: service.selectedProviderID) {
+            query = ""
+            navigation = TVLiveTVBrowseMemory.restore(for: scope) ?? .landing
+            refreshVisibleCatalog()
+        }
+        .onChange(of: profileID) {
+            navigation = TVLiveTVBrowseMemory.restore(for: scope) ?? .landing
+            refreshVisibleCatalog()
+        }
+        .onChange(of: focusedControl) { _, target in controlFocusChanged(target) }
+        .onChange(of: showsGuide) { _, presented in
+            if !presented { guideCategory = nil; restoreAfterCover() }
+        }
+        .onChange(of: showsProviders) { _, presented in
+            if !presented { restoreAfterCover() }
+        }
+    }
+
+    /// The page, its covers and Back.
+    private var page: some View {
         ZStack {
             TVKyroAmbientBackdrop()
 
@@ -205,7 +283,7 @@ struct TVLiveTVRootView: View {
             // Manual and automatic refreshes stay in place; only first-time setup is full screen.
             if let progress = service.importProgress, progress.isOnboarding,
                progress.providerID == service.selectedProviderID {
-                TVLiveTVImportView(progress: progress, service: service,
+                TVProviderSetupView(progress: progress, service: service, isBelowTopBar: true,
                     onClose: { service.clearFinishedImport() },
                     onManage: { service.clearFinishedImport(); showsProviders = true })
             }
@@ -235,12 +313,24 @@ struct TVLiveTVRootView: View {
         .onChange(of: search.isSearching) { _, value in TVFocusDiagnostics.value("state", "LiveTV", "searching", value) }
         .onChange(of: showsGuide) { _, value in TVFocusDiagnostics.value("state", "LiveTV", "guideCover", value) }
         .onChange(of: showsProviders) { _, value in TVFocusDiagnostics.value("state", "LiveTV", "providersCover", value) }
+    }
+
+    private var catalogUpdates: some View {
+        page
         .task(id: service.selectedProviderID) {
             refreshVisibleCatalog()
             await service.prepareSelectedProvider()
             refreshVisibleCatalog()
         }
         .task(id: focusRequest) { claimEntryFocus() }
+        .task(id: landingRevision) { await rebuildLanding() }
+        // Live events already matched to channels, for the Live Sports shelf.
+        .task(id: service.channelCatalogRevision) {
+            await TVSportsStores.hub.loadIfNeeded()
+            service.sportsLiveNow.update(games: TVSportsStores.hub.liveGames, now: .now)
+        }
+        .onChange(of: service.sportsLiveNow.items.map(\.id)) { updateLanding() }
+        .onChange(of: service.selectedProviderID.flatMap { service.guideIndex(for: $0)?.fetchedAt }) { updateLanding() }
         .onAppear {
             service.presentation.surfaceAppeared(.list)
             if let saved = TVLiveTVBrowseMemory.restore(for: scope) { navigation = saved }
@@ -259,12 +349,14 @@ struct TVLiveTVRootView: View {
         }
         .onChange(of: query) {
             lastContentChannel = nil
+            updateCategoryList()
             updateSearch()
         }
         .onChange(of: navigation) { old, value in
             TVLiveTVBrowseMemory.save(value, for: scope)
             if old.section != value.section || old.selectedCategory != value.selectedCategory {
                 lastContentChannel = nil
+                updateCategoryList()
                 updateSearch()
             }
         }
@@ -284,47 +376,25 @@ struct TVLiveTVRootView: View {
                 channelResultsLanded = true
             }
         }
-        .onChange(of: service.favoriteChannelIDs) { updateSearch() }
-        .onChange(of: service.favoriteChannels.map(\.id)) { updateLanding() }
-        .onChange(of: service.recentlyWatchedChannels.map(\.id)) { updateLanding() }
-        .onChange(of: service.channelCatalogRevision) { refreshVisibleCatalog() }
-        .onChange(of: visibility.revision) {
-            rebuildPolicy()
-            updateLanding()
-            if let category = navigation.selectedCategory, policy.snapshot.categories.contains(category) {
-                _ = navigation.back()
-            }
-            updateSearch()
-            updateCategoryCounts()
+    }
+
+    private func controlFocusChanged(_ target: FocusTarget?) {
+        #if DEBUG
+        // Observe the actual binding; nil clears stale evidence after focus leaves the row.
+        if case .section(.categories)? = target {
+            TVFocusHarnessProbe.shared.categoriesHasFocus = true
+        } else {
+            TVFocusHarnessProbe.shared.categoriesHasFocus = false
         }
-        .onChange(of: service.selectedProviderID) {
-            query = ""
-            navigation = TVLiveTVBrowseMemory.restore(for: scope) ?? .landing
-            refreshVisibleCatalog()
-        }
-        .onChange(of: profileID) {
-            navigation = TVLiveTVBrowseMemory.restore(for: scope) ?? .landing
-            refreshVisibleCatalog()
-        }
-        .onChange(of: focusedControl) { _, target in
-            #if DEBUG
-            // Observe the actual binding; nil clears stale evidence after focus leaves the row.
-            if case .section(.categories)? = target {
-                TVFocusHarnessProbe.shared.categoriesHasFocus = true
-            } else {
-                TVFocusHarnessProbe.shared.categoriesHasFocus = false
-            }
-            #endif
-            channelEntryFocusChanged(target)
-            if !showsGuide && !showsProviders, let target { focusBeforeCover = target }
-            if case .channel(let id)? = target { lastContentChannel = id }
-            if case .landing(let landing)? = target { lastLandingTarget = landing }
-        }
-        .onChange(of: showsGuide) { _, presented in
-            if !presented { guideCategory = nil; restoreAfterCover() }
-        }
-        .onChange(of: showsProviders) { _, presented in
-            if !presented { restoreAfterCover() }
+        #endif
+        channelEntryFocusChanged(target)
+        if !showsGuide && !showsProviders, let target { focusBeforeCover = target }
+        if case .channel(let id)? = target { lastContentChannel = id }
+        if case .landing(let landing)? = target {
+            lastLandingTarget = landing
+        } else if let rows = pendingLandingRows, target != nil {
+            pendingLandingRows = nil
+            landingRows = rows
         }
     }
 
@@ -335,6 +405,8 @@ struct TVLiveTVRootView: View {
             ForEach(TVLiveTVSection.allCases) { item in
                 Button {
                     endChannelEntry()
+                    // The field searches names of categories there and names of channels elsewhere.
+                    if item != navigation.section, item == .categories || navigation.section == .categories { query = "" }
                     navigation.select(item)
                 } label: {
                     Text(item.title)
@@ -368,9 +440,9 @@ struct TVLiveTVRootView: View {
                 } else {
                     Image(systemName: "magnifyingglass")
                 }
-                TextField("Search channels", text: $query)
+                TextField(showsCategoryGrid ? "Search categories" : "Search channels", text: $query)
                     .textFieldStyle(.plain)
-                    .accessibilityLabel("Search channels")
+                    .accessibilityLabel(showsCategoryGrid ? "Search categories" : "Search channels")
             }
             .font(.system(size: 24))
             .padding(.horizontal, 20)
@@ -408,6 +480,7 @@ struct TVLiveTVRootView: View {
             return .landing(remembered: lastLandingTarget.flatMap { landingChannel(for: $0) == nil ? nil : $0 },
                             first: landingRows.first?.firstTarget)
         }
+        if isLandingPending { return .placeholder }
         if showsCategoryGrid { return .categories(visible: visibleCategories) }
         if showsChannelLoading { return .placeholder }
         return .channels(firstID: visibleMatches.first?.id)
@@ -427,16 +500,50 @@ struct TVLiveTVRootView: View {
             && query.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    private var isLandingPending: Bool {
+        navigation.section == .onNow && landingProviderID != service.selectedProviderID
+            && query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     private func landingChannel(for target: TVLiveTVLandingTarget) -> LiveTVChannel? {
         landingRows.first { $0.id == target.rowID }?.channels.first { $0.id == target.channelID }
     }
 
-    private func updateLanding() {
-        landingRows = TVLiveTVLandingRow.rows(
-            favorites: service.favoriteChannels.filter(policy.isVisible),
-            recents: service.recentlyWatchedChannels.filter(policy.isVisible),
-            visible: policy.visibleChannels(service.channels)
-        )
+    private func updateLanding() { landingRevision += 1 }
+
+    private func rebuildLanding() async {
+        guard let providerID = service.selectedProviderID, !service.channels.isEmpty else {
+            landingRows = []
+            return
+        }
+        // Several sources can change at once; they share one rebuild.
+        try? await Task.sleep(for: .milliseconds(landingRows.isEmpty ? 0 : 250))
+        guard !Task.isCancelled else { return }
+        let rows = await TVLiveTVLandingRequest(
+            favorites: service.favoriteChannels,
+            recents: service.recentlyWatchedChannels,
+            sportsChannelIDs: service.sportsLiveNow.items.compactMap {
+                service.sportsLiveNow.evidence(for: $0.id)?.strongChannelIDs.first
+            },
+            pinned: categoryPreferences.pinned,
+            channels: service.channels,
+            hidden: visibility.snapshot(for: scope),
+            guide: service.guideIndex(for: providerID)
+        ).build()
+        guard !Task.isCancelled else { return }
+        let wasPending = isLandingPending
+        landingProviderID = providerID
+        if wasPending, focusedControl == .placeholder {
+            claimFocusAfterTeardown(.target(rows.first.map { .landing($0.firstTarget) } ?? .section(.onNow)))
+        }
+        guard rows != landingRows else { return }
+        if case .landing(let target)? = focusedControl,
+           !rows.contains(where: { $0.id == target.rowID && $0.channels.contains { $0.id == target.channelID } }) {
+            pendingLandingRows = rows
+        } else {
+            pendingLandingRows = nil
+            landingRows = rows
+        }
     }
 
     private var showsCategoryGrid: Bool {
@@ -477,6 +584,8 @@ struct TVLiveTVRootView: View {
                 hide: hideLandingChannel,
                 showInformation: { infoChannel = $0 }
             )
+        } else if isLandingPending {
+            statusPage(symbol: "dot.radiowaves.left.and.right", title: "Finding what’s on", message: "Checking your TV guide")
         } else if showsCategoryGrid {
             categoryGrid
         } else {
@@ -523,7 +632,8 @@ struct TVLiveTVRootView: View {
         Button {
             openCategory(category)
         } label: {
-            TVLiveTVCategoryCardLabel(title: title, count: count)
+            TVLiveTVCategoryCardLabel(title: title, count: count,
+                                      isPinned: category.map(categoryPreferences.pinned.contains) ?? false)
         }
         .buttonStyle(TVKyroCardFocusStyle(cornerRadius: 20))
         .focused($focusedControl, equals: .category(category ?? TVLiveTVBrowseFocusPlanner.allChannelsCardID))
@@ -531,17 +641,38 @@ struct TVLiveTVRootView: View {
         // A native tvOS context menu owns the long Select press; a short press still opens the
         // category, and dismissing the menu returns to this card.
         .contextMenu {
-            Button(TVLiveTVCategoryMenuAction.browse.title, systemImage: "rectangle.stack") { openCategory(category) }
-            Button(TVLiveTVCategoryMenuAction.guide.title, systemImage: "calendar.day.timeline.left") {
-                guideCategory = category
-                showsGuide = true
-            }
-            if let category {
-                Button(TVLiveTVCategoryMenuAction.hide.title, systemImage: "eye.slash") {
-                    hideCategory(category)
-                }
+            let actions = category.map { TVLiveTVCategoryMenuAction.available(for: $0, pinned: categoryPreferences.pinned) }
+                ?? [.browse, .guide]
+            ForEach(actions, id: \.self) { action in
+                Button(action.title, systemImage: action.symbol) { performCategoryAction(action, category: category) }
             }
         }
+    }
+
+    private func performCategoryAction(_ action: TVLiveTVCategoryMenuAction, category: String?) {
+        switch action {
+        case .browse: openCategory(category)
+        case .guide:
+            guideCategory = category
+            showsGuide = true
+        case .pin, .unpin:
+            guard let category else { return }
+            changePins { $0.togglePin(category) }
+        case .moveEarlier, .moveLater:
+            guard let category, let index = categoryPreferences.pinned.firstIndex(of: category) else { return }
+            let other = index + (action == .moveEarlier ? -1 : 1)
+            guard categoryPreferences.pinned.indices.contains(other) else { return }
+            changePins { $0.pinned.swapAt(index, other) }
+        case .hide: if let category { hideCategory(category) }
+        }
+    }
+
+    /// The same per-provider record iPhone uses, so a settings backup carries pins between them.
+    private func changePins(_ change: (inout LiveTVCategoryPreferences) -> Void) {
+        change(&categoryPreferences)
+        categoryPreferences.save(providerID: service.selectedProviderID)
+        updateCategoryList()
+        updateLanding()
     }
 
     /// The focused category card is about to be removed. Focus moves to the channel region's
@@ -551,6 +682,7 @@ struct TVLiveTVRootView: View {
         channelResultsLanded = false
         pendingChannelEntry = true
         lastContentChannel = nil
+        query = ""
         navigation.openCategory(category)
         claimFocusAfterTeardown(.channelEntry)
     }
@@ -651,6 +783,14 @@ struct TVLiveTVRootView: View {
 
     private func rebuildPolicy() {
         policy = TVLiveTVVisibilityPolicy(snapshot: visibility.snapshot(for: scope), catalog: service.channels)
+        categoryPreferences = .load(providerID: service.selectedProviderID)
+        updateCategoryList()
+    }
+
+    private func updateCategoryList() {
+        visibleCategories = TVLiveTVCategoryOrder.arranged(policy.visibleCategories(service.categories),
+                                                           pinned: categoryPreferences.pinned,
+                                                           query: showsCategoryGrid ? query : "")
     }
 
     private func refreshVisibleCatalog() {
@@ -679,7 +819,11 @@ struct TVLiveTVRootView: View {
     /// The landing rows are rebuilt without the channel, so focus moves back to its row.
     private func hideLandingChannel(_ channel: LiveTVChannel) {
         visibility.hide(channel, in: scope)
-        updateLanding()
+        // Out of the shelves at once; the rebuild that follows refills them.
+        landingRows = landingRows.compactMap { row in
+            let channels = row.channels.filter { $0.id != channel.id }
+            return channels.isEmpty ? nil : TVLiveTVLandingRow(id: row.id, title: row.title, channels: channels)
+        }
         claimFocusAfterTeardown(.target(landingRows.first.map { .landing($0.firstTarget) } ?? .section(.onNow)))
     }
 
@@ -902,859 +1046,16 @@ struct TVLiveTVChannelCard: View {
                 Text(channel.name)
                     .font(.system(size: 25, weight: .semibold))
                     .foregroundStyle(Color.siloOnSurface)
-                Text(program.current?.title ?? channel.category)
-                    .font(.system(size: 23))
-                    .foregroundStyle(KyroTheme.textSecondary)
-            }
-            .lineLimit(1)
-        }
-    }
-}
-
-struct TVLiveTVProviderManagementView: View {
-    @Bindable var service: LiveTVService
-    let profileID: String?
-    @Environment(\.dismiss) private var dismiss
-    @State private var localError: String?
-    @State private var providerToRemove: LiveTVProvider?
-    @State private var showsPhoneSetup = false
-    @State private var showsAddProvider = false
-    @State private var showsHiddenManagement = false
-    @State private var phoneSetupAfterAddSheet = false
-    @State private var savedProviderID: UUID?
-    @State private var startWatchingAfterPairing = false
-    @State private var refresher = TVProviderRefreshCoordinator.shared
-    @State private var vod = XtreamVODService.shared
-    @FocusState private var focus: TVLiveTVProviderFocus?
-
-    /// Only a first-time setup started from this page takes over the screen.
-    private var onboardingProgress: LiveTVImportProgress? {
-        guard let progress = service.importProgress, progress.isOnboarding,
-              progress.providerID == service.selectedProviderID else { return nil }
-        return progress
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 34) {
-                header
-                providerList
-                // Progress is below the focusable provider rows. Its changing
-                // height/content must not move their frames during a refresh.
-                TVProviderRefreshPanel(coordinator: refresher, service: service, vod: vod)
-            }
-            // The cover already sits inside the 80 pt side safe area; Build 98 added 120 pt more
-            // (200 pt per side). Keep only the focus room for the rows' lift.
-            .padding(.horizontal, TVScreenLayout.focusRoom)
-        }
-        .tvEdgeToEdgeScroll(topRoom: TVScreenLayout.sectionSpacing)
-        .disabled(onboardingProgress != nil)
-        .background(TVKyroAmbientBackdrop())
-        .overlay {
-            if let progress = onboardingProgress {
-                TVLiveTVImportView(progress: progress, service: service,
-                    onClose: { service.clearFinishedImport(); dismiss() },
-                    onManage: { service.clearFinishedImport() })
-            }
-        }
-        // Back/Menu always leaves the screen. While a text field is editing, the system keyboard
-        // takes Menu first, so typing (and the nearby-iPhone keyboard) is unaffected.
-        .onExitCommand { if onboardingProgress == nil { dismiss() } }
-        .onAppear {
-            if focus == nil { focus = TVLiveTVProviderFocusPlanner.initialFocus(providerIDs: service.providers.map(\.id)) }
-        }
-        .onChange(of: service.providers.map(\.id)) { _, ids in
-            if let target = TVLiveTVProviderFocusPlanner.relocationIfRemoved(focus, providerIDs: ids) {
-                focus = target
-            }
-        }
-        .sheet(isPresented: $showsAddProvider, onDismiss: {
-            if phoneSetupAfterAddSheet {
-                phoneSetupAfterAddSheet = false
-                showsPhoneSetup = true
-                return
-            }
-            let saved = savedProviderID
-            savedProviderID = nil
-            restoreFocus(TVLiveTVProviderFocusPlanner.afterAddProvider(savedProviderID: saved))
-            if let saved { Task { await service.startSetup(providerID: saved) } }
-        }) {
-            TVAddProviderSheet(service: service,
-                onSaved: { id in savedProviderID = id; showsAddProvider = false },
-                onCancel: { showsAddProvider = false },
-                onPhoneSetup: {
-                    phoneSetupAfterAddSheet = true
-                    showsAddProvider = false
-                })
-        }
-        .fullScreenCover(isPresented: $showsPhoneSetup, onDismiss: {
-            if startWatchingAfterPairing {
-                startWatchingAfterPairing = false
-                dismiss()
-            } else { restoreFocus(.phoneSetup) }
-        }) {
-            TVLiveTVPairingView(service: service,
-                onStartWatching: { startWatchingAfterPairing = true })
-        }
-        .fullScreenCover(isPresented: $showsHiddenManagement, onDismiss: {
-            restoreFocus(.hiddenManagement)
-        }) {
-            TVLiveTVHiddenManagementView(service: service, profileID: profileID)
-        }
-        .confirmationDialog(
-            "Remove \(providerToRemove?.name ?? "provider")?",
-            isPresented: Binding(get: { providerToRemove != nil }, set: { if !$0 { providerToRemove = nil } })
-        ) {
-            Button("Remove Provider", role: .destructive) {
-                guard let provider = providerToRemove else { return }
-                providerToRemove = nil
-                let remaining = service.providers.map(\.id).filter { $0 != provider.id }
-                Task {
-                    await service.removeProvider(provider.id)
-                    await XtreamVODService.shared.remove(providerID: provider.id)
-                }
-                restoreFocus(TVLiveTVProviderFocusPlanner.afterRemoval(remainingProviderIDs: remaining))
-            }
-            Button("Cancel", role: .cancel) {
-                if let provider = providerToRemove { restoreFocus(.remove(provider.id)) }
-                providerToRemove = nil
-            }
-        }
-    }
-
-    /// The screen's own Back control, directly above the list. A toolbar button in the top-right
-    /// corner was the only thing above the content, so Up from the left-aligned controls found
-    /// nothing until focus was moved sideways under it.
-    private var header: some View {
-        HStack(spacing: 24) {
-            Button { dismiss() } label: { Label("Live TV", systemImage: "chevron.left") }
-                .buttonStyle(TVKyroChipStyle())
-                .focused($focus, equals: .back)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Live TV Providers").font(.system(size: 46, weight: .bold))
-                Text(refreshStatus)
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .lineLimit(1)
-                    .frame(height: 30, alignment: .leading)
-                    .accessibilityIdentifier("providers.refreshStatus")
-            }
-            .frame(width: 510, alignment: .leading)
-            Spacer()
-            Button { showsPhoneSetup = true } label: {
-                Label("Set up with iPhone", systemImage: "iphone.and.arrow.forward")
-            }
-            .buttonStyle(TVKyroChipStyle())
-            .focused($focus, equals: .phoneSetup)
-            Button { showsAddProvider = true } label: { Label("Add Provider", systemImage: "plus") }
-                .buttonStyle(TVKyroChipStyle(isSelected: true, fontSize: 28, minHeight: 70))
-                .focused($focus, equals: .addProvider)
-                .accessibilityIdentifier("providers.add")
-        }
-        .focusSection()
-    }
-
-    private var refreshStatus: String {
-        switch refresher.phase {
-        case .idle: " "
-        case .running: "Refreshing provider catalogs…"
-        case .finished(_, _, let message): message
-        }
-    }
-
-    private func restoreFocus(_ target: TVLiveTVProviderFocus) {
-        // Called only after a modal dismisses or the user explicitly removes
-        // a provider. Do not queue a write that can outlive the user's next move.
-        focus = target
-    }
-
-    private var providerList: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                Text("Connected Providers").font(.system(size: 34, weight: .bold))
-                Spacer()
-                Button("Manage Hidden Channels and Categories", systemImage: "eye.slash") {
-                    showsHiddenManagement = true
-                }
-                .buttonStyle(TVKyroChipStyle())
-                .focused($focus, equals: .hiddenManagement)
-            }
-            if service.providers.isEmpty {
-                Text("No providers yet. Choose Add Provider, or Set up with iPhone to send one without typing. Credentials are stored in the Apple TV keychain.")
-                    .font(.system(size: 28))
-                    .foregroundStyle(Color.siloSecondaryText)
-            } else {
-                ForEach(service.providers) { provider in
-                    HStack(spacing: 18) {
-                        Button {
-                            service.selectProvider(provider.id)
-                            if provider.liveEnabled { Task { await service.prepareSelectedProvider() } }
-                        } label: {
-                            HStack(spacing: 18) {
-                                Image(systemName: service.selectedProviderID == provider.id
-                                      ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(.white)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(provider.name).font(.system(size: 26, weight: .semibold))
-                                    Text(TVProviderSummary.line(for: provider))
-                                        .font(.system(size: 23))
-                                        .foregroundStyle(Color.siloSecondaryText)
-                                }
-                                Spacer()
-                            }
-                            .padding(20)
-                            .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 16))
-                        }
-                        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: 16))
-                        .focused($focus, equals: .provider(provider.id))
-
-                        Button {
-                            service.selectProvider(provider.id)
-                            startRefresh(provider.id, scope: .all)
-                        } label: {
-                            Label(refresher.isRunning(providerID: provider.id) ? "Refreshing…" : "Refresh",
-                                  systemImage: "arrow.clockwise")
-                        }
-                        .buttonStyle(TVKyroChipStyle())
-                        .frame(width: 230)
-                        .focused($focus, equals: .refresh(provider.id))
-                        .accessibilityIdentifier("providers.refresh")
-
-                        Button(role: .destructive) { providerToRemove = provider } label: {
-                            Label("Remove", systemImage: "trash")
-                        }
-                        .buttonStyle(TVKyroChipStyle(isDestructive: true))
-                        .focused($focus, equals: .remove(provider.id))
-                    }
-                    if provider.kind == .xtream {
-                        TVProviderVODManagementView(provider: provider, service: service,
-                            refresher: refresher, onRefresh: { startRefresh(provider.id, scope: $0) })
-                    }
+                    .lineLimit(2)
+                if let title = program.current?.title {
+                    Text(title)
+                        .font(.system(size: 23))
+                        .foregroundStyle(KyroTheme.textSecondary)
+                        .lineLimit(1)
                 }
             }
-
-            if let message = localError ?? (refresher.isRunning ? nil : service.errorMessage) {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(KyroTheme.live)
-                    .font(.system(size: 23, weight: .medium))
-            }
+            .multilineTextAlignment(.leading)
         }
-        .focusSection()
-    }
-
-    /// Every manual refresh entry point on this page goes through one coordinator, so a press
-    /// always produces visible feedback and never starts a second concurrent refresh.
-    private func startRefresh(_ providerID: UUID, scope: TVProviderRefreshScope) {
-        localError = nil
-        switch refresher.refresh(providerID: providerID, scope: scope, liveTV: service, vod: vod) {
-        case .started, .nothingToRefresh: break
-        case .alreadyRunning: localError = "A refresh is already in progress. It will finish before another can start."
-        }
-    }
-}
-
-private enum TVAddProviderFocus: Hashable { case type, name, cancel, save, phone }
-
-/// The typed provider form, shown only on request in a sheet so the Providers page leads with
-/// connected providers instead of a permanently expanded form.
-struct TVAddProviderSheet: View {
-    @Bindable var service: LiveTVService
-    let onSaved: (UUID) -> Void
-    let onCancel: () -> Void
-    let onPhoneSetup: () -> Void
-    @State private var kind: LiveTVProviderKind = .m3u
-    @State private var name = "My Provider"
-    @State private var playlistURL = ""
-    @State private var xmltvURL = ""
-    @State private var serverURL = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var formStep = 1
-    @State private var contentSelection = IPTVContentSelection.newProvider(for: .m3u)
-    @State private var isSubmitting = false
-    @State private var localError: String?
-    @FocusState private var focus: TVAddProviderFocus?
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                HStack(spacing: 24) {
-                    Text("Add Provider").font(.system(size: 46, weight: .bold))
-                    Spacer()
-                    Button { onPhoneSetup() } label: {
-                        Label("Set up with iPhone", systemImage: "iphone.and.arrow.forward")
-                    }
-                    .buttonStyle(TVKyroChipStyle())
-                    .focused($focus, equals: .phone)
-                    Button("Cancel", action: onCancel)
-                        .buttonStyle(TVKyroChipStyle())
-                        .focused($focus, equals: .cancel)
-                        .accessibilityIdentifier("providers.add.cancel")
-                }
-                .focusSection()
-                addProviderForm
-                if let localError {
-                    Label(localError, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KyroTheme.live).font(.system(size: 23, weight: .medium))
-                }
-            }
-            .padding(.horizontal, TVScreenLayout.focusRoom)
-        }
-        .tvEdgeToEdgeScroll(topRoom: TVScreenLayout.sectionSpacing)
-        .background(TVKyroAmbientBackdrop())
-        .onAppear { focus = .type }
-        .onExitCommand { if formStep == 2 { formStep = 1 } else { onCancel() } }
-        .accessibilityIdentifier("providers.add.sheet")
-    }
-
-    private var addProviderForm: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text(formStep == 1 ? "Step 1 · Enter Provider Information" : "Step 2 · Choose Content")
-                .font(.system(size: 34, weight: .bold))
-            if formStep == 1 {
-            Picker("Provider Type", selection: $kind) {
-                Text("M3U Playlist").tag(LiveTVProviderKind.m3u)
-                Text("Xtream Codes").tag(LiveTVProviderKind.xtream)
-            }
-            .pickerStyle(.segmented)
-            .font(.system(size: 30, weight: .semibold))
-            .frame(minHeight: 76)
-            .focused($focus, equals: .type)
-            .accessibilityIdentifier("liveTV.providerType")
-
-            TextField("Provider name", text: $name)
-                .modifier(TVLiveTVProviderFieldStyle())
-            if kind == .m3u {
-                TextField("M3U playlist URL", text: $playlistURL)
-                    .modifier(TVLiveTVProviderFieldStyle())
-                TextField("XMLTV guide URL (optional)", text: $xmltvURL)
-                    .modifier(TVLiveTVProviderFieldStyle())
-            } else {
-                TextField("Server URL", text: $serverURL)
-                    .modifier(TVLiveTVProviderFieldStyle())
-                TextField("Username", text: $username)
-                    .modifier(TVLiveTVProviderFieldStyle())
-                SecureField("Password", text: $password)
-                    .modifier(TVLiveTVProviderFieldStyle())
-            }
-
-            Text("Kyro stores provider configuration in the device keychain. URLs and credentials are never written into the app bundle.")
-                .font(.system(size: 27))
-                .foregroundStyle(Color.siloSecondaryText)
-            Button("Next · Choose Content") { formStep = 2 }
-                .buttonStyle(TVKyroChipStyle(isSelected: true, fontSize: 29, minHeight: 76))
-                .disabled(!canSave)
-                .focused($focus, equals: .save)
-            } else {
-                TVIPTVContentSelectionView(selection: $contentSelection, kind: kind)
-                HStack(spacing: 24) {
-                    Button("Back to Provider Details") { formStep = 1 }
-                        .buttonStyle(TVKyroChipStyle())
-                    Button("Add Service") { saveProvider() }
-                        .buttonStyle(TVKyroChipStyle(isSelected: true, fontSize: 29, minHeight: 76))
-                        .disabled(!canSave || !contentSelection.isValid(for: kind) || isSubmitting)
-                        .focused($focus, equals: .save)
-                }
-            }
-        }
-        .onChange(of: kind) { contentSelection = .newProvider(for: kind) }
-        .focusSection()
-    }
-
-    private var canSave: Bool {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        switch kind {
-        case .m3u:
-            return !playlistURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .xtream:
-            return !serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && !password.isEmpty
-        }
-    }
-
-    private func saveProvider() {
-        guard !isSubmitting, contentSelection.isValid(for: kind), canSave else { return }
-        isSubmitting = true
-        do {
-            let id: UUID
-            switch kind {
-            case .m3u:
-                id = try service.saveConfiguration(name: name, playlistURL: playlistURL, xmltvURL: xmltvURL,
-                                                   selection: contentSelection)
-            case .xtream:
-                id = try service.saveXtreamConfiguration(
-                    name: name, serverURL: serverURL, username: username, password: password,
-                    selection: contentSelection
-                )
-            }
-            localError = nil
-            password = ""
-            isSubmitting = false
-            // The Providers page starts first-time setup once the sheet has dismissed, then
-            // lands focus on the new provider's row.
-            onSaved(id)
-        } catch {
-            isSubmitting = false
-            localError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        }
-    }
-}
-
-struct TVIPTVContentSelectionView: View {
-    @Binding var selection: IPTVContentSelection
-    let kind: LiveTVProviderKind
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Choose what you’d like to import from this service. You can change these options later.")
-                .font(.system(size: 28)).foregroundStyle(Color.siloSecondaryText)
-            HStack(spacing: 22) {
-                card("Live TV", detail: "Live channels and TV Guide", symbol: "tv",
-                     selected: selection.liveTV, available: true) {
-                    selection.liveTV.toggle()
-                }
-                card("Movies", detail: kind == .xtream ? "On-demand movies" : "Unavailable for M3U playlists",
-                     symbol: "film", selected: selection.movies, available: kind == .xtream) {
-                    selection.movies.toggle()
-                }
-                card("Series", detail: kind == .xtream ? "Shows, seasons, and episodes" : "Unavailable for M3U playlists",
-                     symbol: "tv.and.hifispeaker.fill", selected: selection.series, available: kind == .xtream) {
-                    selection.series.toggle()
-                }
-            }
-            if !selection.isValid(for: kind) {
-                Text("Select at least one available content type to add this service.")
-                    .font(.system(size: 24, weight: .semibold)).foregroundStyle(KyroTheme.live)
-            }
-        }
-        .focusSection()
-    }
-
-    private func card(_ title: String, detail: String, symbol: String,
-                      selected: Bool, available: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 17) {
-                HStack {
-                    Image(systemName: symbol).font(.system(size: 36))
-                    Spacer()
-                    Image(systemName: selected ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 38)).foregroundStyle(selected ? Color.white : Color.siloSecondaryText)
-                }
-                Text(title).font(.system(size: 30, weight: .bold))
-                Text(detail).font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(26)
-            .frame(maxWidth: .infinity, minHeight: 185, alignment: .leading)
-            .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 20))
-        }
-        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: 20))
-        .disabled(!available)
-        .accessibilityLabel("\(title), \(available ? (selected ? "selected" : "not selected") : "unavailable")")
-    }
-}
-
-private struct TVProviderVODManagementView: View {
-    let provider: LiveTVProvider
-    @Bindable var service: LiveTVService
-    let refresher: TVProviderRefreshCoordinator
-    let onRefresh: (TVProviderRefreshScope) -> Void
-    @State private var vod = XtreamVODService.shared
-    @State private var movieCount = 0
-    @State private var seriesCount = 0
-    @State private var draftSelection = IPTVContentSelection.legacyLiveOnly
-
-    private var currentProgress: XtreamVODImportProgress? {
-        vod.progress?.providerID == provider.id ? vod.progress : nil
-    }
-
-    private var capability: String {
-        guard provider.vodEnabled else { return "Movies and series are off" }
-        guard let progress = currentProgress else {
-            return vod.refreshedAt(providerID: provider.id) == nil ? "Not loaded yet" : "Ready"
-        }
-        switch progress.stage {
-        case .ready: return movieCount + seriesCount > 0 ? "Ready" : "The provider has no movies or series"
-        case .failed:
-            if progress.failure == .unsupported { return "This provider does not offer movies or series" }
-            if progress.failure == .authentication { return "The provider rejected the sign-in" }
-            return "Failed: \(progress.message ?? "check connection and retry")"
-        case .cancelled: return "Cancelled"
-        default: return "Loading movies and series…"
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            Text("What to import from \(provider.name)")
-                .font(.system(size: 29, weight: .bold))
-            Text(statusLine).foregroundStyle(KyroTheme.textSecondary)
-            HStack(spacing: 18) {
-                contentToggle("Live TV", count: provider.channelCount, isOn: draftSelection.liveTV) {
-                    draftSelection.liveTV.toggle()
-                }
-                .disabled(draftSelection.liveTV && !draftSelection.movies && !draftSelection.series)
-                contentToggle("Movies", count: movieCount, isOn: draftSelection.movies) {
-                    draftSelection.movies.toggle()
-                }
-                .disabled(provider.kind != .xtream || (draftSelection.movies && !draftSelection.liveTV && !draftSelection.series))
-                contentToggle("Series", count: seriesCount, isOn: draftSelection.series) {
-                    draftSelection.series.toggle()
-                }
-                .disabled(provider.kind != .xtream || (draftSelection.series && !draftSelection.liveTV && !draftSelection.movies))
-            }
-            HStack(spacing: 18) {
-                Button("Save and Refresh") {
-                    guard !refresher.isRunning else { onRefresh(.all); return }
-                    guard service.setContentSelection(draftSelection, for: provider.id) else { return }
-                    onRefresh(.all)
-                }
-                .buttonStyle(TVKyroChipStyle(isSelected: true))
-                .disabled(!draftSelection.isValid(for: provider.kind))
-                // Stays focusable when Movies and Series are off so a press explains what to enable.
-                Button(refresher.isRunning(providerID: provider.id) ? "Refreshing…" : "Refresh Movies & Series") {
-                    onRefresh(.vodOnly)
-                }
-                .buttonStyle(TVKyroChipStyle())
-                .accessibilityIdentifier("providers.refreshVOD")
-                Button("Clear Movies & Series") {
-                    guard vod.activeProviderID != provider.id else { return }
-                    Task { await vod.clearCache(providerID: provider.id); await loadCounts() }
-                }
-                    .buttonStyle(TVKyroChipStyle(isDestructive: true))
-            }
-            Text("Changes take effect when you choose Save and Refresh.")
-                .foregroundStyle(Color.siloSecondaryText)
-        }
-        .font(.system(size: 23))
-        .padding(30)
-        .background(Color.siloSurface.opacity(0.75), in: RoundedRectangle(cornerRadius: 20))
-        .task(id: vod.revision) { await loadCounts() }
-        .onAppear { draftSelection = provider.contentSelection }
-        .focusSection()
-    }
-
-    private var statusLine: String {
-        guard let refreshed = vod.refreshedAt(providerID: provider.id) else { return capability }
-        return "\(capability) · Updated \(refreshed.formatted(.relative(presentation: .named)))"
-    }
-
-    private func contentToggle(_ title: String, count: Int, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(count > 0 ? "\(title) · \(count.formatted())" : title,
-                  systemImage: isOn ? "checkmark.circle.fill" : "circle")
-        }
-        .buttonStyle(TVKyroChipStyle(isSelected: isOn))
-        .accessibilityLabel(title)
-        .accessibilityValue(isOn ? "On" : "Off")
-        .accessibilityAddTraits(.isToggle)
-    }
-
-    private func loadCounts() async {
-        movieCount = await vod.count(providerID: provider.id, kind: .movie)
-        seriesCount = await vod.count(providerID: provider.id, kind: .series)
-    }
-}
-
-private struct TVLiveTVProviderFieldStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .textFieldStyle(.plain)
-            .font(.system(size: 30))
-            .padding(.horizontal, 24)
-            .frame(minHeight: 72)
-            .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
-/// Stable, full-screen setup surface shared by typed and phone-paired providers.
-/// Only source-record stages use a determinate bar; no overall percentage is invented.
-enum TVProviderSetupState {
-    static func isComplete(live: LiveTVImportStage, vodEnabled: Bool,
-                           vod: XtreamVODImportStage?) -> Bool {
-        isComplete(live: live, liveSelected: true, vodEnabled: vodEnabled, vod: vod)
-    }
-
-    static func isComplete(live: LiveTVImportStage, liveSelected: Bool, vodEnabled: Bool,
-                           vod: XtreamVODImportStage?) -> Bool {
-        guard !liveSelected || live == .ready || live == .failed || live == .cancelled else { return false }
-        guard vodEnabled else { return true }
-        return vod == .ready || vod == .failed || vod == .cancelled
-    }
-}
-
-struct TVLiveTVImportView: View {
-    let progress: LiveTVImportProgress
-    @Bindable var service: LiveTVService
-    let onClose: () -> Void
-    let onManage: () -> Void
-    @State private var vod = XtreamVODService.shared
-    @State private var vodAttempted = false
-    @State private var vodBlocked = false
-    @State private var browseKind: XtreamVODKind?
-    @State private var cachedMovieCount = 0
-    @State private var cachedSeriesCount = 0
-    @FocusState private var actionFocus: CompletionAction?
-    private enum CompletionAction: Hashable { case start, movie, series, manage }
-
-    private var provider: LiveTVProvider? { service.providers.first { $0.id == progress.providerID } }
-    private var liveSelected: Bool { provider?.liveEnabled == true }
-    private var vodEnabled: Bool { provider?.kind == .xtream && provider?.vodEnabled == true }
-    private var vodProgress: XtreamVODImportProgress? {
-        guard vodAttempted, vod.progress?.providerID == progress.providerID else { return nil }
-        return vod.progress
-    }
-    private var complete: Bool {
-        TVProviderSetupState.isComplete(live: progress.stage, liveSelected: liveSelected,
-                                        vodEnabled: vodEnabled, vod: vodProgress?.stage)
-    }
-    private var liveFailed: Bool { liveSelected && (progress.stage == .failed || progress.stage == .cancelled) }
-    private var vodFailed: Bool { vodProgress?.stage == .failed || vodProgress?.stage == .cancelled }
-    private var hasIssues: Bool { liveFailed || vodFailed }
-
-    private var stageTitle: String {
-        if progress.isTerminal, vodEnabled, let stage = vodProgress?.stage {
-            switch stage {
-            case .connecting: return "Looking for movies and series"
-            case .downloading(.movie): return "Loading Movies"
-            case .importing(.movie): return "Importing Movies"
-            case .downloading(.series): return "Loading Series"
-            case .importing(.series): return "Importing Series"
-            case .ready: return liveFailed ? "Setup finished with issues" : "Setup complete"
-            case .failed: return "Movies and series failed to load"
-            case .cancelled: return "Movies and series cancelled"
-            }
-        }
-        switch progress.stage {
-        case .connecting: return "Connecting to provider"
-        case .downloading: return "Downloading channel catalog"
-        case .importing: return "Importing Live TV"
-        case .categories: return "Preparing channel categories"
-        case .guide: return "Preparing TV Guide"
-        case .saving: return "Saving and finalizing"
-        case .ready: return vodBlocked ? "Another refresh is in progress" : vodEnabled ? "Looking for movies and series" : "Setup complete"
-        case .failed: return vodEnabled ? "Looking for movies and series" : "Setup failed"
-        case .cancelled: return "Setup cancelled"
-        }
-    }
-
-    var body: some View {
-        ZStack {
-            TVKyroAmbientBackdrop()
-            VStack(alignment: .leading, spacing: 34) {
-                Text(complete ? (preferredAction == .manage ? "Setup needs attention" : hasIssues ? "Ready, with some problems" : "Ready to watch")
-                              : "Setting up your provider")
-                    .font(.system(size: 60, weight: .bold))
-                Text(progress.providerName)
-                    .font(.system(size: 32, weight: .semibold)).foregroundStyle(Color.siloSecondaryText)
-                HStack(spacing: 18) {
-                    Image(systemName: complete && !hasIssues ? "checkmark.circle.fill" : hasIssues ? "exclamationmark.triangle.fill" : "arrow.down.circle")
-                        .foregroundStyle(.white)
-                    Text(stageTitle).font(.system(size: 36, weight: .bold))
-                    if progress.stage == .importing, let fraction = progress.count.fraction {
-                        Text("\(Int((fraction * 100).rounded(.down)))%")
-                            .font(.system(size: 32, weight: .bold).monospacedDigit())
-                    }
-                }
-                .frame(height: 56)
-                Group {
-                    if progress.stage == .importing, let fraction = progress.count.fraction {
-                        ProgressView(value: fraction)
-                    } else if !complete {
-                        ProgressView()
-                    } else {
-                        ProgressView(value: hasIssues ? 0 : 1)
-                    }
-                }
-                .tint(KyroTheme.accent)
-                .scaleEffect(x: 1, y: 2.5, anchor: .center)
-                .frame(height: 24)
-                HStack(spacing: 24) {
-                    catalogCard("Live TV", count: liveSelected ? progress.count.accepted : nil,
-                                status: liveStatus, detail: liveSelected ? recordLine : "Not selected")
-                    catalogCard("Movies", count: displayedVODCount(.movie), status: vodStatus(.movie),
-                                detail: vodRecordLine(.movie))
-                    catalogCard("Series", count: displayedVODCount(.series), status: vodStatus(.series),
-                                detail: vodRecordLine(.series))
-                }
-                if let message = vodProgress?.message, vodFailed {
-                    Text(message).font(.system(size: 25)).foregroundStyle(KyroTheme.live)
-                } else if let message = progress.message, liveFailed || complete {
-                    Text(message).font(.system(size: 25))
-                        .foregroundStyle(message.contains("could not") || liveFailed ? KyroTheme.live : Color.siloSecondaryText)
-                } else if progress.count.rejected > 0 {
-                    Text(skippedLine).font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
-                }
-                actions
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 100).padding(.top, 64)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .task(id: progress.isTerminal) {
-            guard progress.isTerminal, vodEnabled, !vodAttempted else { return }
-            guard vod.activeProviderID == nil else { vodBlocked = true; return }
-            vodBlocked = false
-            vodAttempted = true
-            await vod.refresh(providerID: progress.providerID, liveTV: service)
-        }
-        .task(id: vod.revision) {
-            cachedMovieCount = await vod.count(providerID: progress.providerID, kind: .movie)
-            cachedSeriesCount = await vod.count(providerID: progress.providerID, kind: .series)
-        }
-        .fullScreenCover(isPresented: Binding(get: { browseKind != nil }, set: { if !$0 { browseKind = nil } })) {
-            if let kind = browseKind, let provider {
-                TVXtreamVODView(provider: provider, kind: kind, focusRequest: 0,
-                                isTopMenuFocused: false, topInset: TVScreenLayout.sectionSpacing,
-                                horizontalInset: 0)
-            }
-        }
-        .animation(.easeInOut(duration: 0.25), value: progress.stage)
-        .animation(.easeInOut(duration: 0.25), value: vodProgress?.stage)
-        .onChange(of: complete) { if complete { actionFocus = preferredAction } }
-        .onChange(of: cachedMovieCount) { if complete { actionFocus = preferredAction } }
-        .onChange(of: cachedSeriesCount) { if complete { actionFocus = preferredAction } }
-        .onChange(of: progress.stage) {
-            if progress.stage == .connecting { vodAttempted = false; vodBlocked = false }
-        }
-        .accessibilityIdentifier("liveTV.importProgress")
-    }
-
-    private var liveStatus: String {
-        guard liveSelected else { return "Not Selected" }
-        if liveFailed { return "Failed" }
-        return progress.stage == .ready ? "Ready" : "Loading"
-    }
-
-    private var preferredAction: CompletionAction {
-        if liveStatus == "Ready" { return .start }
-        if vodAvailable(.movie) { return .movie }
-        if vodAvailable(.series) { return .series }
-        return .manage
-    }
-
-    private func vodAvailable(_ kind: XtreamVODKind) -> Bool {
-        guard (kind == .movie ? provider?.vodMoviesEnabled : provider?.vodSeriesEnabled) == true else { return false }
-        return vodStatus(kind) == "Ready" || (kind == .movie ? cachedMovieCount : cachedSeriesCount) > 0
-    }
-
-    private func displayedVODCount(_ kind: XtreamVODKind) -> Int? {
-        guard (kind == .movie ? provider?.vodMoviesEnabled : provider?.vodSeriesEnabled) == true else { return nil }
-        if vodStatus(kind) == "Ready" || vodStatus(kind) == "Empty" {
-            return kind == .movie ? vodProgress?.movies.accepted : vodProgress?.series.accepted
-        }
-        let count = kind == .movie ? cachedMovieCount : cachedSeriesCount
-        return count > 0 ? count : nil
-    }
-
-    private func vodStatus(_ kind: XtreamVODKind) -> String {
-        guard provider?.kind == .xtream else { return "Unsupported" }
-        guard vodEnabled && (kind == .movie ? provider?.vodMoviesEnabled : provider?.vodSeriesEnabled) == true else { return "Not Selected" }
-        guard let state = vodProgress else { return "Waiting" }
-        switch kind == .movie ? state.movieResult : state.seriesResult {
-        case .notSelected: return "Not Selected"
-        case .waiting: return "Waiting"
-        case .loading: return "Loading"
-        case .ready: return "Ready"
-        case .empty: return "Empty"
-        case .unsupported: return "Unsupported"
-        case .authentication: return "Authentication failed"
-        case .failed: return "Failed"
-        case .cancelled: return "Cancelled"
-        }
-    }
-
-    private func vodRecordLine(_ kind: XtreamVODKind) -> String {
-        guard (kind == .movie ? provider?.vodMoviesEnabled : provider?.vodSeriesEnabled) == true else { return "Not selected" }
-        guard let state = vodProgress else { return vodEnabled ? "Catalog not loaded yet" : "Enable in Live TV Providers" }
-        let count = kind == .movie ? state.movies : state.series
-        if vodStatus(kind) == "Failed" || vodStatus(kind) == "Unsupported" || vodStatus(kind) == "Authentication failed" {
-            let cached = kind == .movie ? cachedMovieCount : cachedSeriesCount
-            return cached > 0 ? "Previous catalog retained · \(cached.formatted()) available" : "No catalog imported"
-        }
-        guard count.total > 0 else { return "\(count.accepted.formatted()) available" }
-        if count.overLimit > 0, vodStatus(kind) == "Ready" {
-            return "\(count.accepted.formatted()) imported · \(count.overLimit.formatted()) over the on-device limit"
-        }
-        let percentage = Int(((count.fraction ?? 0) * 100).rounded(.down))
-        return "\(count.processed.formatted()) / \(count.total.formatted()) source records · \(percentage)%"
-    }
-
-    private func catalogCard(_ title: String, count: Int?, status: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.system(size: 27, weight: .bold))
-            Text(count.map { $0.formatted() } ?? "—")
-                .font(.system(size: 49, weight: .heavy).monospacedDigit())
-            Text(status).font(.system(size: 25, weight: .semibold)).foregroundStyle(.white)
-            Text(detail).font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
-                .lineLimit(2)
-        }
-        .frame(maxWidth: .infinity, minHeight: 192, alignment: .leading)
-        .padding(24)
-        .background(Color.siloSurface.opacity(0.9), in: RoundedRectangle(cornerRadius: 22))
-    }
-
-    @ViewBuilder private var actions: some View {
-        HStack(spacing: 20) {
-            if complete {
-                if liveStatus == "Ready" {
-                    Button("Start Watching", action: onClose)
-                        .buttonStyle(TVKyroChipStyle(isSelected: true, fontSize: 28, minHeight: 70))
-                        .focused($actionFocus, equals: .start)
-                }
-                if vodAvailable(.movie) {
-                    Button("Browse Movies") { browseKind = .movie }
-                        .buttonStyle(TVKyroChipStyle(isSelected: liveStatus != "Ready"))
-                        .focused($actionFocus, equals: .movie)
-                }
-                if vodAvailable(.series) {
-                    Button("Browse Series") { browseKind = .series }
-                        .buttonStyle(TVKyroChipStyle(isSelected: liveStatus != "Ready" && !vodAvailable(.movie)))
-                        .focused($actionFocus, equals: .series)
-                }
-                Button("Manage Provider", action: onManage).buttonStyle(TVKyroChipStyle())
-                    .focused($actionFocus, equals: .manage)
-                if liveFailed {
-                    Button("Retry Live TV") { Task { await service.refresh(providerID: progress.providerID) } }
-                        .buttonStyle(TVKyroChipStyle())
-                }
-                if vodFailed {
-                    Button("Retry Movies & Series") { Task { await vod.refresh(providerID: progress.providerID, liveTV: service) } }
-                        .buttonStyle(TVKyroChipStyle())
-                }
-            } else if [.connecting, .downloading, .importing, .categories].contains(progress.stage) {
-                Button("Cancel Import") { service.cancelImport() }.buttonStyle(TVKyroChipStyle())
-            } else if vodBlocked {
-                Button("Retry Movies & Series") {
-                    guard vod.activeProviderID == nil else { return }
-                    vodBlocked = false
-                    vodAttempted = true
-                    Task { await vod.refresh(providerID: progress.providerID, liveTV: service) }
-                }.buttonStyle(TVKyroChipStyle())
-            } else if vodEnabled, progress.isTerminal {
-                Button("Cancel Import") { vod.cancel() }.buttonStyle(TVKyroChipStyle())
-            }
-        }
-        .focusSection()
-        .onAppear { if complete { actionFocus = preferredAction } }
-    }
-
-    private var recordLine: String {
-        if let total = progress.count.total {
-            let percent = progress.count.fraction.map { " · \(Int(($0 * 100).rounded(.down)))%" } ?? ""
-            return "\(progress.count.processed.formatted()) / \(total.formatted()) source records\(percent)"
-        }
-        return "\(progress.count.processed.formatted()) source records processed"
-    }
-
-    private var skippedLine: String {
-        var parts: [String] = []
-        if progress.count.malformed > 0 { parts.append("\(progress.count.malformed.formatted()) malformed") }
-        if progress.count.duplicate > 0 { parts.append("\(progress.count.duplicate.formatted()) duplicate") }
-        if progress.count.unsupported > 0 { parts.append("\(progress.count.unsupported.formatted()) unsupported") }
-        if progress.count.limited > 0 { parts.append("\(progress.count.limited.formatted()) over limit") }
-        return parts.isEmpty ? "\(progress.count.rejected.formatted()) records not imported" : parts.joined(separator: " · ") + " records not imported"
     }
 }
 
@@ -2239,7 +1540,7 @@ struct TVLiveTVGuideRow: View {
     private func programColor(_ program: EPGProgram) -> Color {
         switch LiveTVGuideProgramState(program, at: .now) {
         case .past: LiveTVSurface.pastProgram
-        case .current: Color(hex: "#33333B")
+        case .current: Color(hex: "#333335")
         case .upcoming: LiveTVSurface.upcomingProgram
         }
     }
