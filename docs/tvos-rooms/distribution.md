@@ -6,6 +6,11 @@ job checks the pushed commit, builds with signing disabled, and rejects the
 stable identity before its separate publication job runs. Production workflows
 are unchanged.
 
+The catalog repository imports verified public Rooms TV prereleases every six
+hours using its own repository-scoped Actions token. The catalog workflow can
+also be run manually after a release. Kyro does not write to the catalog and
+does not need cross-repository write credentials.
+
 - Application: `com.cubbiestream.kyro.tvos.rooms` (Kyro X Rooms TV)
 - Top Shelf: `com.cubbiestream.kyro.tvos.rooms.topshelf`
 - Private shared preferences: `group.com.cubbiestream.kyro.tvos.rooms`

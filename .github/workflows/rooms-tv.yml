@@ -106,12 +106,6 @@ jobs:
           grep -Fx "Source: $GITHUB_SHA" dist/BUILD-INFO.txt
           printf '%s  %s\n' "$IPA_SHA" "$ipa" | sha256sum -c -
           python3 scripts/verify-rooms-tv.py "$ipa" "$VERSION" "$BUILD"
-      - name: Preflight separate catalog entry
-        env:
-          GH_TOKEN: ${{ secrets.KYRO }}
-        run: |
-          test -n "$GH_TOKEN"
-          python3 scripts/publish-rooms-tv-catalog.py --check
       - name: Publish unique experimental release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,7 +116,5 @@ jobs:
           gh release create "$tag" "$ipa" dist/BUILD-INFO.txt dist/RoomsTV.entitlements --target "$GITHUB_SHA" --prerelease \
             --title "Kyro X Rooms TV — Experimental $BUILD" \
             --notes "Unsigned arm64 tvOS 26.0+. Source: $GITHUB_SHA. SHA-256: $IPA_SHA. Physical Apple TV acceptance pending."
-      - name: Update only the Rooms TV catalog entry
-        env:
-          GH_TOKEN: ${{ secrets.KYRO }}
-        run: python3 scripts/publish-rooms-tv-catalog.py
+      # feather-apps imports the verified public release with its own
+      # repository-scoped GITHUB_TOKEN; no cross-repo write secret is needed.
