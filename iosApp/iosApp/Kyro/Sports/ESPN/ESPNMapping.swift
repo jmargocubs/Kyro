@@ -43,6 +43,10 @@ enum ESPNMapping {
 
         let wireStatus = competition.status ?? event.status
         let status = status(from: wireStatus)
+        // A game without a set time is sent as midnight US Eastern. Read as an instant, that is
+        // 11:00 PM the day before in Central.
+        let timeValid = competition.timeValid ?? wireStatus?.timeValid ?? true
+        let rawStart = startDate(competition.date ?? event.date)
         let seasonType = seasonType(from: event.season)
         let includesScore = status.isLive || status.isFinal || status == .postponed
         let home = KyroGameTeam(
@@ -64,7 +68,7 @@ enum ESPNMapping {
             season: event.season?.year,
             seasonType: seasonType,
             week: event.week?.number,
-            startTime: startDate(competition.date ?? event.date),
+            startTime: timeValid ? rawStart : rawStart.map(scheduledDayAnchor),
             status: status,
             statusDetail: statusDetail(from: wireStatus, status: status),
             home: home,
@@ -81,6 +85,7 @@ enum ESPNMapping {
             note: nonempty(competitionName) ?? nonempty(competition.altGameNote)
                 ?? competition.notes?.lazy.compactMap { nonempty($0.headline) }.first,
             situation: situation(from: competition.situation, league: league, status: status),
+            isStartTimeTBD: !timeValid,
             competitionKey: competitionKey
         )
     }

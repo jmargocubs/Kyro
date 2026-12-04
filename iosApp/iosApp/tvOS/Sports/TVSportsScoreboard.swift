@@ -1,120 +1,24 @@
 #if os(tvOS)
 import SwiftUI
 
-/// The featured event on the Sports page: teams and score on the left, team colors and logos on
-/// the right. No photograph is used because the providers supply none.
-struct TVSportsHero<Actions: View>: View {
+/// The matchup shared by the Sports page's featured event and the event page: each team owns half,
+/// with its logo at the outer edge and its score beside the status in the middle.
+struct TVSportsMatchup: View {
     let game: KyroSportsGame
-    let isPlaying: Bool
-    @ViewBuilder let actions: Actions
 
     var body: some View {
-        let colors = TVTeamColor.pair(away: game.away.team, home: game.home.team)
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                TVSportsStatusLine(game: game)
-                team(game.away)
-                team(game.home)
-                HStack(spacing: 24) { actions }.padding(.top, 14)
-            }
-            .frame(width: 720, alignment: .leading)
-            Spacer(minLength: 40)
-            HStack(spacing: 70) {
-                TVSportsTeamLogo(team: game.away.team, size: 230)
-                TVSportsTeamLogo(team: game.home.team, size: 230)
-            }
-            .padding(.trailing, 40)
+            side(game.away, isAway: true)
+            center.frame(width: 340)
+            side(game.home, isAway: false)
         }
-        .padding(44)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            ZStack {
-                Color.siloSurface
-                HStack(spacing: 0) { colors.away; colors.home }
-                    .padding(.leading, 700)
-                LinearGradient(stops: [.init(color: Color.siloSurface, location: 0.38), .init(color: .clear, location: 0.78)],
-                               startPoint: .leading, endPoint: .trailing)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-        .overlay(alignment: .topTrailing) { if isPlaying { TVKyroPlayingBadge().padding(24) } }
-        .focusSection()
-    }
-
-    private func team(_ side: KyroGameTeam) -> some View {
-        HStack(spacing: 24) {
-            TVSportsTeamLogo(team: side.team, size: 68)
-            Text(side.team.shortName).font(.system(size: 48, weight: .bold)).lineLimit(1).minimumScaleFactor(0.6)
-            Spacer(minLength: 20)
-            if game.hasScore, let score = side.score {
-                Text("\(score)").font(.system(size: 66, weight: .bold).monospacedDigit())
-            }
-        }
-        .foregroundStyle(Color.siloOnSurface)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A red dot and the clock for live events; the start time or result otherwise.
-struct TVSportsStatusLine: View {
-    let game: KyroSportsGame
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if game.status.isLive {
-                Circle().fill(KyroTheme.live).frame(width: 13, height: 13)
-                Text("Live").fontWeight(.bold)
-            }
-            Text(TVSportsFormat.statusText(game)).foregroundStyle(.white.opacity(0.85))
-            if let broadcast = game.broadcast, !broadcast.isEmpty {
-                Text(broadcast).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-            }
-        }
-        .font(.system(size: 27, weight: .medium))
         .foregroundStyle(.white)
-    }
-}
-
-/// The full-width team-color scoreboard at the top of an event.
-struct TVSportsScoreboard<Actions: View>: View {
-    let game: KyroSportsGame
-    @ViewBuilder let actions: Actions
-
-    private static var height: CGFloat { 390 }
-
-    var body: some View {
-        let colors = TVTeamColor.pair(away: game.away.team, home: game.home.team)
-        ZStack {
-            HStack(spacing: 0) {
-                side(game.away, isAway: true)
-                side(game.home, isAway: false)
-            }
-            VStack {
-                Spacer()
-                HStack(alignment: .center, spacing: 24) {
-                    actions
-                    Spacer(minLength: 20)
-                    TVSportsStatusLine(game: game)
-                }
-            }
-            .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
-            .padding(.bottom, 34)
-        }
-        .frame(height: Self.height)
-        // The colors continue under the menu bar to the top of the screen.
-        .background(alignment: .bottom) {
-            HStack(spacing: 0) { colors.away; colors.home }
-                .frame(height: Self.height + TVTopMenuLayout.contentTopInset)
-                .overlay {
-                    LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .center)
-                }
-        }
     }
 
     private func side(_ side: KyroGameTeam, isAway: Bool) -> some View {
-        HStack(alignment: .top, spacing: 26) {
+        HStack(spacing: 28) {
             if isAway {
-                TVSportsTeamLogo(team: side.team, size: 100)
+                TVSportsTeamLogo(team: side.team, size: 156)
                 name(side, alignment: .leading)
                 Spacer(minLength: 0)
                 score(side)
@@ -122,22 +26,24 @@ struct TVSportsScoreboard<Actions: View>: View {
                 score(side)
                 Spacer(minLength: 0)
                 name(side, alignment: .trailing)
-                TVSportsTeamLogo(team: side.team, size: 100)
+                TVSportsTeamLogo(team: side.team, size: 156)
             }
         }
-        .padding(.top, 40)
-        .padding(isAway ? .leading : .trailing, TVScreenLayout.pageHorizontalInset)
-        .padding(isAway ? .trailing : .leading, 70)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
 
     private func name(_ side: KyroGameTeam, alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: 4) {
-            Text(side.team.shortName).font(.system(size: 46, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
+        VStack(alignment: alignment, spacing: 6) {
+            if let rank = side.rank, rank > 0 {
+                Text("No. \(rank)").font(.system(size: 25, weight: .semibold)).opacity(0.8)
+            }
+            Text(side.team.shortName)
+                .font(.system(size: 46, weight: .bold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.65)
             if let record = side.displayRecord {
-                Text(record).font(.system(size: 27)).opacity(0.85)
+                Text(record).font(.system(size: 27, weight: .medium)).opacity(0.8)
             }
         }
         .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
@@ -147,11 +53,94 @@ struct TVSportsScoreboard<Actions: View>: View {
     private func score(_ side: KyroGameTeam) -> some View {
         if game.hasScore, let score = side.score {
             Text("\(score)")
-                .font(.system(size: 210, weight: .bold).monospacedDigit())
+                .font(.system(size: 116, weight: .bold).monospacedDigit())
                 .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, -34)
+                .minimumScaleFactor(0.6)
+                .opacity(game.status.isFinal && side.isWinner == false ? 0.6 : 1)
+                .layoutPriority(1)
+        }
+    }
+
+    /// The clock while live, the start time before, the result after.
+    private var center: some View {
+        VStack(spacing: 10) {
+            if game.status.isLive {
+                Text("LIVE")
+                    .font(.system(size: 23, weight: .heavy))
+                    .padding(.horizontal, 14).padding(.vertical, 4)
+                    .background(KyroTheme.live, in: RoundedRectangle(cornerRadius: 8))
+            }
+            ForEach(Array(TVSportsFormat.centerLines(game).enumerated()), id: \.offset) { index, line in
+                Text(line)
+                    .font(.system(size: index == 0 ? 36 : 29, weight: index == 0 ? .bold : .medium))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+            }
+            if let broadcast = game.broadcast, !broadcast.isEmpty {
+                Text(broadcast).font(.system(size: 25)).opacity(0.8).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+}
+
+/// Each team's color enters from its own edge and fades to charcoal behind the status, so neither
+/// clashes with the other.
+struct TVSportsTeamGradient: View {
+    let game: KyroSportsGame
+
+    var body: some View {
+        let colors = TVTeamColor.pair(away: game.away.team, home: game.home.team)
+        ZStack {
+            Color.siloSurface
+            LinearGradient(stops: [.init(color: colors.away, location: 0), .init(color: colors.away.opacity(0.55), location: 0.22),
+                                   .init(color: .clear, location: 0.5)], startPoint: .leading, endPoint: .trailing)
+            LinearGradient(stops: [.init(color: colors.home, location: 0), .init(color: colors.home.opacity(0.55), location: 0.22),
+                                   .init(color: .clear, location: 0.5)], startPoint: .trailing, endPoint: .leading)
+        }
+    }
+}
+
+/// The featured event on the Sports page. No photograph is used because the providers supply none.
+struct TVSportsHero<Actions: View>: View {
+    let game: KyroSportsGame
+    let isPlaying: Bool
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        VStack(spacing: 30) {
+            TVSportsMatchup(game: game)
+            HStack(spacing: 24) { actions }
+        }
+        .padding(.horizontal, 44)
+        .padding(.vertical, 34)
+        .background {
+            TVSportsTeamGradient(game: game).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .overlay(alignment: .topTrailing) { if isPlaying { TVKyroPlayingBadge().padding(24) } }
+        .focusSection()
+    }
+}
+
+/// The full-width matchup at the top of an event.
+struct TVSportsScoreboard<Actions: View>: View {
+    let game: KyroSportsGame
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        VStack(spacing: 26) {
+            TVSportsMatchup(game: game)
+            HStack(spacing: 24) { actions }
+        }
+        .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
+        .padding(.top, 24)
+        .padding(.bottom, 34)
+        // The colors continue under the menu bar to the top of the screen.
+        .background(alignment: .bottom) {
+            TVSportsTeamGradient(game: game)
+                .overlay { LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .center) }
+                .padding(.top, -TVTopMenuLayout.contentTopInset)
         }
     }
 }

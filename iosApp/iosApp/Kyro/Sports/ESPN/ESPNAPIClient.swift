@@ -17,10 +17,14 @@ struct URLSessionESPNTransport: ESPNTransport {
             guard let http = response as? HTTPURLResponse else {
                 throw KyroSportsDataError.malformedResponse
             }
+            if !(200...299).contains(http.statusCode), http.statusCode != 304 {
+                KyroLifecycleJournal.recordSportsFailure(request, "status=\(http.statusCode) server=\(http.value(forHTTPHeaderField: "Server") ?? "?")")
+            }
             return (data, http)
         } catch is CancellationError {
             throw KyroSportsDataError.cancelled
         } catch let error as URLError {
+            if error.code != .cancelled { KyroLifecycleJournal.recordSportsFailure(request, "urlerror=\(error.code.rawValue)") }
             switch error.code {
             case .cancelled: throw KyroSportsDataError.cancelled
             case .timedOut: throw KyroSportsDataError.timedOut
@@ -31,6 +35,7 @@ struct URLSessionESPNTransport: ESPNTransport {
             }
         }
     }
+
 }
 
 /// What a cached scoreboard says about how soon it can change. Computed once
@@ -127,6 +132,7 @@ struct ESPNScoreboardPayload: Sendable {
 /// starting the same request twice; response bytes are decoded before they can
 /// enter the cache. Memory is bounded by entry count and total response bytes.
 actor ESPNAPIClient {
+    static let shared = ESPNAPIClient()
     static let maxResponseBytes = 8 * 1024 * 1024
     static let maxCachedEntries = 64
     static let maxCachedBytes = 24 * 1024 * 1024
@@ -148,7 +154,7 @@ actor ESPNAPIClient {
     private struct InFlight {
         let id: UUID
         let task: Task<NetworkResult, Error>
-        var waiters: Int
+        var waiters: Set<UUID>
     }
 
     private let baseURL: URL
@@ -181,6 +187,7 @@ actor ESPNAPIClient {
         ignoreFreshness: Bool = false,
         competitionKey: String? = nil
     ) async throws -> ESPNScoreboardPayload {
+        guard !Task.isCancelled else { throw KyroSportsDataError.cancelled }
         let key = cacheKey(league: league, dates: dates, competitionKey: competitionKey)
         let currentDate = now()
         let stored = entries[key]
@@ -190,9 +197,10 @@ actor ESPNAPIClient {
         }
 
         let id: UUID
+        let waiter = UUID()
         let task: Task<NetworkResult, Error>
         if var existing = inFlight[key] {
-            existing.waiters += 1
+            existing.waiters.insert(waiter)
             inFlight[key] = existing
             id = existing.id
             task = existing.task
@@ -201,7 +209,7 @@ actor ESPNAPIClient {
                                          competitionKey: competitionKey)
             let transport = transport
             let newTask = Task<NetworkResult, Error> {
-                let (data, response) = try await transport.send(request)
+                let (data, response) = try await Self.sendWithTransientRetry(request, transport: transport)
                 try Task.checkCancellation()
                 switch response.statusCode {
                 case 200...299:
@@ -228,7 +236,7 @@ actor ESPNAPIClient {
             }
             id = UUID()
             task = newTask
-            inFlight[key] = InFlight(id: id, task: newTask, waiters: 1)
+            inFlight[key] = InFlight(id: id, task: newTask, waiters: [waiter])
         }
 
         do {
@@ -236,13 +244,15 @@ actor ESPNAPIClient {
                 try await task.value
             } onCancel: {
                 // The shared request is cancelled only when no caller is left.
-                Task { await self.abandon(key: key, id: id) }
+                Task { await self.leave(key: key, id: id, waiter: waiter, cancelled: true) }
             }
-            finish(key: key, id: id)
+            try Task.checkCancellation()
+            leave(key: key, id: id, waiter: waiter, cancelled: false)
             store(result, for: key)
             return ESPNScoreboardPayload(response: result.response, refreshError: nil)
         } catch {
-            finish(key: key, id: id)
+            leave(key: key, id: id, waiter: waiter, cancelled: Task.isCancelled)
+            if Task.isCancelled { throw KyroSportsDataError.cancelled }
             if let stale = stalePayload(stored, policy: policy, at: currentDate, error: error) {
                 return stale
             }
@@ -250,19 +260,12 @@ actor ESPNAPIClient {
         }
     }
 
-    /// Drops the in-flight record once its last waiter returns.
-    private func finish(key: String, id: UUID) {
-        guard var record = inFlight[key], record.id == id else { return }
-        record.waiters -= 1
-        if record.waiters <= 0 { inFlight[key] = nil } else { inFlight[key] = record }
-    }
-
-    /// A cancelled caller leaves; the last one out cancels the network task.
-    private func abandon(key: String, id: UUID) {
-        guard var record = inFlight[key], record.id == id else { return }
-        record.waiters -= 1
-        if record.waiters <= 0 {
-            record.task.cancel()
+    /// Cancellation and completion may both arrive for one caller. A waiter
+    /// leaves once, so it cannot cancel another caller's shared request.
+    private func leave(key: String, id: UUID, waiter: UUID, cancelled: Bool) {
+        guard var record = inFlight[key], record.id == id, record.waiters.remove(waiter) != nil else { return }
+        if record.waiters.isEmpty {
+            if cancelled { record.task.cancel() }
             inFlight[key] = nil
         } else {
             inFlight[key] = record
@@ -320,10 +323,35 @@ actor ESPNAPIClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         return request
+    }
+
+    private static func sendWithTransientRetry(
+        _ request: URLRequest,
+        transport: any ESPNTransport
+    ) async throws -> (Data, HTTPURLResponse) {
+        let first = try await transport.send(request)
+        let status = first.1.statusCode
+        guard status == 429 || status == 503 else { return first }
+        let retryAfter = first.1.value(forHTTPHeaderField: "Retry-After")
+            .flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
+        let fallback: TimeInterval = status == 429 ? 0.5 : 0.25
+        // Do not retry sooner than the server permits. A longer wait belongs
+        // to a later refresh, not this foreground request.
+        guard responseAllowsRetry(first.1, delay: retryAfter) else { return first }
+        let delay = max(retryAfter ?? fallback, 0.05)
+        try await Task.sleep(for: .seconds(delay))
+        try Task.checkCancellation()
+        return try await transport.send(request)
+    }
+
+    private static func responseAllowsRetry(_ response: HTTPURLResponse, delay: TimeInterval?) -> Bool {
+        if let delay { return delay.isFinite && (0...3).contains(delay) }
+        return response.value(forHTTPHeaderField: "Retry-After") == nil
     }
 
     private func cacheKey(league: KyroSportLeague, dates: String?, competitionKey: String?) -> String {
@@ -347,7 +375,7 @@ actor ESPNAPIClient {
 
     private func normalize(_ error: Error) -> KyroSportsDataError {
         if let error = error as? KyroSportsDataError { return error }
-        if error is CancellationError { return .cancelled }
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return .cancelled }
         return .offline
     }
 }

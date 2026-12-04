@@ -132,6 +132,8 @@ enum KyroSportsEventDetailError: Error, Equatable, Sendable {
     case unsupportedLeague
     case eventNotMatched
     case unavailable
+    /// The provider answered and declined (HTTP 401, 403 or 451), which a VPN can cause.
+    case refused
     case malformedResponse
     case cancelled
 
@@ -143,6 +145,8 @@ enum KyroSportsEventDetailError: Error, Equatable, Sendable {
             "Kyro could not safely match details to this event."
         case .unavailable:
             "Event details are unavailable right now."
+        case .refused:
+            "ESPN refused this request. A VPN or network filter can cause that."
         case .malformedResponse:
             "The event details could not be read."
         case .cancelled:

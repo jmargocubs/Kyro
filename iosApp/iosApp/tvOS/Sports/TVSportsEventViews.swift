@@ -5,11 +5,24 @@ import NukeUI
 // MARK: - Shared pieces
 
 enum TVSportsFormat {
-    /// "Today 7:30 PM" style start text. Never shows a clock time the provider did not give.
+    /// "Today · 7:30 PM" in the Apple TV's own time zone. Never a clock time the provider did not give.
     static func startText(_ game: KyroSportsGame) -> String {
         guard let start = game.startTime else { return "Time TBD" }
-        if game.isStartTimeTBD { return start.formatted(.dateTime.weekday(.abbreviated).month().day()) + " · Time TBD" }
-        return start.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute())
+        return KyroSportsStartTimeText.line(start: start, isTimeTBD: game.isStartTimeTBD, now: .now,
+                                            calendar: .autoupdatingCurrent)
+    }
+
+    /// The same, naming the zone, so a wrong Apple TV clock setting is visible.
+    static func startTextWithZone(_ game: KyroSportsGame) -> String {
+        guard let start = game.startTime, !game.isStartTimeTBD else { return startText(game) }
+        let zone = TimeZone.autoupdatingCurrent.abbreviation(for: start) ?? ""
+        return "\(startText(game)) \(zone)"
+    }
+
+    /// The matchup's middle: "Today" over "7:30 PM", or the clock or result.
+    static func centerLines(_ game: KyroSportsGame) -> [String] {
+        guard game.status.isScheduled else { return [game.statusLine] }
+        return startText(game).components(separatedBy: " · ")
     }
 
     static func statusText(_ game: KyroSportsGame) -> String {
@@ -218,57 +231,67 @@ struct TVSportsEventDetailView: View {
 
     @ViewBuilder
     private var overview: some View {
-        row("Status", TVSportsFormat.statusText(game))
+        if game.status.isScheduled {
+            row("Starts", TVSportsFormat.startTextWithZone(game))
+        } else {
+            row("Status", TVSportsFormat.statusText(game))
+        }
         if let venue = game.venue, !venue.isEmpty { row("Venue", venue) }
         if let broadcast = game.broadcast, !broadcast.isEmpty { row("Broadcast", broadcast) }
         if let note = game.note, !note.isEmpty { row("Event", note) }
-        if let tournament = game.tournament, !tournament.isEmpty {
+        if let tournament = game.tournament, !tournament.isEmpty, tournament != game.note {
             row("Tournament", [tournament, game.round].compactMap { $0 }.joined(separator: " · "))
         }
         if let situation = game.situation, !situation.isEmpty { row("Situation", situation) }
         if !game.periods.isEmpty {
             row("Scoring", game.periods.map { "\($0.label) \($0.awayScore ?? 0)-\($0.homeScore ?? 0)" }.joined(separator: "   "))
         }
-        loadStateRow
+        if let pregame = loaded?.pregame, pregame.hasGameContent {
+            TVSportsPregameOverview(context: pregame, game: game)
+        } else {
+            notice
+        }
     }
 
+    /// The game's own statistics once it starts. Before that, season figures, labeled as such.
     @ViewBuilder
     private var teamStats: some View {
         let teams = loaded?.teamStatistics ?? []
         if teams.count >= 2 {
-            let first = teams[0], second = teams[1]
-            ForEach(first.statistics) { stat in
-                HStack {
-                    Text(stat.value).frame(width: 220, alignment: .leading)
-                    Text(stat.label).frame(maxWidth: .infinity)
-                    Text(second.statistics.first { $0.label == stat.label }?.value ?? "–")
-                        .frame(width: 220, alignment: .trailing)
-                }
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(Color.siloOnSurface)
-                .tvReadableRowFocus()
-            }
+            TVSportsComparisonTable(left: teams[0].abbreviation, right: teams[1].abbreviation,
+                                    rows: TVSportsComparison.rows(teams[0].statistics, teams[1].statistics))
+        } else if let away = loaded?.pregame?.away, let home = loaded?.pregame?.home,
+                  !away.seasonStatistics.isEmpty || !home.seasonStatistics.isEmpty {
+            heading("Season averages")
+            TVSportsComparisonTable(left: away.abbreviation, right: home.abbreviation,
+                                    rows: TVSportsComparison.rows(away.seasonStatistics, home.seasonStatistics))
         } else {
-            loadStateRow
+            notice
         }
     }
 
     @ViewBuilder
     private var playerStats: some View {
         let teams = loaded?.playerBoxScores ?? []
-        if teams.isEmpty {
-            loadStateRow
+        if let pregame = loaded?.pregame, teams.isEmpty, let away = pregame.away, let home = pregame.home,
+           !away.leaders.isEmpty || !home.leaders.isEmpty {
+            heading("Season leaders")
+            HStack(alignment: .top, spacing: 40) {
+                TVSportsLeaderList(team: away)
+                TVSportsLeaderList(team: home)
+            }
+        } else if teams.isEmpty {
+            notice
         } else {
             let index = min(playerTeamIndex, teams.count - 1)
             HStack(spacing: 18) {
                 ForEach(Array(teams.enumerated()), id: \.element.id) { offset, team in
-                    Button(team.abbreviation) { playerTeamIndex = offset }
+                    Button(team.displayName) { playerTeamIndex = offset }
                         .buttonStyle(TVKyroChipStyle(isSelected: index == offset))
                 }
             }
             ForEach(teams[index].groups) { group in
-                Text(group.name).font(.system(size: 28, weight: .bold)).foregroundStyle(KyroTheme.accentInk)
-                    .padding(.top, 12)
+                heading(group.name)
                 ForEach(group.tables(maximumColumns: 12)) { table in
                     statColumns(name: "Player", values: table.labels)
                         .foregroundStyle(Color.siloSecondaryText)
@@ -286,6 +309,10 @@ struct TVSportsEventDetailView: View {
         }
     }
 
+    private func heading(_ title: String) -> some View {
+        Text(title).font(.system(size: 31, weight: .bold)).foregroundStyle(.white).padding(.top, 12)
+    }
+
     private func statColumns(name: String, values: [String]) -> some View {
         HStack(spacing: 8) {
             Text(name).frame(width: 330, alignment: .leading).lineLimit(1)
@@ -301,7 +328,7 @@ struct TVSportsEventDetailView: View {
     private var news: some View {
         let items = loaded?.news ?? []
         if items.isEmpty {
-            loadStateRow
+            notice
         } else {
             ForEach(items.prefix(20)) { item in
                 VStack(alignment: .leading, spacing: 4) {
@@ -351,23 +378,21 @@ struct TVSportsEventDetailView: View {
 
     // MARK: Helpers
 
+    /// Says why a tab has nothing to show: still loading, refused, not started, or not published.
     @ViewBuilder
-    private var loadStateRow: some View {
-        switch details.phase {
-        case .loading, .idle:
-            HStack(spacing: 14) { ProgressView(); Text("Loading event details…") }
-                .font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
-        case .failed(let error):
-            if tab != .overview {
-                Text(error.userMessage).font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
+    private var notice: some View {
+        let message = TVSportsDetailNotice.make(tab: tab, status: game.status, phase: details.phase,
+                                                hasDetails: loaded != nil)
+        if let message {
+            HStack(spacing: 24) {
+                if message.isLoading { ProgressView() }
+                Text(message.text).font(.system(size: 27)).foregroundStyle(KyroTheme.textSecondary)
+                if message.canRetry {
+                    Button("Try Again") { Task { await details.load(for: game, force: true) } }
+                        .buttonStyle(TVKyroActionStyle())
+                }
             }
-        case .loaded:
-            if loaded?.hasStatistics == false, tab != .overview, tab != .news {
-                Text("Statistics are not published for this event yet.")
-                    .font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
-            } else if tab == .news, (loaded?.news ?? []).isEmpty {
-                Text("No news for this event.").font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
-            }
+            .padding(.vertical, 20)
         }
     }
 

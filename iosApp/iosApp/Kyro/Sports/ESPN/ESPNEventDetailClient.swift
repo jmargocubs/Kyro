@@ -62,6 +62,8 @@ actor ESPNEventDetailResponseCache {
                 guard let stored else { throw KyroSportsEventDetailError.malformedResponse }
                 return Entry(data: stored.data, etag: stored.etag, storedAt: current,
                              freshFor: freshness)
+            case 401, 403, 451:
+                throw KyroSportsEventDetailError.refused
             default:
                 throw KyroSportsEventDetailError.unavailable
             }

@@ -54,6 +54,12 @@ enum KyroLifecycleJournal {
         queue.async { append(text) }
     }
 
+    /// A failed public sports request: host and path, never the query.
+    static func recordSportsFailure(_ request: URLRequest, _ outcome: String) {
+        record("sports", "request_failed",
+               "\(outcome) \(request.url?.host() ?? "?")\(request.url?.path() ?? "")")
+    }
+
     /// Waits for queued lines; tests and Copy use it.
     static func flush() {
         queue.sync {}

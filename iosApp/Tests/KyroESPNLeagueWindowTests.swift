@@ -93,6 +93,23 @@ final class KyroESPNLeagueWindowTests: XCTestCase {
         XCTAssertTrue(nfl.allSatisfy { $0.status.isScheduled && $0.seasonType == .regular })
     }
 
+    func testAGameWithoutASetTimeStaysOnItsOwnDayInCentral() throws {
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: fixture("espn_nfl_live_payload_shape")) as? [String: Any]
+        )
+        var event = try XCTUnwrap((object["events"] as? [[String: Any]])?.first)
+        var competition = try XCTUnwrap((event["competitions"] as? [[String: Any]])?.first)
+        competition["date"] = "2026-12-27T05:00Z"
+        competition["timeValid"] = false
+        event["competitions"] = [competition]
+        object["events"] = [event]
+        let data = try JSONSerialization.data(withJSONObject: object)
+        let response = try JSONDecoder().decode(ESPNScoreboardResponse.self, from: data)
+        let game = try XCTUnwrap(response.events.compactMap { ESPNMapping.game(from: $0, league: .nfl) }.first)
+        XCTAssertTrue(game.isStartTimeTBD)
+        XCTAssertEqual(calendar("America/Chicago").component(.day, from: try XCTUnwrap(game.startTime)), 27)
+    }
+
     // MARK: NBA
 
     func testNBAFinalsMapTeamsScoresRecordsQuartersAndLogos() throws {
@@ -316,6 +333,18 @@ final class KyroESPNLeagueWindowTests: XCTestCase {
         XCTAssertEqual(output.games.count, 2)
         XCTAssertEqual(output.refreshError, .httpStatus(500))
         XCTAssertTrue(output.isStale)
+    }
+
+    func testAChosenCollegeFootballDayAsksForThatDay() async throws {
+        let transport = ConcurrencyProbeTransport { [empty] _ in (empty, 200) }
+        let provider = ESPNSportsProvider(client: ESPNAPIClient(transport: transport),
+                                          calendar: calendar("America/Chicago"))
+        _ = try await provider.fetchLeagueDay(league: .collegeFootball, date: try date("2026-12-12T18:00:00Z"),
+                                              now: try date("2026-12-04T18:00:00Z"), force: false)
+        // A Central day can reach into the neighboring Eastern one, but never into the current week.
+        let days = Set(transport.allRequests.map { query($0, "dates") })
+        XCTAssertTrue(days.contains("20261212"))
+        XCTAssertTrue(days.isSubset(of: ["20261211", "20261212", "20261213"]))
     }
 
     func testAllDaysFailingThrowsAndEmptyScheduleIsNotAnError() async throws {

@@ -6,7 +6,7 @@ import NukeUI
 /// of requesting the same days again.
 @MainActor
 enum TVSportsStores {
-    static let hub = KyroSportsHubStore(preferences: .standard)
+    static let hub = KyroSportsHubStore(calendar: .autoupdatingCurrent, preferences: .standard)
     static let details = KyroSportsEventDetailStore()
 }
 
@@ -33,6 +33,7 @@ struct TVSportsHubView: View {
         case day(Date)
         case game(KyroGameID)
         case bannerAction
+        case retry
     }
 
     private let columns = [GridItem(.adaptive(minimum: TVSportsLayout.minimumCardWidth),
@@ -94,7 +95,7 @@ struct TVSportsHubView: View {
                     VStack(alignment: .leading, spacing: 22) {
                         dayRow
                         if page.day.isEmpty {
-                            dayNotice(hasFeatured: page.featured != nil)
+                            dayNotice(hasOtherEvents: !page.games.isEmpty)
                         } else {
                             grid(page.day)
                         }
@@ -236,28 +237,51 @@ struct TVSportsHubView: View {
         .focusSection()
     }
 
-    /// What stands in for the day's games. Focus stays on the day chips above it.
+    /// What stands in for the day's games. "No games" appears only when every selected league
+    /// answered for that day; a failed or unfinished load names its reason and can be retried.
     @ViewBuilder
-    private func dayNotice(hasFeatured: Bool) -> some View {
-        HStack(spacing: 18) {
-            if store.isLoadingSelectedDay || store.phase == .loading {
+    private func dayNotice(hasOtherEvents: Bool) -> some View {
+        let notice = TVSportsDayNotice.make(coverage: store.scheduleCoverage, empty: store.noGamesState,
+                                            isLoading: store.isLoadingSelectedDay || store.phase == .loading,
+                                            hasOtherEvents: hasOtherEvents)
+        HStack(spacing: 26) {
+            if notice.isLoading {
                 ProgressView()
-                Text("Loading events")
-            } else if let notice = store.refreshNotice {
-                Text(notice.title)
             } else {
-                Text(hasFeatured ? "Nothing else is scheduled for this day." : "No events on this day. Choose another day.")
+                Image(systemName: notice.symbol).font(.system(size: 44)).foregroundStyle(KyroTheme.textSecondary)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(notice.title).font(.system(size: 31, weight: .semibold)).foregroundStyle(.white)
+                if let message = notice.message {
+                    Text(message).font(.system(size: 26)).foregroundStyle(KyroTheme.textSecondary)
+                }
+            }
+            Spacer(minLength: 20)
+            if notice.canRetry {
+                Button("Try Again") {
+                    Task {
+                        await store.refresh()
+                        // The button leaves with the notice, so focus goes to the chosen day.
+                        if focus == .retry || focus == nil, store.scheduleCoverage == .games || store.scheduleCoverage == .empty {
+                            focus = .day(store.selectedDay)
+                        }
+                    }
+                }
+                .buttonStyle(TVKyroActionStyle())
+                .focused($focus, equals: .retry)
             }
         }
-        .font(.siloBody)
-        .foregroundStyle(KyroTheme.textSecondary)
-        .padding(.vertical, 24)
+        .padding(30)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous))
+        .focusSection()
     }
 
     // MARK: Actions
 
     private func skipEmptyDay() {
-        guard !choseDay, page.featured == nil, store.lastRefreshError == nil, !store.isLoadingSelectedDay, store.phase != .loading,
+        // Only a day known to be empty is skipped. A day that failed to load stays, and says so.
+        guard !choseDay, page.featured == nil, store.scheduleCoverage == .empty, !store.isLoadingSelectedDay,
               let next = TVSportsFeed.nextDay(after: store.selectedDay, browseDays: store.browseDays) else { return }
         store.selectDay(next)
     }

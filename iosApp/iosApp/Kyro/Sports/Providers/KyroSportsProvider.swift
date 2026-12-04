@@ -14,6 +14,8 @@ enum KyroSportsDataError: Error, Equatable, Sendable {
         switch self {
         case .offline: "You're offline."
         case .timedOut: "Scores are taking too long to load."
+        case .httpStatus(401), .httpStatus(403), .httpStatus(451):
+            "ESPN refused this request. A VPN or network filter can cause that."
         case .httpStatus: "Scores are unavailable right now."
         case .malformedResponse: "Scores couldn't be read."
         case .cancelled: ""

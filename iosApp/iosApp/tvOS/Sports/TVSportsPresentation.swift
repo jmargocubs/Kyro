@@ -29,6 +29,80 @@ struct TVSportsPage: Equatable {
     var games: [KyroSportsGame] { (featured.map { [$0] } ?? []) + live + day }
 }
 
+/// What replaces the day's games when there are none to show.
+struct TVSportsDayNotice: Equatable {
+    var title: String
+    var message: String?
+    var symbol = "calendar"
+    var isLoading = false
+    var canRetry = false
+
+    static func make(coverage: KyroSportsDateCoverage, empty: KyroSportsDashboardEmptyState,
+                     isLoading: Bool, hasOtherEvents: Bool) -> TVSportsDayNotice {
+        if isLoading { return TVSportsDayNotice(title: "Loading events", isLoading: true) }
+        switch coverage {
+        case .games:
+            return TVSportsDayNotice(title: "Nothing else is scheduled for this day")
+        case .empty where hasOtherEvents:
+            return TVSportsDayNotice(title: "Nothing is scheduled for this day")
+        case .empty, .outsideFeed:
+            return TVSportsDayNotice(title: empty.title, message: empty.message, symbol: empty.symbolName)
+        case .unavailable, .failed, .offline:
+            return TVSportsDayNotice(title: empty.title, message: empty.message, symbol: empty.symbolName, canRetry: true)
+        }
+    }
+}
+
+/// Why an event tab is empty. A failed request never reads as missing statistics.
+struct TVSportsDetailNotice: Equatable {
+    let text: String
+    var isLoading = false
+    var canRetry = false
+
+    static func make(tab: TVSportsDetailTab, status: KyroGameStatus, phase: KyroSportsEventDetailStore.Phase,
+                     hasDetails: Bool) -> TVSportsDetailNotice? {
+        switch phase {
+        case .idle, .loading:
+            if !hasDetails { return TVSportsDetailNotice(text: "Loading event details", isLoading: true) }
+        case .failed(.unsupportedLeague):
+            return tab == .overview ? nil : TVSportsDetailNotice(text: KyroSportsEventDetailError.unsupportedLeague.userMessage)
+        case .failed(let error):
+            if !hasDetails { return TVSportsDetailNotice(text: error.userMessage, canRetry: true) }
+        case .loaded: break
+        }
+        switch tab {
+        case .overview, .streams: return nil
+        case .news: return TVSportsDetailNotice(text: "There is no news for this event.")
+        case .stats, .players:
+            let kind = tab == .stats ? "Team" : "Player"
+            return TVSportsDetailNotice(text: status.isScheduled
+                ? "\(kind) statistics appear once the game starts."
+                : "\(kind) statistics aren’t published for this event.")
+        }
+    }
+}
+
+/// Two teams' figures matched by label, in the away team's order, then what only the home team has.
+enum TVSportsComparison {
+    struct Row: Identifiable, Equatable {
+        let label: String
+        let left: String
+        let right: String
+        var id: String { label }
+    }
+
+    static func rows(_ left: [KyroSportsStatistic], _ right: [KyroSportsStatistic]) -> [Row] {
+        let leftValues = Dictionary(left.map { ($0.label, $0.value) }, uniquingKeysWith: { first, _ in first })
+        let rightValues = Dictionary(right.map { ($0.label, $0.value) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        return (left + right).compactMap { statistic in
+            guard seen.insert(statistic.label).inserted else { return nil }
+            return Row(label: statistic.label, left: leftValues[statistic.label] ?? "–",
+                       right: rightValues[statistic.label] ?? "–")
+        }
+    }
+}
+
 enum TVSportsFeed {
     /// The day a feed opens on.
     static func defaultDay(now: Date, calendar: Calendar) -> Date { calendar.startOfDay(for: now) }
