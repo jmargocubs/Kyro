@@ -24,10 +24,14 @@ with ZipFile(ipa) as archive:
         require(not path.is_absolute() and ".." not in path.parts and "\\" not in name,
                 "Unsafe ZIP path")
         require(name == "Payload/" or name.startswith(root), "Unexpected package content")
-        require("_CodeSignature" not in path.parts
+        # Pinned vendor frameworks carry public CodeResources manifests.
+        # The main app and extension must still be unsigned.
+        vendor_manifest = re.fullmatch(re.escape(root) +
+            r"Frameworks/(?:AetherLib\w+|DTSX)\.framework/_CodeSignature/(?:CodeResources)?", name)
+        require(("_CodeSignature" not in path.parts or vendor_manifest)
                 and path.suffix.lower() not in {".p12", ".p8", ".pem", ".key", ".cer", ".mobileprovision"}
                 and not path.name.startswith((".env", "Local.xcconfig")),
-                "Unexpected signing or credential file")
+                f"Unexpected signing or credential file: {name}")
     for folder, expected, binary in ((root, bundle, "SiloTV"),
                                       (extension, bundle + ".topshelf", "SiloTVTopShelf")):
         info = plistlib.loads(archive.read(folder + "Info.plist"))

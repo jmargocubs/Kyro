@@ -55,6 +55,7 @@ jobs:
             "SILO_TV_ENTITLEMENTS=$entitlements" "SILO_TOPSHELF_ENTITLEMENTS=$entitlements" \
             SILO_USER_INDEPENDENT_KEYCHAIN=NO > "$RUNNER_TEMP/rooms-build.log" 2>&1 \
             || { tail -100 "$RUNNER_TEMP/rooms-build.log"; exit 1; }
+          grep -F '** ARCHIVE SUCCEEDED **' "$RUNNER_TEMP/rooms-build.log"
           cd ..
           mkdir -p "$RUNNER_TEMP/package/Payload" dist
           ditto "$RUNNER_TEMP/RoomsTV.xcarchive/Products/Applications/SiloTV.app" \
