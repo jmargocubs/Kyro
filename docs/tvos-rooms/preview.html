@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kyro X · Apple TV Rooms</title>
+<style>
+  *{box-sizing:border-box}
+  body{font:16px/1.4 system-ui,sans-serif}
+  main{container-type:inline-size}
+  h2,p{margin:0}
+  .caption{font-size:13px;color:var(--foreground);opacity:.8;margin:0 0 10px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .panel{min-width:0}
+  .label{font-size:14px;font-weight:650;margin:0 0 5px}
+  .screen{container-type:inline-size;aspect-ratio:16/9;position:relative;overflow:hidden;border-radius:8px;background:radial-gradient(ellipse at 12% 4%,#392028 0%,#191317 52%,#100e11 85%);color:#fff5fa}
+  .ui{position:absolute;inset:0;padding:4% 5%;font-size:2.55cqw;line-height:1.15}
+  .bar{display:flex;align-items:center;justify-content:space-between;gap:1%;height:13%;position:relative;z-index:1}
+  .wordmark{font-weight:950;letter-spacing:-.09em;font-style:italic;font-size:4.3cqw;color:#fff;white-space:nowrap}
+  .wordmark b{color:#f4556e}
+  .links{display:flex;align-items:center;gap:.25em;font-weight:620}
+  .links span,.utilities{padding:.42em .54em;white-space:nowrap}
+  .current{border-radius:2em;background:#fff2}
+  .utilities{padding:0;font-size:1.15em;color:#f7e9ee;letter-spacing:.12em}
+  .title{font-size:6.6cqw;font-weight:760;letter-spacing:-.04em;margin-top:4%}
+  .sub{color:#d4c3cc;margin:.15em 0 1.1em}
+  .band{font-size:2.9cqw;font-weight:660;margin-bottom:.33em}
+  .tiles{display:flex;gap:.44em;margin-bottom:.72em;width:111%}
+  .tile{flex:0 0 21%;min-width:0;display:flex;flex-direction:column;justify-content:end;gap:.26em;border:1px solid #fff3;background:#2e232a;border-radius:.46em;padding:.54em;font-weight:680;font-size:.91em;height:3.95em}
+  .tile i{font:1.12em/1 system-ui}
+  .tile.focus{background:#f9f2f6;color:#1d141b;border-color:white;outline:1px solid white;outline-offset:1px}
+  .home{background:#111017}
+  .landscape{position:absolute;inset:0;width:100%;height:100%}
+  .scrim{position:absolute;inset:0;background:linear-gradient(90deg,#101018 3%,#101018cc 37%,transparent 80%),linear-gradient(0deg,#101018 3%,#10101870 41%,transparent 71%)}
+  .hero{position:relative;margin-top:6%}
+  .meta{color:#dcd0d7;font-size:.86em;letter-spacing:.035em}
+  .hero h2{font-size:8cqw;letter-spacing:-.045em;margin:.05em 0}
+  .hero p{color:#ded1d8}
+  .feed{margin-top:6%}
+  .poster{position:relative;height:4.65em;background:linear-gradient(148deg,#9a4651,#1c1530 75%);color:white;overflow:hidden}
+  .poster.focus{background:linear-gradient(148deg,#965367,#251b32 75%);color:white}
+  .poster:nth-child(2){background:linear-gradient(155deg,#3a665f,#191523 74%)}
+  .poster:nth-child(3){background:linear-gradient(150deg,#62688c,#1e1c2c 74%)}
+  .poster:nth-child(4){background:linear-gradient(150deg,#ae783e,#2b1929 74%)}
+  .progress{height:.2em;position:absolute;bottom:0;left:0;width:63%;background:#ff526c}
+  .wide .tile{height:3.95em}
+  .wide .tile i{font-size:1.65em}
+  @container(max-width:495px){.grid{grid-template-columns:1fr}}
+</style>
+<main>
+  <p class="caption">Design preview · Sample data, not Apple TV screenshots. White outlines indicate remote focus.</p>
+  <div class="grid">
+    <section class="panel">
+      <p class="label">Home · Resume from the marquee and shelves</p>
+      <div class="screen home">
+        <svg class="landscape" viewBox="0 0 640 360" aria-hidden="true">
+          <defs><linearGradient id="sky" x2=".3" y2="1"><stop stop-color="#46324f"/><stop offset=".65" stop-color="#bb6b72"/><stop offset="1" stop-color="#4d3b53"/></linearGradient></defs>
+          <rect width="640" height="360" fill="url(#sky)"/><circle cx="501" cy="118" r="34" fill="#e9a89a"/>
+          <path d="M0 267L164 155L210 202L316 88L386 161L413 140L470 192L529 150L640 221V360H0Z" fill="#49394e"/>
+          <path d="M0 300L234 218L283 251L402 198L547 249L598 218L640 237V360H0Z" fill="#281f35"/>
+          <path d="M314 252L470 244L614 269L492 265L429 278L347 271Z" fill="#b87380" opacity=".69"/>
+        </svg>
+        <div class="scrim"></div>
+        <div class="ui">
+          <div class="bar"><span class="wordmark">KYRO&nbsp;<b>X</b></span><div class="links"><span class="current">Home</span><span>Watch</span><span>Live</span><span>Listen</span></div><span class="utilities" aria-label="Search, Settings, Profile">⌕ ⚙ ◉</span></div>
+          <div class="hero"><span class="meta">DRAMA · 2026 · S1 E4</span><h2>North of Dusk</h2><p>A last light on the water.</p></div>
+          <div class="feed"><div class="band">Continue Watching</div><div class="tiles"><div class="tile poster focus">North of Dusk<span class="progress"></span></div><div class="tile poster">Tidal Road</div><div class="tile poster">Blue Hour</div><div class="tile poster">Eastbound</div></div></div>
+        </div>
+      </div>
+    </section>
+    <section class="panel">
+      <p class="label">Watch · Discovery, saved video and server libraries</p>
+      <div class="screen"><div class="ui">
+        <div class="bar"><span class="wordmark">KYRO&nbsp;<b>X</b></span><div class="links"><span>Home</span><span class="current">Watch</span><span>Live</span><span>Listen</span></div><span class="utilities" aria-label="Search, Settings, Profile">⌕ ⚙ ◉</span></div>
+        <div class="title">Watch</div><p class="sub">Movies, series and your connected libraries.</p>
+        <div class="band">Explore</div><div class="tiles"><div class="tile focus"><i>▣</i>Movies</div><div class="tile"><i>▤</i>Series</div><div class="tile"><i>✦</i>For You</div><div class="tile"><i>▦</i>Calendar</div></div>
+        <div class="band">Saved &amp; Recent</div><div class="tiles"><div class="tile"><i>♧</i>Watchlist</div><div class="tile"><i>♡</i>Favorites</div><div class="tile"><i>▧</i>My Collections</div><div class="tile"><i>◷</i>History</div></div>
+        <div class="band">Your Video Libraries</div>
+      </div></div>
+    </section>
+    <section class="panel">
+      <p class="label">Live · Enter Live TV or Sports Hub</p>
+      <div class="screen"><div class="ui wide">
+        <div class="bar"><span class="wordmark">KYRO&nbsp;<b>X</b></span><div class="links"><span>Home</span><span>Watch</span><span class="current">Live</span><span>Listen</span></div><span class="utilities" aria-label="Search, Settings, Profile">⌕ ⚙ ◉</span></div>
+        <div class="title">Live</div><p class="sub">On now, in the guide, and on the schedule.</p>
+        <div class="band">Live &amp; Upcoming</div><div class="tiles"><div class="tile focus"><i>▣</i>Live TV</div><div class="tile"><i>◇</i>Sports Hub</div></div>
+      </div></div>
+    </section>
+    <section class="panel">
+      <p class="label">Listen · Continue an audiobook or browse a library</p>
+      <div class="screen"><div class="ui">
+        <div class="bar"><span class="wordmark">KYRO&nbsp;<b>X</b></span><div class="links"><span>Home</span><span>Watch</span><span>Live</span><span class="current">Listen</span></div><span class="utilities" aria-label="Search, Settings, Profile">⌕ ⚙ ◉</span></div>
+        <div class="title">Listen</div><p class="sub">Audiobooks from your connected server.</p>
+        <div class="band">Continue Listening</div><div class="tiles"><div class="tile focus"><i>≋</i>Now Playing</div></div>
+        <div class="band">Audiobooks</div><div class="tiles"><div class="tile"><i>▯</i>Audiobooks</div><div class="tile"><i>▯</i>Short Fiction</div></div>
+      </div></div>
+    </section>
+  </div>
+</main>
+</html>
