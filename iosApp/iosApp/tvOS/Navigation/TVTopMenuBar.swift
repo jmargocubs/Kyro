@@ -59,10 +59,10 @@ enum TVLibraryTabType: String, CaseIterable, Hashable {
     /// `MOVIE LIBRARIES`.
     var librariesHeader: String {
         switch self {
-        case .movies: return "MOVIE LIBRARIES"
-        case .series: return "SERIES LIBRARIES"
-        case .music: return "MUSIC LIBRARIES"
-        case .audiobooks: return "AUDIOBOOK LIBRARIES"
+        case .movies: return "Movie libraries"
+        case .series: return "Series libraries"
+        case .music: return "Music libraries"
+        case .audiobooks: return "Audiobook libraries"
         }
     }
 
@@ -90,11 +90,22 @@ enum TVRootDestination: Hashable {
     case calendar
     /// Media requests; present only while the server has requests enabled.
     case requests
+    /// The viewer's own lists: Watchlist, Favorites, Collections, History and more.
+    case myStuff
+
+    /// Pages opened from My Stuff. They keep the top bar, highlight the My Stuff tab, and Back
+    /// returns to My Stuff.
+    var belongsToMyStuff: Bool {
+        switch self {
+        case .recommendations, .calendar, .requests, .libraryType(.audiobooks): true
+        default: false
+        }
+    }
 
     static func == (lhs: TVRootDestination, rhs: TVRootDestination) -> Bool {
         switch (lhs, rhs) {
         case (.home, .home), (.liveTV, .liveTV), (.sports, .sports), (.recommendations, .recommendations), (.calendar, .calendar),
-             (.requests, .requests):
+             (.requests, .requests), (.myStuff, .myStuff):
             return true
         case (.libraryType(let lhsType), .libraryType(let rhsType)):
             return lhsType == rhsType
@@ -125,6 +136,8 @@ enum TVRootDestination: Hashable {
             hasher.combine(6)
         case .sports:
             hasher.combine(7)
+        case .myStuff:
+            hasher.combine(8)
         }
     }
 
@@ -138,13 +151,13 @@ enum TVRootDestination: Hashable {
         case .libraryShortcut(_, let label): return label
         case .calendar: return "Calendar"
         case .requests: return "Requests"
+        case .myStuff: return "My Stuff"
         }
     }
 }
 
-/// Skyline top bar: wordmark left, search + the synced root tabs centered
-/// (search sits left of the first root; the tabs stay screen-centered), profile
-/// avatar right (§5.1). The bar is custom on purpose — the system
+/// Top bar: the Kyro X wordmark, the root tabs beside it, then Search, Settings
+/// and the profile avatar at the right edge. The bar is custom on purpose — the system
 /// `TabView` sidebar steals leftward focus — and draws no background band;
 /// it floats over each page's own scrim and dims to 70% while focus is
 /// down in the content zone.
@@ -241,18 +254,21 @@ struct TVTopMenuBar: View {
     )
 
     var body: some View {
-        ZStack(alignment: .top) {
+        HStack(spacing: 0) {
+            wordmark
+                .padding(.trailing, 40)
+
+            // Takes every point the icons leave, so the tabs scroll only on real overflow.
             tabCluster
+                .layoutPriority(1)
 
-            HStack(spacing: 0) {
-                wordmark
+            Spacer(minLength: SiloTheme.Skyline.tabSpacing)
 
-                Spacer(minLength: SiloTheme.Skyline.tabSpacing)
-
-                settingsButton
-                    .padding(.trailing, 18)
-                profileButton
-            }
+            searchButton
+                .padding(.trailing, 18)
+            settingsButton
+                .padding(.trailing, 18)
+            profileButton
         }
         .frame(height: SiloTheme.Skyline.barHeight)
         .padding(.horizontal, SiloTheme.Skyline.safeAreaX)
@@ -439,75 +455,55 @@ struct TVTopMenuBar: View {
     /// Brand logo (mark + wordmark asset), sized to the bar row so it sits
     /// on the same centre line as the tab capsules and trailing icons.
     private var wordmark: some View {
-        TVKyroWordmarkView(width: 142)
+        TVKyroWordmarkView(width: 164)
             .frame(height: SiloTheme.Skyline.barHeight)
             .accessibilityHidden(true)
     }
 
+    /// The tabs follow the wordmark; Search, Settings and Profile close the row. Everything
+    /// shares one native focus row, so Right from the last tab reaches Search without a handler.
     private var tabCluster: some View {
         ViewThatFits(in: .horizontal) {
-            centeredTabCluster
+            fixedTabCluster
             scrollingTabCluster
         }
-        .frame(maxWidth: .infinity, alignment: .center)
         .frame(height: SiloTheme.Skyline.barHeight)
     }
 
-    /// Keep the ordinary menu as one native focus row. Besides preserving the
-    /// Skyline screen-centered composition, this gives Search and Home direct
-    /// focus adjacency instead of separating them with a scroll container.
-    private var centeredTabCluster: some View {
+    private var fixedTabCluster: some View {
         HStack(spacing: SiloTheme.Skyline.tabSpacing) {
-            searchButton
-
             ForEach(Array(roots.enumerated()), id: \.element) { index, root in
                 rootButton(root, index: index, count: roots.count)
             }
-
-            // Balance Search so the roots themselves remain screen-centered.
-            Color.clear
-                .frame(
-                    width: SiloTheme.Skyline.barIconSize,
-                    height: SiloTheme.Skyline.barIconSize
-                )
-                .accessibilityHidden(true)
         }
         // `ViewThatFits` must measure the row's intrinsic width so it can
         // select the scrolling fallback only when customization overflows.
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    /// Long customized menus keep Search fixed and scroll only the roots.
+    /// Long customized menus scroll only the roots; the icons stay fixed.
     private var scrollingTabCluster: some View {
-        HStack(spacing: SiloTheme.Skyline.tabSpacing) {
-            searchButton
-
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: SiloTheme.Skyline.tabSpacing) {
-                        ForEach(Array(roots.enumerated()), id: \.element) { index, root in
-                            rootButton(root, index: index, count: roots.count)
-                                .id(TVTopMenuFocus.root(root))
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .scrollClipDisabled()
-                .onChange(of: focusedItem) { _, item in
-                    guard let item, case .root = item else { return }
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: SiloTheme.fastDuration)) {
-                        proxy.scrollTo(item, anchor: .center)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: SiloTheme.Skyline.tabSpacing) {
+                    ForEach(Array(roots.enumerated()), id: \.element) { index, root in
+                        rootButton(root, index: index, count: roots.count)
+                            .id(TVTopMenuFocus.root(root))
                     }
                 }
-                .onChange(of: selectedRoot) { _, root in
-                    proxy.scrollTo(TVTopMenuFocus.root(root), anchor: .center)
+                .scrollTargetLayout()
+            }
+            .scrollClipDisabled()
+            .onChange(of: focusedItem) { _, item in
+                guard let item, case .root = item else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: SiloTheme.fastDuration)) {
+                    proxy.scrollTo(item, anchor: .center)
                 }
             }
+            .onChange(of: selectedRoot) { _, root in
+                proxy.scrollTo(TVTopMenuFocus.root(root), anchor: .center)
+            }
         }
-        // Search and Profile stay fixed while only the customizable roots
-        // scroll through the center lane.
-        .padding(.horizontal, 150)
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Tabs
@@ -530,16 +526,24 @@ struct TVTopMenuBar: View {
                 .frame(maxWidth: 260)
                 .padding(.horizontal, SiloTheme.Skyline.tabPaddingHorizontal)
                 .padding(.vertical, SiloTheme.Skyline.tabPaddingVertical)
-                .modifier(TVTopMenuCapsuleChrome(isSelected: isSelected, isFocused: isFocused))
+                .modifier(TVTopMenuCapsuleChrome(isSelected: false, isFocused: isFocused))
+                // The page's own tab carries the brand underline.
+                .overlay(alignment: .bottom) {
+                    Capsule()
+                        .fill(KyroTheme.accent)
+                        .frame(height: 4)
+                        .padding(.horizontal, SiloTheme.Skyline.tabPaddingHorizontal)
+                        .opacity(isSelected && !isFocused ? 1 : 0)
+                }
         }
         .buttonStyle(.siloFlat)
         .focused($focusedItem, equals: .root(root))
         .disabled(!acceptsFocus(.root(root)))
         .background(TVBarFocusItemRegion(key: AnyHashable(TVTopMenuFocus.root(root))))
-        // A ScrollView is its own focus region on tvOS. At its leading edge,
-        // explicitly hand Left back to the fixed Search anchor.
-        .modifier(TVTopMenuLeadingBoundaryHandler(isLeading: index == 0) {
-            TVFocusDiagnostics.record("request", "TopMenu", "leadingBoundaryToSearch")
+        // A ScrollView is its own focus region on tvOS. At its trailing edge,
+        // explicitly hand Right on to the fixed Search anchor.
+        .modifier(TVTopMenuTrailingBoundaryHandler(isTrailing: index == count - 1) {
+            TVFocusDiagnostics.record("request", "TopMenu", "trailingBoundaryToSearch")
             claimBarFocus(.search)
         })
         // No Down handler: Down is a native move. When it leaves a
@@ -570,7 +574,7 @@ struct TVTopMenuBar: View {
             return TVLibraryMenuRootKind.directShortcut.hasSectionCascade ? .root(root) : nil
         case .recommendations:
             return .root(root)
-        case .home, .liveTV, .sports, .calendar, .requests:
+        case .home, .liveTV, .sports, .calendar, .requests, .myStuff:
             return nil
         }
     }
@@ -583,7 +587,7 @@ struct TVTopMenuBar: View {
             return "Rest to choose a section"
         case .recommendations:
             return "Rest to choose Watchlist, Favorites, or Recommendations"
-        case .home, .liveTV, .sports, .calendar, .requests:
+        case .home, .liveTV, .sports, .calendar, .requests, .myStuff:
             return ""
         }
     }
@@ -591,7 +595,7 @@ struct TVTopMenuBar: View {
     private func tabForeground(isSelected: Bool, isFocused: Bool) -> Color {
         if isFocused { return .siloBackground }
         if isSelected { return .white }
-        return .white.opacity(0.62)
+        return .white.opacity(0.78)
     }
 
     /// The tab keeps focus until the new page's claim moves it. Resigning it
@@ -658,7 +662,7 @@ struct TVTopMenuBar: View {
         return Button(action: onSearch) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 27, weight: .semibold))
-                .foregroundStyle(isFocused ? Color.siloBackground : .white.opacity(0.62))
+                .foregroundStyle(isFocused ? Color.siloBackground : .white.opacity(0.85))
                 .frame(
                     width: SiloTheme.Skyline.barIconSize,
                     height: SiloTheme.Skyline.barIconSize
@@ -669,15 +673,14 @@ struct TVTopMenuBar: View {
         .focused($focusedItem, equals: .search)
         .disabled(!acceptsFocus(.search))
         .background(TVBarFocusItemRegion(key: AnyHashable(TVTopMenuFocus.search)))
-        // The inverse boundary keeps Search usable in the scrolling fallback,
-        // where the roots sit in a separate scroll region. Down is native: the
-        // page's entry section declares where it lands.
+        // The inverse boundary keeps the tabs reachable in the scrolling
+        // fallback, where they sit in a separate scroll region.
         .onMoveCommand { direction in
-            guard direction == .right else { return }
+            guard direction == .left else { return }
             TVFocusDiagnostics.value("handler", "TopMenu", "searchMove", direction)
-            guard let firstRoot = roots.first else { return }
-            TVFocusDiagnostics.value("request", "TopMenu", "searchRightToRoot", TVTopMenuFocus.root(firstRoot))
-            claimBarFocus(.root(firstRoot))
+            guard let lastRoot = roots.last else { return }
+            TVFocusDiagnostics.value("request", "TopMenu", "searchLeftToRoot", TVTopMenuFocus.root(lastRoot))
+            claimBarFocus(.root(lastRoot))
         }
         .accessibilityLabel("Search")
     }
@@ -934,9 +937,8 @@ struct TVSkylinePanelHeader: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: size, design: .monospaced))
-            .tracking(size * 0.26)
-            .foregroundStyle(Color.white.opacity(0.38))
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(KyroTheme.textSecondary)
             .lineLimit(1)
             .padding(.horizontal, horizontalPadding)
             .padding(.top, topPadding)
@@ -952,16 +954,16 @@ func tvTopMenuIsInert(panelEntered: Bool) -> Bool { panelEntered }
 /// The scrolling overflow layout puts its roots in a separate focus region
 /// from the fixed Search button. This boundary reconnects the two regions
 /// without taking ownership of ordinary movement inside either one.
-private struct TVTopMenuLeadingBoundaryHandler: ViewModifier {
-    let isLeading: Bool
-    let onMoveLeft: () -> Void
+private struct TVTopMenuTrailingBoundaryHandler: ViewModifier {
+    let isTrailing: Bool
+    let onMoveRight: () -> Void
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if isLeading {
+        if isTrailing {
             content.onMoveCommand { direction in
-                TVFocusDiagnostics.value("handler", "TopMenuLeadingBoundary", "move", direction)
-                if direction == .left { onMoveLeft() }
+                TVFocusDiagnostics.value("handler", "TopMenuTrailingBoundary", "move", direction)
+                if direction == .right { onMoveRight() }
             }
         } else {
             content
@@ -1134,7 +1136,7 @@ struct TVForYouDropdown: View {
     }
 
     private var panelHeader: some View {
-        TVSkylinePanelHeader(text: "FOR YOU", bottomPadding: 2)
+        TVSkylinePanelHeader(text: "For You", bottomPadding: 2)
             .accessibilityHidden(true)
     }
 
@@ -1312,7 +1314,7 @@ struct TVProfileDropdown: View {
 
                 if let serverHost, !serverHost.isEmpty {
                     Text(serverHost.uppercased())
-                        .font(.system(size: SiloTheme.Skyline.dropdownHeaderSize, design: .monospaced))
+                        .font(.system(size: SiloTheme.Skyline.dropdownHeaderSize))
                         .tracking(1.4)
                         .foregroundStyle(Color.white.opacity(0.38))
                         .lineLimit(1)

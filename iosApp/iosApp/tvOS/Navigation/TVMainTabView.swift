@@ -180,7 +180,7 @@ struct TVMainTabView: View {
             if router.path.isEmpty {
                 TVTopMenuBar(
                     roots: visibleRoots,
-                    selectedRoot: selectedRoot,
+                    selectedRoot: barRoot,
                     currentProfile: currentProfile,
                     isMenuFocused: $isTopMenuFocused,
                     focusRequest: topMenuFocusRequest,
@@ -196,9 +196,7 @@ struct TVMainTabView: View {
                     onFocusedPanelChanged: { focusedBarPanel = $0 },
                     onProfilePressed: openProfilePanelImmediately,
                     onContentFocusHandoff: contentFocusDidMoveFromBar,
-                    onExit: personalRoot != nil
-                        ? returnFromPersonalRootInMenu
-                        : (selectedRoot == .home ? nil : returnToHomeInMenu)
+                    onExit: barExitAction
                 )
             }
 
@@ -545,6 +543,14 @@ struct TVMainTabView: View {
                 focusRequest: contentFocusRequest,
                 isTopMenuFocused: menuOwnsFocus
             )
+        case .myStuff:
+            TVMyStuffView(
+                showsAudiobooks: !libraries(of: .audiobooks).isEmpty,
+                focusRequest: contentFocusRequest,
+                returnFocusRequest: detailReturnFocusRequest,
+                isTopMenuFocused: menuOwnsFocus,
+                open: openFromMyStuff(_:)
+            )
         case .requests:
             TVRequestsPage(
                 mode: .hub,
@@ -616,7 +622,7 @@ struct TVMainTabView: View {
             switch root {
             case .libraryType, .libraryShortcut, .recommendations:
                 return .root(root)
-            case .home, .liveTV, .sports, .calendar, .requests:
+            case .home, .liveTV, .sports, .calendar, .requests, .myStuff:
                 return nil
             }
         }
@@ -762,7 +768,7 @@ struct TVMainTabView: View {
                 )
             case .recommendations:
                 forYouPanel(panel: panel, isEligible: isEligible)
-            case .home, .liveTV, .sports, .calendar, .requests:
+            case .home, .liveTV, .sports, .calendar, .requests, .myStuff:
                 EmptyView()
             }
         case .profile:
@@ -1081,7 +1087,50 @@ struct TVMainTabView: View {
             for: uiCustomization.resolvedPrimaryMenuItems(),
             libraries: libraries,
             vodTypes: TVVideoSourceResolver.vodTypes(in: LiveTVService.shared.providers)
-        )
+        ) + [.myStuff]
+    }
+
+    /// The tab the bar highlights. Watchlist, For You, Calendar and the other My Stuff pages
+    /// belong to its tab.
+    private var barRoot: TVRootDestination {
+        personalRoot != nil || (selectedRoot.belongsToMyStuff && !visibleRoots.contains(selectedRoot))
+            ? .myStuff : selectedRoot
+    }
+
+    /// A tab, or a My Stuff page that is still available to this profile.
+    private var selectedRootIsReachable: Bool {
+        switch selectedRoot {
+        case .libraryType(.audiobooks): !libraries(of: .audiobooks).isEmpty
+        default: selectedRoot.belongsToMyStuff || visibleRoots.contains(selectedRoot)
+        }
+    }
+
+    /// Back from the bar: a My Stuff page returns to My Stuff, any other tab to Home.
+    private var barExitAction: (() -> Void)? {
+        if personalRoot != nil { return returnFromPersonalRootInMenu }
+        if selectedRoot == .home { return nil }
+        return selectedRoot.belongsToMyStuff ? returnToMyStuffInMenu : returnToHomeInMenu
+    }
+
+    private func returnToMyStuffInMenu() {
+        contentHandoffGeneration += 1
+        selectedRoot = .myStuff
+        panelReturnFocus = nil
+        topMenuFocusRequest += 1
+    }
+
+    private func openFromMyStuff(_ destination: TVMyStuffDestination) {
+        switch destination {
+        case .watchlist: showPersonalRoot(.watchlist)
+        case .favorites: showPersonalRoot(.favorites)
+        case .forYou: selectRoot(.recommendations)
+        case .calendar: selectRoot(.calendar)
+        case .requests: selectRoot(.requests)
+        case .audiobooks: selectRoot(.libraryType(.audiobooks))
+        case .collections: router.navigate(to: .collections)
+        case .history: router.navigate(to: .history)
+        case .item(let contentId): router.navigate(to: .itemDetail(contentId: contentId))
+        }
     }
 
     private func tabType(for library: Library) -> TVLibraryTabType? {
@@ -1213,7 +1262,7 @@ struct TVMainTabView: View {
     /// view on screen. Home is always injected into `visibleRoots`, so this
     /// never strands the user.
     private func ensureSelectedRootIsVisible(requestContentFocus: Bool = true) {
-        if !visibleRoots.contains(selectedRoot) {
+        if !selectedRootIsReachable {
             selectedRoot = .home
             if requestContentFocus {
                 contentFocusRequest += 1
@@ -1228,7 +1277,7 @@ struct TVMainTabView: View {
     private func reconcileVisibleRootsChange() {
         let menuOwnedFocus = menuOwnsFocus
         let isShowingRoot = router.path.isEmpty
-        let selectedRootWasRemoved = !visibleRoots.contains(selectedRoot)
+        let selectedRootWasRemoved = !selectedRootIsReachable
         let focusRearm = tvVisibleRootsFocusRearm(
             menuOwnedFocus: menuOwnedFocus,
             isShowingRoot: isShowingRoot,
@@ -1406,6 +1455,8 @@ struct TVMainTabView: View {
         barOwnsFocusOnPopToRoot = false
         markContentOwnsFocus()
         withAnimation(reduceMotion ? nil : .easeInOut(duration: SiloTheme.normalDuration)) {
+            // Watchlist and Favorites live in My Stuff, so its tab is the one Back returns to.
+            selectedRoot = .myStuff
             personalRoot = destination
             openPanel = nil
         }

@@ -292,7 +292,7 @@ struct TVCascadeSelector: View {
                 libraryRow(library)
             }
             if !providers.isEmpty {
-                panelHeader("IPTV PROVIDERS")
+                panelHeader("IPTV providers")
                 ForEach(providers) { provider in
                     providerRow(provider)
                 }
@@ -462,7 +462,7 @@ struct TVCascadeSelector: View {
 
     private func flyoutHeader(_ text: String) -> some View {
         TVSkylinePanelHeader(
-            text: text.uppercased(),
+            text: text,
             size: SiloTheme.Skyline.flyoutHeaderSize,
             horizontalPadding: 14,
             topPadding: 6,
