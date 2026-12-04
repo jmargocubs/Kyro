@@ -844,7 +844,7 @@ struct LiveTVBasicControlsButton: View {
     }
 }
 
-private struct LiveTVBasicControlsSheet: View {
+struct LiveTVBasicControlsSheet: View {
     @ObservedObject var engine: AetherEngine
     @Environment(\.dismiss) private var dismiss
     @State private var aspect: VideoGravity

@@ -131,10 +131,10 @@ struct TVCompactLiveRefreshLine: View {
     var body: some View {
         HStack(spacing: 14) {
             ProgressView().scaleEffect(0.7)
-            Text(label).font(.system(size: 22, weight: .semibold))
+            Text(label).font(.system(size: 23, weight: .semibold))
             if progress.stage == .importing, let fraction = progress.count.fraction {
                 Text("\(Int((fraction * 100).rounded(.down)))%")
-                    .font(.system(size: 22, weight: .bold).monospacedDigit())
+                    .font(.system(size: 23, weight: .bold).monospacedDigit())
             }
         }
         .foregroundStyle(Color.siloSecondaryText)
@@ -173,14 +173,14 @@ struct TVProviderRefreshPanel: View {
                         HStack(spacing: 16) {
                             ProgressView(value: fraction).tint(KyroTheme.accentInk)
                             Text("\(Int((fraction * 100).rounded(.down)))%")
-                                .font(.system(size: 22, weight: .bold).monospacedDigit())
+                                .font(.system(size: 23, weight: .bold).monospacedDigit())
                         }
                     } else {
                         ProgressView().tint(KyroTheme.accentInk)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if let detail = countLine(providerID) {
-                        Text(detail).font(.system(size: 20)).foregroundStyle(Color.siloSecondaryText)
+                        Text(detail).font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
                     }
                 }
             }

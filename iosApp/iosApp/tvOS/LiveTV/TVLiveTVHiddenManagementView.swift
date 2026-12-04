@@ -42,7 +42,7 @@ struct TVLiveTVHiddenManagementView: View {
 
                 Text("Hidden Categories").font(.system(size: 32, weight: .bold))
                 Text("A hidden category’s channels stay out of All Channels, Favorites, search and the TV Guide until you restore it.")
-                    .font(.system(size: 21))
+                    .font(.system(size: 23))
                     .foregroundStyle(Color.siloSecondaryText)
                 if hidden.categories.isEmpty {
                     Text("No hidden categories").foregroundStyle(Color.siloSecondaryText)
@@ -69,7 +69,7 @@ struct TVLiveTVHiddenManagementView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(channel.name).font(.system(size: 25, weight: .semibold))
-                            Text(channel.category).font(.system(size: 19))
+                            Text(channel.category).font(.system(size: 23))
                                 .foregroundStyle(Color.siloSecondaryText)
                         }
                         Spacer()

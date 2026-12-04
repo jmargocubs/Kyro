@@ -34,9 +34,15 @@ struct LiveTVChannelCover: ViewModifier {
                 get: { isEnabled ? service.presentation.coverItem(for: presenter) : nil },
                 set: { if $0 == nil && isEnabled { service.presentation.coverDismissed(from: presenter) } }
             )) { cover in
+                #if os(tvOS)
+                TVLivePlayerView(channel: cover.channel,
+                                 channels: channelFilter.map { service.channels.filter($0) } ?? service.channels,
+                                 session: service.playerSession, service: service)
+                #else
                 LiveTVPlayerView(channel: cover.channel,
                                  channels: channelFilter.map { service.channels.filter($0) } ?? service.channels,
                                  session: service.playerSession, service: service)
+                #endif
             }
         }
     }

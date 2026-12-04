@@ -83,7 +83,7 @@ struct TVLiveTVPairingView: View {
                     ProgressView().frame(width: 444, height: 444)
                 }
                 Text("Scan with your iPhone camera")
-                    .font(.system(size: 22)).foregroundStyle(Color.siloSecondaryText)
+                    .font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
             }
 
             VStack(alignment: .leading, spacing: 26) {
@@ -94,19 +94,19 @@ struct TVLiveTVPairingView: View {
                     step("3", "Scan this code, or enter the code below.")
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("PAIRING CODE").font(.system(size: 18, weight: .bold)).foregroundStyle(Color.siloSecondaryText)
+                    Text("Pairing code").font(.system(size: 23, weight: .bold)).foregroundStyle(Color.siloSecondaryText)
                     Text(receiver.displayCode)
-                        .font(.system(size: 64, weight: .heavy, design: .monospaced))
+                        .font(.system(size: 64, weight: .heavy))
                         .foregroundStyle(KyroTheme.accentInk)
                         .accessibilityLabel("Pairing code \(receiver.displayCode.map(String.init).joined(separator: " "))")
                 }
                 Text(statusLine).font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(Color.siloOnSurface)
                 Text("Expires in \(Self.clock(receiver.remaining))")
-                    .font(.system(size: 22).monospacedDigit()).foregroundStyle(Color.siloSecondaryText)
+                    .font(.system(size: 23).monospacedDigit()).foregroundStyle(Color.siloSecondaryText)
                     .accessibilityLabel("Code expires in \(Int(receiver.remaining / 60)) minutes")
                 Text("Your credentials are sent encrypted and are never shown in the code.")
-                    .font(.system(size: 19)).foregroundStyle(Color.siloSecondaryText)
+                    .font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
                 HStack(spacing: 24) {
                     Button("Cancel") { receiver.cancel() }.buttonStyle(TVKyroChipStyle()).focused($focus, equals: .cancel)
                     Button("New Code") { receiver.start() }.buttonStyle(TVKyroChipStyle()).focused($focus, equals: .retry)

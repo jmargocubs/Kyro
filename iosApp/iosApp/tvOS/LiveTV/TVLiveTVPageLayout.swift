@@ -16,7 +16,7 @@ enum TVLiveTVPageLayout {
         GridItem(.adaptive(minimum: minimumCardWidth, maximum: 460), spacing: columnSpacing)
     ]
 
-    /// Category card content height: a two-line 27 pt title over the 20 pt channel count. Every
+    /// Category card content height: a two-line 27 pt title over the 23 pt channel count. Every
     /// card uses it, so rows stay even whether a title wraps or not.
     static let categoryCardContentHeight: CGFloat = 96
     static let categoryCardPadding: CGFloat = 20
@@ -27,26 +27,20 @@ enum TVLiveTVPageLayout {
     }
 }
 
-/// A category card's face. Build 98 stacked the icon above the title (about 190 pt tall); the
-/// icon now leads the title, so the same text fits in a 136 pt card.
+/// A category card's face: the name over its channel count, in a fixed 136 pt card.
 struct TVLiveTVCategoryCardLabel: View {
     let title: String
     let count: Int
-    let isAllChannels: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 18) {
-            Image(systemName: isAllChannels ? "rectangle.stack" : "square.grid.2x2")
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(KyroTheme.accentInk)
-                .frame(width: 44, height: 40)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)
                     .font(.system(size: 27, weight: .semibold))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("\(count) channels")
-                    .font(.system(size: 20))
+                    .font(.system(size: 23))
                     .foregroundStyle(Color.siloSecondaryText)
             }
             Spacer(minLength: 0)

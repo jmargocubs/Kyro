@@ -10,6 +10,8 @@ enum TVLiveTVBrowseFocus: Hashable {
     case search
     case category(String)
     case channel(String)
+    /// A card on the On Now landing. The row is part of the identity: a favorite can also be recent.
+    case landing(TVLiveTVLandingTarget)
     /// The action on a status page: Set Up Provider, Retry, or Manage Providers.
     case retry
     /// A status or loading page with no action. It is still a real focus target, so Down from
@@ -20,7 +22,7 @@ enum TVLiveTVBrowseFocus: Hashable {
     var isControlRow: Bool {
         switch self {
         case .section, .guide, .providers, .search: true
-        case .category, .channel, .retry, .placeholder: false
+        case .category, .channel, .landing, .retry, .placeholder: false
         }
     }
 }
@@ -40,6 +42,7 @@ enum TVLiveTVBrowseContent: Equatable {
     case placeholder
     case categories(visible: [String])
     case channels(firstID: String?)
+    case landing(remembered: TVLiveTVLandingTarget?, first: TVLiveTVLandingTarget?)
 }
 
 /// One Back press moves up exactly one level of the Live TV hierarchy:
@@ -75,6 +78,8 @@ enum TVLiveTVBrowseFocusPlanner {
         case .channels(let firstID):
             if let rememberedChannelID, rememberedChannelIsListed { return .channel(rememberedChannelID) }
             return firstID.map(TVLiveTVBrowseFocus.channel) ?? .placeholder
+        case .landing(let remembered, let first):
+            return (remembered ?? first).map(TVLiveTVBrowseFocus.landing) ?? .placeholder
         }
     }
 
