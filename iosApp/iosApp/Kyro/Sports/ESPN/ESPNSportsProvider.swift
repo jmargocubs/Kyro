@@ -21,6 +21,9 @@ struct ESPNSportsProvider: KyroSportsProviding {
         self.scheduleCache = scheduleCache
     }
 
+    /// Longer than an NFL game with overtime and a delay.
+    static let possiblyLiveInterval: TimeInterval = 6 * 3600
+
     func fetchNFLWindow(now: Date, force: Bool) async throws -> KyroSportsProviderOutput {
         let league = KyroSportLeague.nfl
         let startOfToday = calendar.startOfDay(for: now)
@@ -59,32 +62,41 @@ struct ESPNSportsProvider: KyroSportsProviding {
             })
         }
 
-        let currentDayGames = scheduleGames.filter { game in
-            game.startTime.map { calendar.isDate($0, inSameDayAs: now) } ?? false
+        // ESPN files games under US-Eastern days, which is not always this device's day. Games
+        // that are on today here, or that started recently enough to still be playing, name the
+        // ESPN days to refresh; Eastern "today" is always one of them.
+        let relevantGames = scheduleGames.filter { game in
+            guard let start = game.startTime else { return false }
+            return calendar.isDate(start, inSameDayAs: now)
+                || (start <= now && now.timeIntervalSince(start) < Self.possiblyLiveInterval)
         }
+        let today = Self.espnDayString(for: now)
+        let gameDays = Set(relevantGames.compactMap { $0.startTime.map(Self.espnDayString(for:)) })
 
-        do {
-            let dayPayload = try await client.fetchScoreboard(
-                league: league,
-                dates: Self.espnDayString(for: now),
-                policy: .liveScoreboard,
-                ignoreFreshness: force
-            )
-            let dayGames = try mapValidated(dayPayload.response, league: league)
-            if dayPayload.response.events.isEmpty, !currentDayGames.isEmpty {
-                // A known game day with an unexpectedly empty live response is
-                // not authoritative. Let the chain use Sleeper instead.
-                throw KyroSportsDataError.malformedResponse
+        for day in gameDays.union([today]).sorted() {
+            do {
+                let dayPayload = try await client.fetchScoreboard(
+                    league: league,
+                    dates: day,
+                    policy: .liveScoreboard,
+                    ignoreFreshness: force
+                )
+                let dayGames = try mapValidated(dayPayload.response, league: league)
+                if dayPayload.response.events.isEmpty, gameDays.contains(day) {
+                    // A known game day with an unexpectedly empty live response is
+                    // not authoritative. Let the chain use Sleeper instead.
+                    throw KyroSportsDataError.malformedResponse
+                }
+                scheduleGames = overlay(dayGames, on: scheduleGames)
+                if refreshError == nil { refreshError = dayPayload.refreshError }
+            } catch let error as KyroSportsDataError {
+                if error == .cancelled { throw error }
+                // Without a game day's scoreboard, scheduled future rows are still
+                // useful. A day containing an NFL game must fall back so live
+                // status and scores never masquerade as current.
+                if gameDays.contains(day) { throw error }
+                if refreshError == nil { refreshError = error }
             }
-            scheduleGames = overlay(dayGames, on: scheduleGames)
-            if refreshError == nil { refreshError = dayPayload.refreshError }
-        } catch let error as KyroSportsDataError {
-            if error == .cancelled { throw error }
-            // Without today's scoreboard, scheduled future rows are still
-            // useful. A day containing an NFL game must fall back so live
-            // status and scores never masquerade as current.
-            if !currentDayGames.isEmpty { throw error }
-            if refreshError == nil { refreshError = error }
         }
 
         let games = KyroSportsReconciler.deduplicated(scheduleGames)

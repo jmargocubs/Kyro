@@ -65,6 +65,39 @@ struct KyroSportsPlayerStatGroup: Identifiable, Equatable, Sendable {
     var id: String { name }
 }
 
+/// A slice of a player group that fits one labelled table on a television.
+struct KyroSportsPlayerStatTable: Identifiable, Equatable, Sendable {
+    struct Row: Identifiable, Equatable, Sendable {
+        let id: String
+        let name: String
+        let values: [String]
+    }
+
+    let id: Int
+    let labels: [String]
+    let rows: [Row]
+}
+
+extension KyroSportsPlayerStatGroup {
+    /// Every labelled column, split so no table is wider than `maximumColumns`. A number without
+    /// a label means nothing, so an unlabelled group yields one table of names only.
+    func tables(maximumColumns: Int) -> [KyroSportsPlayerStatTable] {
+        let width = max(1, maximumColumns)
+        let starts = labels.isEmpty ? [0] : Array(stride(from: 0, to: labels.count, by: width))
+        return starts.map { start in
+            let end = min(start + width, labels.count)
+            return KyroSportsPlayerStatTable(
+                id: start,
+                labels: Array(labels[start..<end]),
+                rows: athletes.map { athlete in
+                    .init(id: athlete.id, name: athlete.displayName, values: (start..<end).map {
+                        $0 < athlete.values.count ? athlete.values[$0] : "–"
+                    })
+                })
+        }
+    }
+}
+
 struct KyroSportsPlayerStatLine: Identifiable, Equatable, Sendable {
     let providerAthleteID: String
     let displayName: String

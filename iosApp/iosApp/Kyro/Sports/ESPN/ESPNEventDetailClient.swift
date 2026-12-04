@@ -212,7 +212,15 @@ struct ESPNEventDetailClient: Sendable {
                 policy: .today
             )
         } catch {
-            throw KyroSportsEventDetailError.eventNotMatched
+            // A request that never answered says nothing about identity. Only a scoreboard that
+            // was read and held no single exact match is "not matched".
+            switch error as? KyroSportsDataError {
+            case .cancelled: throw KyroSportsEventDetailError.cancelled
+            case .malformedResponse: throw KyroSportsEventDetailError.malformedResponse
+            default:
+                throw error is CancellationError
+                    ? KyroSportsEventDetailError.cancelled : KyroSportsEventDetailError.unavailable
+            }
         }
         let targetTeams = Self.teamKey(game)
         let matches = payload.response.events.compactMap { ESPNMapping.game(from: $0, league: game.league) }
@@ -331,7 +339,7 @@ enum ESPNEventDetailMapping {
                   selectedTeamIDs.contains(teamID),
                   let abbreviation = nonempty(team.abbreviation) else { return nil }
             let groups = (item.statistics ?? []).compactMap { group -> KyroSportsPlayerStatGroup? in
-                let labels = group.labels ?? []
+                let labels = group.labels ?? group.keys ?? []
                 let lines = (group.athletes ?? []).compactMap { line -> KyroSportsPlayerStatLine? in
                     guard line.didNotPlay != true, let athlete = line.athlete,
                           let name = nonempty(athlete.displayName), !((line.stats ?? []).isEmpty) else { return nil }
