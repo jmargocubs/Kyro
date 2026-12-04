@@ -371,7 +371,7 @@ final class KyroTVFocusTests: XCTestCase {
         XCTAssertEqual(TVLiveTVChannelMenuAction.allCases.map { $0.title(isFavorite: false) },
                        ["Watch Channel", "Add to Favorites", "Hide Channel", "Channel Information"])
         XCTAssertEqual(TVLiveTVChannelMenuAction.favorite.title(isFavorite: true), "Remove from Favorites")
-        XCTAssertEqual(TVLiveTVCategoryMenuAction.allCases, [.browse, .guide, .hide])
+        XCTAssertEqual(TVLiveTVCategoryMenuAction.available(for: "News", pinned: []), [.browse, .guide, .pin, .hide])
     }
 
     func testContextMenuAndGuideDismissalRetainOriginatingFocus() {

@@ -63,7 +63,8 @@ Good local examples:
 - `TVLibraryCollectionsView`
 - `TVForYouDropdown`
 - `TVProfileDropdown`
-- `TVEpisodeList` (Series page: a vertical list entered on the current episode)
+- `TVEpisodeList` (split Series page: a vertical list entered on the current episode)
+- `TVEpisodeRail` (full-screen Series page: the same episodes in a row)
 
 ### Composite Focus Control
 

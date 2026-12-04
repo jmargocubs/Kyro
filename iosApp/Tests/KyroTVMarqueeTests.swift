@@ -14,7 +14,7 @@ final class KyroTVMarqueeTests: XCTestCase {
 
     func testLandingRowsStayBoundedForALargeCatalog() {
         let visible = (0..<26_000).map { channel("c\($0)", "Category \($0 % 500)") }
-        let rows = TVLiveTVLandingRow.rows(favorites: [visible[7]], recents: [], visible: visible)
+        let rows = TVLiveTVLandingRow.rows(favorites: [visible[7]], recents: [], visible: visible, isAiring: nil)
         XCTAssertEqual(rows.first?.title, "Favorites")
         XCTAssertEqual(rows.count, 1 + TVLiveTVLandingRow.categoryLimit)
         XCTAssertTrue(rows.allSatisfy { !$0.channels.isEmpty && $0.channels.count <= TVLiveTVLandingRow.channelLimit })
@@ -22,7 +22,25 @@ final class KyroTVMarqueeTests: XCTestCase {
     }
 
     func testAnEmptyCatalogHasNoLandingRows() {
-        XCTAssertTrue(TVLiveTVLandingRow.rows(favorites: [], recents: [], visible: []).isEmpty)
+        XCTAssertTrue(TVLiveTVLandingRow.rows(favorites: [], recents: [], visible: [], isAiring: nil).isEmpty)
+    }
+
+    func testChannelsWithoutAGuideNeverLeadTheLanding() {
+        let silent = (0..<30).map { channel("silent\($0)", "Silent") }
+        let movies = (0..<6).map { channel("movie\($0)", "Movies") }
+        let news = (0..<6).map { channel("news\($0)", "News") }
+        let airing = Set(movies.map(\.id) + ["news5"])
+        let rows = TVLiveTVLandingRow.rows(favorites: [], recents: [], pinned: ["News"],
+                                           visible: silent + news + movies, isAiring: { airing.contains($0.id) })
+        XCTAssertEqual(rows.map(\.title), ["News", "Movies"])
+        XCTAssertEqual(rows[0].channels.first?.id, "news5", "what is on now comes first")
+        XCTAssertEqual(rows[0].channels.count, 6, "the viewer's own category keeps every channel")
+    }
+
+    func testPinnedCategoriesCanBeReordered() {
+        XCTAssertEqual(TVLiveTVCategoryMenuAction.available(for: "News", pinned: []), [.browse, .guide, .pin, .hide])
+        XCTAssertEqual(TVLiveTVCategoryMenuAction.available(for: "News", pinned: ["News", "Movies"]),
+                       [.browse, .guide, .unpin, .moveLater, .hide])
     }
 
     func testHomeLiveRowSkipsRepeatsAndHiddenChannels() {
@@ -71,6 +89,43 @@ final class KyroTVMarqueeTests: XCTestCase {
         XCTAssertEqual(surf.rows, 25_995..<26_000)
     }
 
+    func testSurfingReachesThePastOnlyWithCatchUp() {
+        let listings = [program("old", from: -4200, minutes: 60), program("now", from: -600, minutes: 30),
+                        program("next", from: 1200, minutes: 30)]
+        var surf = TVChannelSurf(channelCount: 5, row: 0, now: noon)
+        surf.moveEarlier(in: listings)
+        XCTAssertFalse(surf.isInPast, "no catch-up, no past")
+        surf.moveEarlier(in: listings, earliest: noon.addingTimeInterval(-86_400))
+        XCTAssertEqual(surf.selected(in: listings)?.title, "old")
+        XCTAssertTrue(surf.isInPast)
+        surf.moveLater(in: listings)
+        XCTAssertEqual(surf.time, noon, "Right passes through now")
+        surf.moveEarlier(in: listings, earliest: noon.addingTimeInterval(-60))
+        XCTAssertFalse(surf.isInPast, "nothing older than the provider keeps")
+    }
+
+    func testCatchUpIsOfferedOnlyWhereItCanPlay() {
+        let panel = LiveTVArchiveSupport(source: .xtream, days: 3)
+        XCTAssertTrue(TVReplayRules(support: panel, panelZoneKnown: true).isOffered)
+        XCTAssertFalse(TVReplayRules(support: panel, panelZoneKnown: false).isOffered)
+        XCTAssertFalse(TVReplayRules(support: nil, panelZoneKnown: true).isOffered)
+        XCTAssertFalse(TVReplayRules(support: .init(source: .xtream, days: nil), panelZoneKnown: true).isOffered)
+        XCTAssertFalse(TVReplayRules(support: .init(source: .m3u, days: 3), panelZoneKnown: true).isOffered)
+        XCTAssertEqual(TVReplayRules(support: panel, panelZoneKnown: true).earliest(now: noon),
+                       noon.addingTimeInterval(-3 * 86_400))
+    }
+
+    func testReplayActionsReturnToLive() {
+        func actions(isReplay: Bool) -> [TVLivePlayerAction] {
+            TVLivePlayerAction.available(state: .playing, canRetry: false, isFavorite: false, hasOptions: true,
+                                         isReplay: isReplay, canStartOver: true, hasCatchUp: true)
+        }
+        XCTAssertTrue(actions(isReplay: true).contains(.returnToLive))
+        XCTAssertFalse(actions(isReplay: true).contains(.startOver))
+        XCTAssertTrue(actions(isReplay: false).contains(.startOver))
+        XCTAssertFalse(actions(isReplay: false).contains(.returnToLive))
+    }
+
     func testSurfingAnEmptyListHasNoRows() {
         XCTAssertTrue(TVChannelSurf(channelCount: 0, row: 3, now: noon).rows.isEmpty)
     }
@@ -91,7 +146,59 @@ final class KyroTVMarqueeTests: XCTestCase {
             .contains(.retry))
     }
 
+    // MARK: Provider setup
+
+    func testSetupNeverClaimsAGuideItDoesNotHave() {
+        XCTAssertEqual(TVProviderSetupStep.channels.status(stage: .importing, guideReady: false), .active)
+        XCTAssertEqual(TVProviderSetupStep.guide.status(stage: .importing, guideReady: false), .waiting)
+        XCTAssertEqual(TVProviderSetupStep.guide.status(stage: .ready, guideReady: false), .unavailable)
+        XCTAssertEqual(TVProviderSetupStep.guide.status(stage: .ready, guideReady: true), .done)
+        XCTAssertEqual(TVProviderSetupAction.available(stage: .guide).first, .watchNow)
+        XCTAssertEqual(TVProviderSetupAction.available(stage: .failed).first, .retry)
+    }
+
+    func testAProviderSavedWithMoviesAndSeriesStillLoads() throws {
+        let json = """
+        {"id":"8B0C2C9E-6A0E-4C0E-9F0B-0A2E5B1C7D11","name":"Home","channelCount":26878,"kind":"xtream",
+         "content":["live","movies","series"],"vodEnabled":true,"movieCount":900,"seriesCount":80}
+        """
+        let provider = try JSONDecoder().decode(LiveTVProvider.self, from: Data(json.utf8))
+        XCTAssertEqual(provider.channelCount, 26_878)
+        XCTAssertEqual(provider.kind, .xtream)
+    }
+
+    // MARK: Sports
+
+    func testAFailedDayNeverReadsAsEmpty() {
+        let empty = KyroSportsDashboardEmptyState(symbolName: "wifi.slash", title: "Couldn’t load", message: "Try again.")
+        func notice(_ coverage: KyroSportsDateCoverage, isLoading: Bool = false) -> TVSportsDayNotice {
+            TVSportsDayNotice.make(coverage: coverage, empty: empty, isLoading: isLoading, hasOtherEvents: true)
+        }
+        XCTAssertTrue(notice(.offline).canRetry)
+        XCTAssertEqual(notice(.offline).title, "Couldn’t load")
+        XCTAssertFalse(notice(.empty).canRetry)
+        XCTAssertTrue(notice(.empty, isLoading: true).isLoading)
+    }
+
+    func testEventTabsExplainWhyTheyAreEmpty() {
+        func text(_ status: KyroGameStatus, _ phase: KyroSportsEventDetailStore.Phase,
+                  hasDetails: Bool = false) -> TVSportsDetailNotice? {
+            TVSportsDetailNotice.make(tab: .players, status: status, phase: phase, hasDetails: hasDetails)
+        }
+        XCTAssertEqual(text(.scheduled, .loaded, hasDetails: true)?.text, "Player statistics appear once the game starts.")
+        XCTAssertEqual(text(.final, .loaded, hasDetails: true)?.text, "Player statistics aren’t published for this event.")
+        XCTAssertEqual(text(.final, .failed(.refused))?.canRetry, true)
+        XCTAssertEqual(text(.final, .loading)?.isLoading, true)
+    }
+
     // MARK: Series page
+
+    func testSeriesLayouts() {
+        XCTAssertFalse(TVSeriesLayout.adaptive.showsSplit(isExpanded: false))
+        XCTAssertTrue(TVSeriesLayout.adaptive.showsSplit(isExpanded: true))
+        XCTAssertFalse(TVSeriesLayout.cinematic.showsSplit(isExpanded: true))
+        XCTAssertTrue(TVSeriesLayout.split.showsSplit(isExpanded: false))
+    }
 
     func testEpisodeListEntersOnTheCurrentEpisode() {
         XCTAssertEqual(TVEpisodeList.entryTarget(current: "e3", episodes: ["e1", "e2", "e3"]), "e3")
