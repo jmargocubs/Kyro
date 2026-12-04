@@ -1,0 +1,126 @@
+name: Rooms TV experimental distribution
+on:
+  push:
+    branches: [kyro/tvos-rooms]
+    paths: [.github/rooms-tv-release.json]
+permissions:
+  contents: read
+concurrency:
+  group: rooms-tv-distribution
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'jmargocubs/Kyro' && github.ref == 'refs/heads/kyro/tvos-rooms'
+    runs-on: xcode-27
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      build: ${{ steps.pack.outputs.build }}
+      sha: ${{ steps.pack.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and verify unsigned Rooms TV
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor b937ef931e529a8dc6742822ece1e27edcc6f748 HEAD
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' .github/rooms-tv-release.json)
+          build=$(jq -er '.build | select(type == "number" and . > 0 and . == floor)' .github/rooms-tv-release.json)
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd iosApp
+          xcodegen generate
+          entitlements="$PWD/Signing/RoomsTV.entitlements"
+          python3 - "$entitlements" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as file:
+              assert plistlib.load(file) == {
+                  "com.apple.security.application-groups": ["group.com.cubbiestream.kyro.tvos.rooms"],
+                  "keychain-access-groups": ["$(AppIdentifierPrefix)com.cubbiestream.kyro.tvos.rooms.shared"],
+              }
+          PY
+          xcodebuild archive -project Silo.xcodeproj -scheme SiloTV -configuration Release \
+            -destination 'generic/platform=tvOS' -archivePath "$RUNNER_TEMP/RoomsTV.xcarchive" \
+            -jobs 2 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            "MARKETING_VERSION=$version" "CURRENT_PROJECT_VERSION=$build" \
+            SILO_TV_BUNDLE_ID=com.cubbiestream.kyro.tvos.rooms \
+            SILO_TOPSHELF_BUNDLE_ID=com.cubbiestream.kyro.tvos.rooms.topshelf \
+            'SILO_TV_DISPLAY_NAME=Kyro X Rooms TV' SILO_TV_URL_SCHEME=kyro-rooms-tv \
+            SILO_TV_KEYCHAIN_GROUP=com.cubbiestream.kyro.tvos.rooms.shared \
+            "SILO_TV_ENTITLEMENTS=$entitlements" "SILO_TOPSHELF_ENTITLEMENTS=$entitlements" \
+            SILO_USER_INDEPENDENT_KEYCHAIN=NO > "$RUNNER_TEMP/rooms-build.log" 2>&1 \
+            || { tail -100 "$RUNNER_TEMP/rooms-build.log"; exit 1; }
+          cd ..
+          mkdir -p "$RUNNER_TEMP/package/Payload" dist
+          ditto "$RUNNER_TEMP/RoomsTV.xcarchive/Products/Applications/SiloTV.app" \
+            "$RUNNER_TEMP/package/Payload/SiloTV.app"
+          app="$RUNNER_TEMP/package/Payload/SiloTV.app"
+          for binary in "$app/SiloTV" "$app/PlugIns/SiloTVTopShelf.appex/SiloTVTopShelf"; do
+            test "$(lipo -archs "$binary")" = arm64
+            if codesign -d "$binary" >/dev/null 2>&1; then exit 1; fi
+          done
+          for framework in "$app/Frameworks/"*.framework; do
+            name=$(basename "$framework" .framework)
+            test "$(lipo -archs "$framework/$name")" = arm64
+          done
+          ditto -c -k "$RUNNER_TEMP/package" "dist/Kyro-X-Rooms-TV-$version-$build-unsigned-arm64.ipa"
+          ipa="dist/Kyro-X-Rooms-TV-$version-$build-unsigned-arm64.ipa"
+          python3 scripts/verify-rooms-tv.py "$ipa" "$version" "$build"
+          sha=$(shasum -a 256 "$ipa" | awk '{print $1}')
+          printf 'version=%s\nbuild=%s\nsha=%s\n' "$version" "$build" "$sha" >> "$GITHUB_OUTPUT"
+          printf 'Source: %s\nSHA-256: %s\n' "$GITHUB_SHA" "$sha" > dist/BUILD-INFO.txt
+          cp iosApp/Signing/RoomsTV.entitlements dist/RoomsTV.entitlements
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rooms-tv-unsigned
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      BUILD: ${{ needs.build.outputs.build }}
+      IPA_SHA: ${{ needs.build.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rooms-tv-unsigned
+          path: dist
+      - name: Verify downloaded artifact
+        run: |
+          set -euo pipefail
+          ipa="dist/Kyro-X-Rooms-TV-$VERSION-$BUILD-unsigned-arm64.ipa"
+          grep -Fx "Source: $GITHUB_SHA" dist/BUILD-INFO.txt
+          printf '%s  %s\n' "$IPA_SHA" "$ipa" | sha256sum -c -
+          python3 scripts/verify-rooms-tv.py "$ipa" "$VERSION" "$BUILD"
+      - name: Preflight separate catalog entry
+        env:
+          GH_TOKEN: ${{ secrets.KYRO }}
+        run: |
+          test -n "$GH_TOKEN"
+          python3 scripts/publish-rooms-tv-catalog.py --check
+      - name: Publish unique experimental release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="kyro-tvos-rooms-v$VERSION-build$BUILD"
+          ipa="dist/Kyro-X-Rooms-TV-$VERSION-$BUILD-unsigned-arm64.ipa"
+          gh release create "$tag" "$ipa" dist/BUILD-INFO.txt dist/RoomsTV.entitlements --target "$GITHUB_SHA" --prerelease \
+            --title "Kyro X Rooms TV — Experimental $BUILD" \
+            --notes "Unsigned arm64 tvOS 26.0+. Source: $GITHUB_SHA. SHA-256: $IPA_SHA. Physical Apple TV acceptance pending."
+      - name: Update only the Rooms TV catalog entry
+        env:
+          GH_TOKEN: ${{ secrets.KYRO }}
+        run: python3 scripts/publish-rooms-tv-catalog.py

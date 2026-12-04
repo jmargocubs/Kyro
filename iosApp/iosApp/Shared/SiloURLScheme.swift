@@ -11,11 +11,19 @@ import Foundation
 /// hold such links (Top Shelf items, delivered notifications, Live
 /// Activities), so that scheme stays registered and is accepted as an alias.
 enum SiloURLScheme {
-    static let current = "kyro"
+    static var isRoomsTV: Bool {
+        #if os(tvOS)
+        ["com.cubbiestream.kyro.tvos.rooms", "com.cubbiestream.kyro.tvos.rooms.topshelf"]
+            .contains(Bundle.main.bundleIdentifier ?? "")
+        #else
+        false
+        #endif
+    }
+    static let current = isRoomsTV ? "kyro-rooms-tv" : "kyro"
     static let legacy = "silo"
 
     static func isAppURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
-        return scheme == current || scheme == legacy
+        return scheme == current || (!isRoomsTV && scheme == legacy)
     }
 }

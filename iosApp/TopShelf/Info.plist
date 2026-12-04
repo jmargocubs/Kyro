@@ -21,7 +21,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>SiloKeychainAccessGroup</key>
-	<string>$(AppIdentifierPrefix)com.cubbiestream.kyro.shared</string>
+	<string>$(AppIdentifierPrefix)$(SILO_TV_KEYCHAIN_GROUP)</string>
 	<key>SiloUsesUserIndependentKeychain</key>
 	<string>$(SILO_USER_INDEPENDENT_KEYCHAIN)</string>
 	<key>NSAppTransportSecurity</key>

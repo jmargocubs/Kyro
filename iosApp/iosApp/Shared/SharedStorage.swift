@@ -16,7 +16,12 @@ import Security
 enum SharedStorage {
     /// Must match the `com.apple.security.application-groups` entitlement
     /// on both the main app and the extension.
-    static let appGroup = "group.com.cubbiestream.kyro"
+    #if os(tvOS)
+    static let isRoomsTV = SiloURLScheme.isRoomsTV
+    #else
+    static let isRoomsTV = false
+    #endif
+    static let appGroup = isRoomsTV ? "group.com.cubbiestream.kyro.tvos.rooms" : "group.com.cubbiestream.kyro"
 
     /// Must match the `keychain-access-groups` entitlement on both sides.
     /// Resolved from a build-expanded Info.plist value so personal-team
@@ -24,10 +29,10 @@ enum SharedStorage {
     static let keychainAccessGroup = RuntimeConfiguration.sharedKeychainAccessGroup
 
     /// Shared Keychain service name. Same on both sides.
-    static let keychainService = "com.cubbiestream.kyro"
+    static let keychainService = isRoomsTV ? "com.cubbiestream.kyro.tvos.rooms" : "com.cubbiestream.kyro"
 
     /// Every Keychain account the apps own starts with this prefix.
-    static let keychainAccountPrefix = "com.cubbiestream.kyro."
+    static let keychainAccountPrefix = keychainService + "."
 
     /// Builds before the continuum → silo rename stored every item under
     /// this service, with `com.continuum.` where accounts now use
@@ -171,6 +176,9 @@ private enum RuntimeConfiguration {
             logger.error("Missing SiloKeychainAccessGroup Info.plist value; shared auth tokens may not persist.")
             return nil
         }
+        if SharedStorage.isRoomsTV {
+            return group.hasSuffix(".com.cubbiestream.kyro.tvos.rooms.shared") ? group : nil
+        }
         if let resolved = SideloadKeychainFallbackPolicy.resolvedAccessGroup(
             from: group,
             allowsUnprefixedSideloadGroup: allowsAppLocalKeychainFallback
@@ -294,7 +302,7 @@ struct SharedKeychain {
         self.usesUserIndependentKeychain = usesUserIndependentKeychain
         self.allowsAppLocalFallback = allowsAppLocalFallback
         self.legacyService = legacyService
-            ?? (service == SharedStorage.keychainService ? SharedStorage.legacyKeychainService : nil)
+            ?? (!SharedStorage.isRoomsTV && service == SharedStorage.keychainService ? SharedStorage.legacyKeychainService : nil)
     }
 
     func withAudience(_ audience: KeychainAudience) -> SharedKeychain {
