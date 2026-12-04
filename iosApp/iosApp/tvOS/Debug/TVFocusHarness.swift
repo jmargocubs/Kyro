@@ -39,6 +39,8 @@ struct TVFocusHarnessModifier: ViewModifier {
                 TVFocusHarnessProbe.shared.start()
                 TVScreenLayout.debugDisablesEdgeToEdge =
                     CommandLine.arguments.contains("-kyroTVFocusHarnessNoEdgeToEdge")
+                // The control-row walks start on All Channels, whatever section the app opens on.
+                TVLiveTVBrowseNavigation.landingSection = .channels
                 // Stage Movies before the page is presented, so it mounts once with its catalog
                 // already stored, the way a real provider page opens. No placeholder takes focus first.
                 if requested == .movies {

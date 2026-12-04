@@ -14,7 +14,6 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
     private var currentApp: XCUIApplication?
     private let liveTVControls = ["All Channels", "Categories", "Favorites", "TV Guide", "Providers"]
     private let sportsCategories = ["All", "NFL", "NCAA", "NBA", "NHL", "MLB", "SOC", "ATP", "WTA"]
-    private let sportsModes = ["Live", "Upcoming", "Recent"]
     private let moviesControls = ["Search movies", "All Titles", "Continue Watching", "Favorites", "Refresh Catalog"]
 
     override func setUp() {
@@ -351,13 +350,13 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
     /// Select, and Back returns to the same poster. Playback needs a real stream: not pressed here.
     func testIPTVMoviesPosterDetailControlsAndBackRestoreTheCard() {
         assertVODDetailRoundTrip(.movies, prefix: "Harness Movie",
-                                 controls: ["Back", "Add Favorite", "Play Movie"])
+                                 controls: ["Add Favorite", "Play Movie"])
     }
 
     /// IPTV Series: same round trip. Seasons and episodes come from the provider's series info,
     /// which the offline fixture does not serve, so they are not covered here.
     func testIPTVSeriesPosterDetailControlsAndBackRestoreTheCard() {
-        assertVODDetailRoundTrip(.series, prefix: "Harness Series", controls: ["Back", "Add Favorite"])
+        assertVODDetailRoundTrip(.series, prefix: "Harness Series", controls: ["Add Favorite", "Play"])
     }
 
     /// IPTV Series page: grid card-by-card, Up to its controls, Up to its own tab, Down back in.
@@ -388,7 +387,7 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
         remote.press(.select)
         settle(1.5)
         var seen = [focusedLabel(app)]
-        for button in [XCUIRemote.Button.up, .down, .right, .left, .up, .down] {
+        for button in [XCUIRemote.Button.up, .down, .right, .left, .right] {
             seen.append(press(button, app, "detail sweep"))
         }
         log("\(page.rawValue) detail", seen)
@@ -398,7 +397,7 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
         }
         // Select acts: Favorite toggles and toggles back.
         var label = focusedLabel(app)
-        for _ in 0..<3 where !label.hasSuffix("Favorite") { label = press(.down, app, "to favorite") }
+        for _ in 0..<3 where !label.hasSuffix("Favorite") { label = press(.right, app, "to favorite") }
         if label.hasSuffix("Favorite") {
             let before = label
             remote.press(.select)
@@ -498,8 +497,7 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
 
     // MARK: Sports
 
-    /// The two Sports chip rows are fixed in code (`KyroSportsCategory.filterOrder` and
-    /// `TVSportsMode`), so this walk does not depend on live sports data: only the game cards below
+    /// The Sports category row is fixed in code (`KyroSportsCategory.filterOrder`), so this walk does not depend on live sports data: only the game cards below
     /// them come from the network, and an empty "No live events" page is normal. Where focus enters
     /// the page does depend on that data, so the test first moves to a known chip, All.
     /// Build 103: the Sports page has no directional handler at all. Up from wherever focus
@@ -516,17 +514,16 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
         XCTAssertFalse(path.last?.hasPrefix("Menu ") ?? true, "Down from the menu re-enters the page")
     }
 
-    func testSportsChipRowsMoveOneChipAtATimeAndStopAtTheirEnds() {
+    func testSportsCategoryRowMovesOneChipAtATimeAndStopsAtItsEnds() {
         let app = launch(.sports)
         XCTAssertTrue(app.buttons["All"].waitForExistence(timeout: 20), "Sports page is showing")
         XCTAssertTrue(waitFor(app, timeout: 20) { $0 != "<none>" }, "Sports takes focus")
         var path = [focusedLabel(app)]
 
-        // Known start: Up until focus is on the category row (from a game card, the day row or the
-        // mode row), then Left to its first chip.
-        for _ in 0..<4 where !sportsCategories.contains(focusedLabel(app)) {
-            if focusedLabel(app) == "Refresh" { path.append(press(.down, app, "sports to categories")) }
-            else { path.append(press(.up, app, "sports to categories")) }
+        // Known start: Up until focus is on the category row (from the featured game, a card or the
+        // day row), then Left to its first chip.
+        for _ in 0..<5 where !sportsCategories.contains(focusedLabel(app)) {
+            path.append(press(focusedLabel(app) == "Refresh" ? .left : .up, app, "sports to categories"))
         }
         XCTAssertTrue(sportsCategories.contains(focusedLabel(app)), "reached the category row, got \(focusedLabel(app))")
         for _ in 0..<sportsCategories.count where focusedLabel(app) != "All" {
@@ -539,20 +536,13 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
         var categories = ["All"]
         for _ in 1..<sportsCategories.count { categories.append(press(.right, app, "sports category right")) }
         XCTAssertEqual(categories, sportsCategories, "Right moves to each adjacent category chip")
-        XCTAssertEqual(press(.right, app, "sports category right at end"), "WTA", "Right at the last chip stays there")
-        var back = ["WTA"]
+        XCTAssertEqual(press(.right, app, "sports to refresh"), "Refresh", "Refresh ends the row")
+        XCTAssertEqual(press(.right, app, "sports right at end"), "Refresh", "Right at the last control stays there")
+        var back = [press(.left, app, "sports off refresh")]
         for _ in 1..<sportsCategories.count { back.append(press(.left, app, "sports category left")) }
         XCTAssertEqual(back, Array(sportsCategories.reversed()), "Left retraces the category row")
-
-        // Mode row, directly below All.
-        XCTAssertEqual(press(.down, app, "sports to modes"), "Live", "Down from All enters the mode row on Live")
-        let modes = ["Live", press(.right, app, "sports mode right"), press(.right, app, "sports mode right")]
-        XCTAssertEqual(modes, sportsModes, "Right moves to each adjacent mode chip")
-        XCTAssertEqual(press(.right, app, "sports mode right at end"), "Recent", "Right at the last mode stays there")
-        let modesBack = ["Recent", press(.left, app, "sports mode left"), press(.left, app, "sports mode left")]
-        XCTAssertEqual(modesBack, Array(sportsModes.reversed()), "Left retraces the mode row")
-        log("sports rows", categories + back + modes + modesBack)
-        assertNeverMenu(path + categories + back + modes + modesBack)
+        log("sports rows", categories + back)
+        assertNeverMenu(path + categories + back)
     }
 
     /// Filter actions are testable without game data: Select must change the selected trait
@@ -561,8 +551,8 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
         let app = launch(.sports)
         XCTAssertTrue(app.buttons["All"].waitForExistence(timeout: 20))
         XCTAssertTrue(waitFor(app, timeout: 20) { $0 != "<none>" })
-        for _ in 0..<4 where !sportsCategories.contains(focusedLabel(app)) {
-            _ = press(focusedLabel(app) == "Refresh" ? .down : .up, app, "sports to categories")
+        for _ in 0..<5 where !sportsCategories.contains(focusedLabel(app)) {
+            _ = press(focusedLabel(app) == "Refresh" ? .left : .up, app, "sports to categories")
         }
         XCTAssertTrue(sportsCategories.contains(focusedLabel(app)))
         for _ in 0..<sportsCategories.count where focusedLabel(app) != "All" {
@@ -576,13 +566,6 @@ final class KyroTVRemoteFocusUITests: XCTestCase {
         XCTAssertEqual(press(.left, app, "sports All"), "All")
         remote.press(.select)
         XCTAssertTrue(waitUntil(5) { app.buttons["All"].isSelected })
-        XCTAssertEqual(press(.down, app, "sports modes"), "Live")
-        for title in ["Upcoming", "Recent"] {
-            XCTAssertEqual(press(.right, app, "sports mode \(title)"), title)
-            remote.press(.select)
-            XCTAssertTrue(waitUntil(5) { app.buttons[title].isSelected }, "Select applies \(title)")
-            XCTAssertEqual(focusedLabel(app), title, "Mode selection retains focus")
-        }
         capture("sports-filters-selected")
         var path: [String] = []
         XCTAssertEqual(upUntilMenu(app, path: &path, maxPresses: 6), "Menu Live TV")

@@ -55,9 +55,9 @@ final class KyroTVEdgeToEdgeLayoutTests: XCTestCase {
         // Width offered to each grid: the canvas minus the page's side insets.
         func width(_ canvas: CGSize) -> CGFloat { canvas.width - 2 * TVScreenLayout.pageHorizontalInset }
         let expected: [(canvas: String, liveTV: Int, vod: Int, sports: Int)] = [
-            ("1920x1080", 5, 7, 3),
-            ("1760x960", 4, 6, 3),
-            ("1180x660", 3, 4, 2),
+            ("1920x1080", 5, 6, 4),
+            ("1760x960", 4, 5, 4),
+            ("1180x660", 3, 3, 2),
         ]
         for (canvas, row) in zip(canvases, expected) {
             XCTAssertEqual(canvas.name, row.canvas)
@@ -268,7 +268,7 @@ private struct LiveTVCategoryPageHarness: View {
                 LazyVGrid(columns: TVLiveTVPageLayout.categoryColumns, alignment: .leading,
                           spacing: TVLiveTVPageLayout.rowSpacing) {
                     ForEach(categories, id: \.self) { title in
-                        TVLiveTVCategoryCardLabel(title: title, count: 120, isAllChannels: false)
+                        TVLiveTVCategoryCardLabel(title: title, count: 120)
                     }
                 }
             }

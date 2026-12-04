@@ -63,7 +63,7 @@ Good local examples:
 - `TVLibraryCollectionsView`
 - `TVForYouDropdown`
 - `TVProfileDropdown`
-- `TVEpisodeRail` (Series carousel: native cards pinned to the leading edge)
+- `TVEpisodeList` (Series page: a vertical list entered on the current episode)
 
 ### Composite Focus Control
 
@@ -171,8 +171,8 @@ install a competing handler in the guide's rows or window.
 
 ## Live TV Page
 
-The Live TV page has two native focus sections: the control row (All Channels,
-Categories, Favorites, TV Guide, Providers, Search) and the content region below
+The Live TV page has two native focus sections: the control row (On Now, All
+Channels, Categories, Favorites, TV Guide, Providers, Search) and the content region below
 it. `TVLiveTVBrowseFocusPlanner` holds the rules; the view applies them.
 
 - Each section declares where focus enters it with `defaultFocus` at
@@ -198,6 +198,36 @@ it. `TVLiveTVBrowseFocusPlanner` holds the rules; the view applies them.
   loading placeholder in the same update and then to its first channel when its
   own results land, unless the user has already moved. Showing the grid by
   selecting the Categories chip never pulls focus out of the row.
+
+## Live Player
+
+`TVLivePlayerView` is one composite control: a full-screen button owns the
+remote while the picture, the banner or the channel guide is on screen. The
+guide's rows are passive labels driven by `TVChannelSurf`. Moving through the
+guide never tunes; only Select does. `TVLivePlayerLayer.closesOnBack` decides
+whether Back closes an overlay or stops the channel. The playback actions opened
+with Select are ordinary native buttons.
+
+## Series Page
+
+The page never scrolls as a whole. The left half holds the actions and enters on
+Play. The right half holds the season tabs and the episode list, each its own
+focus section. The tabs enter on the open one and the list enters on the current
+episode. The list holds one season at a time, so nothing is inserted above the
+focused row. Resting on a tab for 70 ms opens it.
+
+## My Stuff
+
+My Stuff is a section row over one rail for each personal list. The row is
+always mounted, so the page keeps a focus owner while lists load. Pages opened
+from it highlight the My Stuff tab, and Back returns to the control that opened
+them.
+
+## Sports Page
+
+Entry lands on the featured event's main action, or on the selected category
+when there is no event. The category row ends with Refresh, which stays enabled
+while a refresh runs.
 
 ## Top Menu Ownership
 

@@ -72,7 +72,7 @@ final class KyroTVLiveTVTests: XCTestCase {
     }
 
     func testLiveTVSectionsExposeOnlyWorkingDestinations() {
-        XCTAssertEqual(TVLiveTVSection.allCases, [.channels, .categories, .favorites])
+        XCTAssertEqual(TVLiveTVSection.allCases, [.onNow, .channels, .categories, .favorites])
     }
 }
 #endif

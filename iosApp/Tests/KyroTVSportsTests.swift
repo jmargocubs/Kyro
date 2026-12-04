@@ -37,29 +37,42 @@ final class KyroTVSportsTests: XCTestCase {
 
     // MARK: Feeds and data mapping
 
-    func testFeedsSplitTheScheduleIntoLiveUpcomingAndRecent() {
+    func testPageFeaturesALiveEventAndShowsEveryEventOnce() {
         let live = game("1", status: .live)
+        let secondLive = game("6", status: .live)
         let scheduled = game("2", status: .scheduled, home: nil, away: nil)
         let postponed = game("3", status: .postponed, home: nil, away: nil)
         let final = game("4", status: .final)
-        let canceled = game("5", status: .canceled, home: nil, away: nil)
-        let schedule = [live, scheduled, postponed, final, canceled]
-
-        XCTAssertEqual(TVSportsFeed.games(mode: .live, live: [live], schedule: schedule).map(\.id), [live.id])
-        XCTAssertEqual(TVSportsFeed.games(mode: .upcoming, live: [live], schedule: schedule).map(\.id), [scheduled.id, postponed.id])
-        XCTAssertEqual(TVSportsFeed.games(mode: .recent, live: [live], schedule: schedule).map(\.id), [final.id])
+        let page = TVSportsPage.make(live: [live, secondLive], schedule: [live, final, scheduled, postponed])
+        XCTAssertEqual(page.featured?.id, live.id)
+        XCTAssertEqual(page.live.map(\.id), [secondLive.id])
+        XCTAssertEqual(page.day.map(\.id), [scheduled.id, final.id, postponed.id])
+        XCTAssertEqual(Set(page.games.map(\.id)).count, page.games.count)
     }
 
-    func testUpcomingLooksForwardAndRecentLooksBack() {
+    func testPageWithoutLiveEventsFeaturesTheNextThenTheLatestResult() {
+        let scheduled = game("2", status: .scheduled, home: nil, away: nil)
+        let final = game("4", status: .final)
+        XCTAssertEqual(TVSportsPage.make(live: [], schedule: [final, scheduled]).featured?.id, scheduled.id)
+        XCTAssertEqual(TVSportsPage.make(live: [], schedule: [final]).featured?.id, final.id)
+        XCTAssertNil(TVSportsPage.make(live: [], schedule: []).featured)
+    }
+
+    func testEmptyDaysAdvanceThroughTheBrowsableDaysOnly() {
         let today = calendar.startOfDay(for: now)
         let days = (-3...3).map { calendar.date(byAdding: .day, value: $0, to: today)! }
-        let upcoming = TVSportsFeed.days(mode: .upcoming, browseDays: days, now: now, calendar: calendar)
-        let recent = TVSportsFeed.days(mode: .recent, browseDays: days, now: now, calendar: calendar)
-        XCTAssertEqual(upcoming, Array(days[3...]))
-        XCTAssertEqual(recent, Array(days[...3]).reversed())
-        XCTAssertTrue(TVSportsFeed.days(mode: .live, browseDays: days, now: now, calendar: calendar).isEmpty)
-        XCTAssertFalse(TVSportsMode.live.usesDayStrip)
         XCTAssertEqual(TVSportsFeed.defaultDay(now: now, calendar: calendar), today)
+        XCTAssertEqual(TVSportsFeed.nextDay(after: today, browseDays: days), days[4])
+        XCTAssertNil(TVSportsFeed.nextDay(after: days[6], browseDays: days))
+    }
+
+    func testTeamColorsStayDarkEnoughForWhiteText() {
+        for hex in ["FFFFFF", "#FFB81C", "00205B", "FDB927"] {
+            let color = TVTeamColor.components(hex)
+            XCTAssertNotNil(color, hex)
+            XCTAssertGreaterThanOrEqual(1.05 / (TVTeamColor.luminance(color!) + 0.05), 4.5, hex)
+        }
+        XCTAssertNil(TVTeamColor.components("nope"))
     }
 
     func testOnlyLiveEventsStartPlaybackOnSelect() {
