@@ -36,7 +36,7 @@ struct TVSubtitleSettingsPane: View {
 
     @ViewBuilder
     private var profileSection: some View {
-        TVSettingsSectionHeader("PROFILE")
+        TVSettingsSectionHeader("Profile")
 
         TVSettingsPickerRow(
             title: "Language",
@@ -84,7 +84,7 @@ struct TVSubtitleSettingsPane: View {
 
     @ViewBuilder
     private var metadataLanguageSection: some View {
-        TVSettingsSectionHeader("METADATA")
+        TVSettingsSectionHeader("Metadata")
 
         TVSettingsPickerRow(
             title: "Metadata Language",
@@ -101,7 +101,7 @@ struct TVSubtitleSettingsPane: View {
 
     @ViewBuilder
     private var appearanceSection: some View {
-        TVSettingsSectionHeader("APPEARANCE")
+        TVSettingsSectionHeader("Appearance")
 
         TVSettingsSubtitlePreview(appearance: viewModel.effectiveSubtitleAppearance)
             .padding(.horizontal, 24)

@@ -432,8 +432,7 @@ struct TVSettingsSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 19, weight: .semibold))
-            .tracking(1.2)
+            .font(.system(size: 23, weight: .semibold))
             .foregroundStyle(Color.siloSecondaryText)
             .padding(.horizontal, 24)
             .padding(.top, 26)
@@ -449,7 +448,7 @@ struct TVSettingsFooter: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 19))
+            .font(.system(size: 23))
             .foregroundColor(.siloSecondaryText)
             .padding(.horizontal, 24)
             .padding(.top, 4)
@@ -507,7 +506,7 @@ struct TVSettingsConfirmationOverlay: View {
                         .foregroundColor(.siloOnSurface)
 
                     Text(message)
-                        .font(.system(size: 22))
+                        .font(.system(size: 23))
                         .foregroundColor(.siloSecondaryText)
                         .multilineTextAlignment(.center)
                 }
@@ -615,7 +614,7 @@ struct TVPrivacyPolicyOverlay: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text(SiloLegalLinks.privacyPolicy.absoluteString)
-                        .font(.system(size: 20, weight: .medium, design: .monospaced))
+                        .font(.system(size: 23, weight: .medium))
                         .foregroundStyle(Color.siloSecondaryText)
                         .accessibilityLabel("Privacy policy URL")
                         .accessibilityValue(SiloLegalLinks.privacyPolicy.absoluteString)
@@ -710,14 +709,14 @@ struct TVSettingsPickerSheet: View {
                         .accessibilityAddTraits(.isHeader)
 
                     Text("Choose an option")
-                        .font(.system(size: 19))
+                        .font(.system(size: 23))
                         .foregroundStyle(Color.siloSecondaryText)
                 }
 
                 Spacer(minLength: 12)
 
                 Label("Menu to close", systemImage: "arrow.uturn.backward")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 23, weight: .medium))
                     .foregroundStyle(Color.siloSecondaryText)
                     .padding(.horizontal, 15)
                     .padding(.vertical, 10)
@@ -892,7 +891,7 @@ private struct TVSettingsPickerOptionRow: View {
 
                     if let detail = option.detail {
                         Text(detail)
-                            .font(.system(size: 20))
+                            .font(.system(size: 23))
                             .opacity(0.72)
                             .fixedSize(horizontal: false, vertical: true)
                     }

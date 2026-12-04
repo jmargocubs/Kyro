@@ -47,7 +47,7 @@ struct TVBrowseControlRow: View {
                     Text("Filter")
                     if filterCount > 0 {
                         Text("\(filterCount)")
-                            .font(.system(size: 18, weight: .bold, design: .monospaced))
+                            .font(.system(size: 23, weight: .bold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color.black.opacity(0.25)))
@@ -108,8 +108,8 @@ struct TVBrowseSortPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("SORT BY")
-                .font(.system(size: 18, weight: .semibold, design: .monospaced))
+            Text("Sort by")
+                .font(.system(size: 23, weight: .semibold))
                 .tracking(2)
                 .foregroundColor(.siloSecondaryText)
                 .padding(.horizontal, 18)
@@ -257,7 +257,7 @@ struct TVBrowseFilterPanel: View {
     private var panelHeader: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(headerEyebrow)
-                .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                .font(.system(size: 23, weight: .semibold))
                 .tracking(2)
                 .foregroundColor(.siloSecondaryText)
 
@@ -272,8 +272,8 @@ struct TVBrowseFilterPanel: View {
 
     private var headerEyebrow: String {
         switch screen {
-        case .filters: return "FILTER BY"
-        case .values: return "FILTER"
+        case .filters: return "Filter by"
+        case .values: return "Filter"
         }
     }
 
@@ -470,8 +470,8 @@ struct TVBrowseFilterPanel: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 15, weight: .semibold, design: .monospaced))
-            .tracking(2)
+            .font(.system(size: 23, weight: .semibold))
+
             .foregroundColor(.siloSecondaryText)
             .padding(.horizontal, 16)
             .padding(.top, 20)

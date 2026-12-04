@@ -11,11 +11,11 @@ struct TVDiagnosticsSettingsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TVSettingsSectionHeader("FEATURE STATE")
+            TVSettingsSectionHeader("Feature state")
             TVSettingsInfoRow(title: "Status", value: model.featureState.title)
             TVSettingsInfoRow(title: "Destination", value: model.destinationServerName)
 
-            TVSettingsSectionHeader("CAPTURE")
+            TVSettingsSectionHeader("Capture")
             TVSettingsPickerRow(
                 title: "Send Reports To",
                 value: model.selectedDestination.title,
@@ -56,12 +56,12 @@ struct TVDiagnosticsSettingsPane: View {
                                 Text(typeTitle(for: report.binding.type))
                                     .font(.system(size: 26))
                                 Text(report.binding.capturedAtDate, format: .dateTime.month().day().hour().minute())
-                                    .font(.system(size: 19))
+                                    .font(.system(size: 23))
                                     .opacity(0.62)
                             }
                             Spacer(minLength: 16)
                             Text("Expires \(expiryDate(for: report), format: .relative(presentation: .named))")
-                                .font(.system(size: 20))
+                                .font(.system(size: 23))
                                 .opacity(0.62)
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 18, weight: .semibold))
@@ -72,7 +72,7 @@ struct TVDiagnosticsSettingsPane: View {
                 }
             }
 
-            TVSettingsSectionHeader("MANUAL REPORT")
+            TVSettingsSectionHeader("Manual report")
             Button("Send Diagnostics Now", systemImage: "paperplane.fill") {
                 Task { await model.createAndSendManualReport() }
             }
@@ -92,7 +92,7 @@ struct TVDiagnosticsSettingsPane: View {
                 TVSettingsFooter(notice.message)
             }
 
-            TVSettingsSectionHeader("SENT HISTORY")
+            TVSettingsSectionHeader("Sent history")
             if model.sentHistory.isEmpty {
                 TVSettingsInfoRow(title: "Reports", value: "None")
             } else {

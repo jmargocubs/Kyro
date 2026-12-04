@@ -228,7 +228,7 @@ private struct TVLibraryBrowseLoadingView: View {
                     .tint(.white)
 
                 Text("Loading \(libraryName)")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 23, weight: .medium))
                     .foregroundStyle(Color.siloOnSurface.opacity(0.72))
             }
             .padding(.top, 4)

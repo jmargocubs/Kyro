@@ -81,8 +81,6 @@ struct TVXtreamVODView: View {
     @State private var entryClaim: (id: String, at: Date)?
     @FocusState private var focused: Field?
 
-    /// Adaptive: Build 98 fixed seven 200 pt columns, leaving about 156 pt unused at the right of
-    /// a 1080p screen. Cells now share the full width; the poster keeps its size.
     private let columns = TVXtreamVODLayout.columns
 
     var body: some View {
@@ -120,11 +118,11 @@ struct TVXtreamVODView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(provider.name)
-                .font(.system(size: 46, weight: .bold))
+                .font(.system(size: 48, weight: .bold))
                 .lineLimit(1)
             Text(subtitle)
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(Color.siloSecondaryText)
+                .font(.system(size: 25))
+                .foregroundStyle(KyroTheme.textSecondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -361,15 +359,15 @@ struct TVXtreamVODView: View {
                     .buttonStyle(TVKyroChipStyle())
             }
         }
-        .font(.system(size: 20))
+        .font(.system(size: 23))
         .padding(20)
         .background(Color.siloSurface.opacity(0.9), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
-/// IPTV VOD poster grid geometry (Build 99).
+/// IPTV VOD poster grid geometry: six across at 1080p, like the library pages.
 enum TVXtreamVODLayout {
-    static var cellWidth: CGFloat { SiloTheme.Skyline.densePosterCardWidth + 24 }
+    static let cellWidth: CGFloat = 252
     static let columnSpacing: CGFloat = 34
     static let rowSpacing: CGFloat = 38
     static let columns = [GridItem(.adaptive(minimum: cellWidth), spacing: columnSpacing)]
@@ -379,13 +377,13 @@ enum TVXtreamVODLayout {
     }
 }
 
-/// Poster card sized like the Silo dense poster rows: 2:3 artwork, title, and a resume bar.
+/// 2:3 artwork, title, and a resume bar.
 private struct TVXtreamVODPosterCard: View {
     let item: XtreamVODItem
     let providerName: String
     let progress: Double?
 
-    private var width: CGFloat { SiloTheme.Skyline.densePosterCardWidth + 24 }
+    private let width = TVXtreamVODLayout.cellWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -394,16 +392,11 @@ private struct TVXtreamVODPosterCard: View {
                     .frame(width: width, height: width * 1.5)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 if let progress {
-                    Capsule().fill(Color.white.opacity(0.25))
-                        .frame(height: 6)
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(KyroTheme.accentInk).frame(width: max(6, (width - 20) * progress))
-                        }
-                        .padding(10)
+                    TVKyroProgressLine(value: progress).padding(14)
                 }
             }
             Text(item.title)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 25, weight: .semibold))
                 .lineLimit(2)
                 .frame(width: width, alignment: .leading)
         }
@@ -413,6 +406,15 @@ private struct TVXtreamVODPosterCard: View {
 
     @ViewBuilder
     private var artwork: some View {
+        TVXtreamPoster(item: item)
+    }
+}
+
+/// The provider's poster, or the title on a plain card when it has none.
+private struct TVXtreamPoster: View {
+    let item: XtreamVODItem
+
+    var body: some View {
         if let poster = item.poster, let url = URL(string: poster) {
             AsyncImage(url: url) { phase in
                 if let image = phase.image {
@@ -433,7 +435,7 @@ private struct TVXtreamVODPosterCard: View {
                 Image(systemName: item.kind == .movie ? "film" : "tv")
                     .font(.system(size: 40, weight: .semibold))
                 Text(item.title)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 23, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
                     .padding(.horizontal, 10)
@@ -443,14 +445,18 @@ private struct TVXtreamVODPosterCard: View {
     }
 }
 
+/// An IPTV title. Movies put everything beside the poster; series list their episodes on the right,
+/// like the library's own series page. Back closes the page.
 private struct TVXtreamVODDetailView: View {
     let item: XtreamVODItem
-    @Environment(\.dismiss) private var dismiss
     @State private var vod = XtreamVODService.shared
     @State private var detail: XtreamVODDetail?
     @State private var error: String?
     @State private var season = 1
     @State private var playback: XtreamVODPlayback?
+    @State private var loadAttempt = 0
+    @FocusState private var primaryFocused: Bool
+    @FocusState private var focusedSeason: Int?
 
     /// The watch state lives in UserDefaults, which SwiftUI cannot observe. Reading `revision`
     /// (bumped on every save) is what re-renders the labels: without it, Select on Add Favorite
@@ -461,57 +467,162 @@ private struct TVXtreamVODDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Button("Back") { dismiss() }.buttonStyle(TVKyroChipStyle())
-                Text(item.title).font(.system(size: 50, weight: .bold))
-                Text("\(item.category) · IPTV provider").font(.system(size: 23))
-                    .foregroundStyle(Color.siloSecondaryText)
-                if let summary = detail?.summary ?? item.summary { Text(summary).font(.system(size: 25)) }
-                if let genre = detail?.genre ?? item.genre { Text(genre).font(.system(size: 21)) }
-                HStack(spacing: 18) {
-                    Button(watchState.favorite ? "Remove Favorite" : "Add Favorite") {
-                        vod.setFavorite(!watchState.favorite, for: item)
-                    }.buttonStyle(TVKyroChipStyle())
-                    if item.kind == .movie {
-                        Button(watchState.position > 0 ? "Resume Movie" : "Play Movie") {
-                            play(nil)
-                        }.buttonStyle(TVKyroChipStyle(isSelected: true))
-                    }
-                }
-                if let detail, item.kind == .series {
-                    let seasons = Array(Set(detail.episodes.map(\.season))).sorted()
-                    HStack {
-                        ForEach(seasons, id: \.self) { number in
-                            Button("Season \(number)") { season = number }
-                                .buttonStyle(TVKyroChipStyle(isSelected: season == number))
-                        }
-                    }
-                    ForEach(detail.episodes.filter { $0.season == season }) { episode in
-                        Button { play(episode) } label: {
-                            VStack(alignment: .leading) {
-                                Text("\(episode.number). \(episode.title)").font(.system(size: 26, weight: .semibold))
-                                if let summary = episode.summary { Text(summary).font(.system(size: 20)).lineLimit(2) }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                            .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 14))
-                        }
-                        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: 14))
-                    }
-                }
-                if let error { Text(error).foregroundStyle(.red).font(.system(size: 22)) }
-            }
-            .padding(70)
+        HStack(alignment: .top, spacing: 60) {
+            summary
+                .frame(width: item.kind == .series ? 700 : nil, alignment: .leading)
+                .frame(maxWidth: item.kind == .series ? nil : .infinity, alignment: .leading)
+                .frame(maxHeight: .infinity, alignment: item.kind == .series ? .top : .center)
+                .defaultFocus($primaryFocused, true, priority: .userInitiated)
+                .focusSection()
+            if item.kind == .series { episodes }
         }
-        .background(TVKyroAmbientBackdrop())
-        .task {
+        .padding(.horizontal, TVScreenLayout.overscan.leading)
+        .padding(.top, TVScreenLayout.overscan.top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(TVKyroAmbientBackdrop().ignoresSafeArea())
+        .ignoresSafeArea()
+        .defaultFocus($primaryFocused, true)
+        .task(id: loadAttempt) {
             do {
                 let result = try await vod.detail(for: item)
                 detail = result
-                season = result.episodes.first?.season ?? 1
+                error = nil
+                season = upNext?.season ?? 1
             } catch { self.error = (error as? LocalizedError)?.errorDescription ?? "Details unavailable" }
         }
         .fullScreenCover(item: $playback) { entry in TVXtreamVODPlayerView(entry: entry) }
+    }
+
+    // MARK: Summary and actions
+
+    private var summary: some View {
+        let layout = item.kind == .movie
+            ? AnyLayout(HStackLayout(alignment: .center, spacing: 70))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 30))
+        return layout {
+            TVXtreamPoster(item: item)
+                .frame(width: item.kind == .movie ? 460 : 240, height: item.kind == .movie ? 690 : 360)
+                .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 20) {
+                Text(item.title)
+                    .font(.system(size: item.kind == .movie ? 66 : 48, weight: .bold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                Text(facts).font(.system(size: 27)).foregroundStyle(KyroTheme.textSecondary).lineLimit(2)
+                if let summary = detail?.summary ?? item.summary, !summary.isEmpty {
+                    Text(summary).font(.system(size: 27)).lineSpacing(5).lineLimit(item.kind == .movie ? 5 : 4)
+                }
+                actions.padding(.top, 10)
+                if let error { Text(error).foregroundStyle(KyroTheme.accentInk).font(.system(size: 25)) }
+            }
+            .frame(maxWidth: 1000, alignment: .leading)
+        }
+    }
+
+    private var facts: String {
+        var parts = [detail?.genre ?? item.genre ?? item.category]
+        if item.kind == .movie, let duration = detail?.duration, duration >= 60 {
+            parts.append(MediaTextFormatting.runtime(minutes: Int(duration / 60)) ?? "")
+        }
+        if let rating = detail?.rating ?? item.rating, (Double(rating) ?? 0) > 0 { parts.append("\(rating)/10") }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var actions: some View {
+        HStack(spacing: 18) {
+            if item.kind == .movie {
+                Button { play(nil) } label: { Label(movieTitle, systemImage: "play.fill") }
+                    .buttonStyle(TVKyroActionStyle(isPrimary: true))
+                    .focused($primaryFocused)
+            }
+            if item.kind == .series, detail?.episodes.isEmpty != true {
+                // Stays focusable while the episodes load, so the page always has its entry.
+                Button { if let next = upNext { play(next) } } label: { Label(seriesTitle, systemImage: "play.fill") }
+                    .buttonStyle(TVKyroActionStyle(isPrimary: true))
+                    .focused($primaryFocused)
+            }
+            Button { vod.setFavorite(!watchState.favorite, for: item) } label: {
+                Label(watchState.favorite ? "Remove Favorite" : "Add Favorite",
+                      systemImage: watchState.favorite ? "heart.fill" : "heart")
+            }
+            .buttonStyle(TVKyroActionStyle())
+            if error != nil, detail == nil {
+                Button("Try Again") { loadAttempt += 1 }.buttonStyle(TVKyroActionStyle())
+            }
+        }
+    }
+
+    private var seriesTitle: String {
+        guard let next = upNext else { return "Play" }
+        let verb = vod.watchState(for: item, episode: next).position > 0 ? "Resume" : "Play"
+        return "\(verb) S\(next.season):E\(next.number)"
+    }
+
+    private var movieTitle: String {
+        let state = watchState
+        guard state.position > 0, !state.completed else { return "Play Movie" }
+        guard state.duration > state.position else { return "Resume Movie" }
+        return "Resume, \(max(1, Int((state.duration - state.position) / 60))) min left"
+    }
+
+    // MARK: Episodes
+
+    private var seasons: [Int] { Array(Set((detail?.episodes ?? []).map(\.season))).sorted() }
+
+    /// The episode in progress, else the first one not finished, else the first.
+    private var upNext: XtreamVODEpisode? {
+        guard let detail else { return nil }
+        let states = detail.episodes.map { ($0, vod.watchState(for: item, episode: $0)) }
+        return (states.first { $0.1.position > 0 && !$0.1.completed } ?? states.first { !$0.1.completed })?.0
+            ?? detail.episodes.first
+    }
+
+    private var episodes: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(seasons, id: \.self) { number in
+                        Button("Season \(number)") { season = number }
+                            .buttonStyle(TVKyroChipStyle(isSelected: season == number))
+                            .focused($focusedSeason, equals: number)
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+            .scrollClipDisabled()
+            .focusSection()
+            .defaultFocus($focusedSeason, season, priority: .userInitiated)
+            if let detail {
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 8) {
+                        ForEach(detail.episodes.filter { $0.season == season }) { episode in
+                            let state = vod.watchState(for: item, episode: episode)
+                            Button { play(episode) } label: {
+                                TVEpisodeRowLabel<Color>(
+                                    title: "\(episode.number). \(episode.title)",
+                                    overview: episode.summary,
+                                    status: TVEpisodeRowMetrics.status(position: state.position, duration: state.duration,
+                                                                       isPlayed: state.completed, runtime: nil),
+                                    progress: TVEpisodeRowMetrics.progress(position: state.position,
+                                                                           duration: state.duration,
+                                                                           isPlayed: state.completed),
+                                    still: nil
+                                )
+                            }
+                            .buttonStyle(TVEpisodeRowButtonStyle())
+                        }
+                    }
+                    .padding(.vertical, TVScreenLayout.focusRoom)
+                    .padding(.bottom, TVScreenLayout.overscan.bottom)
+                }
+                .id(season)
+                .focusSection()
+            } else if error == nil {
+                TVEpisodeListPlaceholder()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func play(_ episode: XtreamVODEpisode?) {

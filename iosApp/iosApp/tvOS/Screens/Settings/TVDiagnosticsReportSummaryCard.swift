@@ -20,7 +20,7 @@ struct TVDiagnosticsReportSummaryCard: View {
                 ProgressView("Building report summary…")
             }
         }
-        .font(.system(size: 20))
+        .font(.system(size: 23))
         .foregroundStyle(Color.siloOnSurface)
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)

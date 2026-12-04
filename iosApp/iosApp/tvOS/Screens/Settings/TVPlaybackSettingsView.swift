@@ -62,7 +62,7 @@ struct TVPlaybackSettingsPane: View {
     /// 4K one. Each writes and clears only its own setting, as on the web.
     @ViewBuilder
     private var qualitySection: some View {
-        TVSettingsSectionHeader("QUALITY")
+        TVSettingsSectionHeader("Quality")
 
         TVSettingsPickerRow(
             title: "Resolution",
@@ -142,7 +142,7 @@ struct TVPlaybackSettingsPane: View {
                     // "measured 3 minutes ago" moves on while the page is open.
                     TimelineView(.everyMinute) { context in
                         Text(viewModel.connectionSpeedLine(at: context.date))
-                            .font(.system(size: 22))
+                            .font(.system(size: 23))
                             .opacity(0.7)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -171,7 +171,7 @@ struct TVPlaybackSettingsPane: View {
 
     @ViewBuilder
     private var streamingSection: some View {
-        TVSettingsSectionHeader("STREAMING")
+        TVSettingsSectionHeader("Streaming")
 
         TVSettingsPickerRow(
             title: "Audio Language",
@@ -256,7 +256,7 @@ struct TVPlaybackSettingsPane: View {
 
     @ViewBuilder
     private var episodesSection: some View {
-        TVSettingsSectionHeader("EPISODES")
+        TVSettingsSectionHeader("Episodes")
 
         // A picker rather than a one-press toggle: a toggle has no third
         // position for going back to the profile's choice.
@@ -289,7 +289,7 @@ struct TVPlaybackSettingsPane: View {
     /// footer carries both descriptions and the scope note.
     @ViewBuilder
     private var spoilersSection: some View {
-        TVSettingsSectionHeader("SPOILERS")
+        TVSettingsSectionHeader("Spoilers")
 
         ForEach(EpisodeSpoilerSetting.allCases, id: \.self) { setting in
             TVSettingsToggleRow(
@@ -328,7 +328,7 @@ struct TVPlaybackSettingsPane: View {
     /// cannot store them, and show the interval playback uses instead.
     @ViewBuilder
     private func skipIntervalSection(media: SeekMedia) -> some View {
-        TVSettingsSectionHeader(media == .video ? "VIDEO" : "AUDIOBOOKS")
+        TVSettingsSectionHeader(media == .video ? "VIDEO" : "Audiobooks")
 
         ForEach(SeekDirection.allCases, id: \.self) { direction in
             TVSettingsPickerRow(
@@ -376,7 +376,7 @@ struct TVPlaybackSettingsPane: View {
 
     @ViewBuilder
     private var rejectedChangeRows: some View {
-        TVSettingsSectionHeader("NOT SAVED")
+        TVSettingsSectionHeader("Not saved")
 
         Button {
             Task { await viewModel.acknowledgeRejectedPlaybackChange() }
@@ -394,7 +394,7 @@ struct TVPlaybackSettingsPane: View {
 
     @ViewBuilder
     private var resetSection: some View {
-        TVSettingsSectionHeader("RESET")
+        TVSettingsSectionHeader("Reset")
 
         Button {
             showUseProfileSettingsConfirmation = true

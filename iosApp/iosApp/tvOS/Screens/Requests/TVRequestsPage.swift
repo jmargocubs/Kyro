@@ -66,7 +66,7 @@ struct TVRequestsPage: View {
         .overlay(alignment: .bottomLeading) {
             if let message = mine.actionErrorMessage {
                 Text(message)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 23, weight: .semibold))
                     .foregroundStyle(Color.siloOnSurface)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 14)
@@ -550,7 +550,7 @@ struct TVRequestsLoadingView: View {
                     .controlSize(.regular)
                     .tint(.white)
                 Text("Loading Requests")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 23, weight: .medium))
                     .foregroundStyle(Color.siloOnSurface.opacity(0.72))
             }
             .padding(.top, 4)

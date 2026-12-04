@@ -231,7 +231,7 @@ struct TVSettingsView: View {
             signOutRow
 
             Text("\(AppBrand.name) \(Self.versionString)")
-                .font(.system(size: 18))
+                .font(.system(size: 23))
                 .foregroundColor(.siloSecondaryText.opacity(0.7))
                 .padding(.leading, 20)
                 .padding(.top, 10)
@@ -255,7 +255,7 @@ struct TVSettingsView: View {
                         .font(.system(size: 27, weight: .semibold))
                         .lineLimit(1)
                     Text(viewModel.accountSubtitle)
-                        .font(.system(size: 19))
+                        .font(.system(size: 23))
                         .opacity(0.62)
                         .lineLimit(1)
                 }
@@ -287,7 +287,7 @@ struct TVSettingsView: View {
                         .font(.system(size: 25, weight: .medium))
 
                     Text(category.railDescription)
-                        .font(.system(size: 16))
+                        .font(.system(size: 23))
                         .opacity(0.62)
                         .lineLimit(1)
                 }
@@ -567,7 +567,7 @@ struct TVSettingsView: View {
                     .foregroundStyle(Color.siloOnSurface)
 
                 Text(selectedCategory.blurb)
-                    .font(.system(size: 20))
+                    .font(.system(size: 23))
                     .foregroundStyle(Color.siloSecondaryText)
             }
         }
@@ -607,7 +607,7 @@ struct TVSettingsView: View {
 
     private var serverPane: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TVSettingsSectionHeader("ACTIVE SERVER")
+            TVSettingsSectionHeader("Active server")
 
             TVSettingsInfoRow(
                 title: "Server",
@@ -636,7 +636,7 @@ struct TVSettingsView: View {
             .buttonStyle(TVSettingsPaneRowStyle())
             .focused($detailFocus, equals: .top)
 
-            TVSettingsSectionHeader("ABOUT")
+            TVSettingsSectionHeader("About")
 
             TVSettingsInfoRow(title: "App Version", value: Self.versionString)
 
@@ -681,7 +681,7 @@ struct TVSettingsView: View {
             .buttonStyle(TVSettingsPaneRowStyle())
             .focused($detailFocus, equals: .serverOpenSourceLicenses)
 
-            TVSettingsSectionHeader("EXTRA FEATURES")
+            TVSettingsSectionHeader("Extra features")
 
             ForEach(ExperimentalFeature.allCases) { feature in
                 TVSettingsToggleRow(

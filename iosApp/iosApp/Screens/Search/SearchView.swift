@@ -76,9 +76,7 @@ struct SearchView: View {
                 if shouldShowFilters {
                     filterControl
                     #if os(tvOS)
-                        .padding(.horizontal, SiloTheme.padding)
-                        // The picker is a centered 760pt pill inside a 1600pt column.
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .focusSection()
                     #elseif os(macOS)
                         .padding(.horizontal, SiloTheme.padding)
@@ -86,7 +84,9 @@ struct SearchView: View {
                 }
                 content
             }
+            #if !os(tvOS)
             .padding(.horizontal, SiloTheme.padding)
+            #endif
             #if os(tvOS)
             .padding(.top, usesTVTopMenuInset ? TVTopMenuLayout.contentTopInset : SiloTheme.padding)
             #else
@@ -230,6 +230,14 @@ struct SearchView: View {
         .accessibilityLabel("Search filter")
         .accessibilityValue(selectedFilter.title)
         .frame(maxWidth: .infinity, alignment: .leading)
+        #elseif os(tvOS)
+        HStack(spacing: 16) {
+            ForEach(UnifiedSearchFilter.allCases) { filter in
+                Button(filter.title) { selectedFilter = filter }
+                    .buttonStyle(TVKyroChipStyle(isSelected: selectedFilter == filter))
+                    .accessibilityAddTraits(selectedFilter == filter ? .isSelected : [])
+            }
+        }
         #else
         Picker("Search filter", selection: $selectedFilter) {
             ForEach(UnifiedSearchFilter.allCases) { filter in
@@ -237,9 +245,6 @@ struct SearchView: View {
             }
         }
         .pickerStyle(.segmented)
-#if os(tvOS)
-        .siloFormWidth(tvFilterWidth)
-#endif
         #endif
     }
 
@@ -348,11 +353,20 @@ struct SearchView: View {
             if !catalogIsCurrent {
                 sourceMessage("Updating channels…", symbol: "arrow.clockwise")
             } else if !visibleResults.isEmpty {
+                #if os(tvOS)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 30), count: 3), spacing: 30) {
+                    ForEach(visibleResults) { result in
+                        tvChannelCard(result)
+                    }
+                }
+                .focusSection()
+                #else
                 LazyVStack(spacing: SiloTheme.smallPadding) {
                     ForEach(visibleResults) { result in
                         liveTVResultRow(result)
                     }
                 }
+                #endif
                 if !isCombined && hasMore {
                     Button("Load More Channels") {
                         liveTVVisibleLimit = UnifiedSearchResultsSection.nextVisibleLimit(
@@ -360,8 +374,7 @@ struct SearchView: View {
                             total: count
                         )
                     }
-                    .font(.siloBody.weight(.semibold))
-                    .foregroundStyle(KyroTheme.accentInk)
+                    .searchActionStyle()
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
             } else {
@@ -411,8 +424,7 @@ struct SearchView: View {
             Spacer(minLength: 8)
             if showsSeeAll {
                 Button("See All", action: seeAll)
-                    .font(.siloBody.weight(.semibold))
-                    .foregroundStyle(KyroTheme.accentInk)
+                    .searchActionStyle()
                     .accessibilityHint("Show all \(title) search results")
             }
         }
@@ -430,12 +442,45 @@ struct SearchView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let retry {
                 Button("Retry", action: retry)
-                    .font(.siloBody.weight(.semibold))
-                    .foregroundStyle(KyroTheme.accentInk)
+                    .searchActionStyle()
             }
         }
         .padding(.vertical, SiloTheme.smallPadding)
     }
+
+    #if os(tvOS)
+    private func tvChannelCard(_ result: UnifiedLiveTVSearchResult) -> some View {
+        Button {
+            openLiveTVResult(result)
+        } label: {
+            HStack(spacing: 24) {
+                Group {
+                    if let logoURL = result.logoURL {
+                        AsyncImageView(url: logoURL.absoluteString, targetSize: CGSize(width: 130, height: 84),
+                                       contentMode: .fit, placeholderStyle: .surface, placeholderSymbol: "tv")
+                    } else {
+                        Image(systemName: "tv").font(.system(size: 44)).foregroundStyle(KyroTheme.textSecondary)
+                    }
+                }
+                .frame(width: 130, height: 84)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(result.name).font(.system(size: 27, weight: .semibold)).lineLimit(2)
+                    if !result.category.isEmpty {
+                        Text(result.category).font(.system(size: 23)).foregroundStyle(KyroTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .padding(24)
+            .frame(maxWidth: .infinity, minHeight: 140)
+            .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+        }
+        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cornerRadius))
+        .accessibilityLabel("Play Live TV channel \(result.name), \(result.category)")
+    }
+    #endif
 
     private func liveTVResultRow(_ result: UnifiedLiveTVSearchResult) -> some View {
         Button {
@@ -779,9 +824,8 @@ struct SearchView: View {
     }
 
 #if os(tvOS)
-    private var tvSearchSafeHorizontalPadding: CGFloat { 110 }
-    private var tvSearchContentWidth: CGFloat { 1600 }
-    private var tvFilterWidth: CGFloat { 760 }
+    private var tvSearchSafeHorizontalPadding: CGFloat { TVScreenLayout.pageHorizontalInset }
+    private var tvSearchContentWidth: CGFloat { 1760 }
 #endif
 
     #if os(iOS)
@@ -802,6 +846,18 @@ private struct SearchProgramDetail: Identifiable {
     var id: String { result.id }
 }
 #endif
+
+private extension View {
+    /// Text buttons beside results: a chip with the white focus fill on Apple TV, red text elsewhere.
+    @ViewBuilder
+    func searchActionStyle() -> some View {
+        #if os(tvOS)
+        buttonStyle(TVKyroChipStyle())
+        #else
+        font(.siloBody.weight(.semibold)).foregroundStyle(KyroTheme.accentInk)
+        #endif
+    }
+}
 
 private extension CastMember {
     /// A people search result shown on a cast rail: no role, just the person.

@@ -11,7 +11,7 @@ struct TVHeldSettingChangesRows: View {
     var message: String = HeldSettingChange.message
 
     var body: some View {
-        TVSettingsSectionHeader("NOT SAVED")
+        TVSettingsSectionHeader("Not saved")
 
         Button {
             Task { await retry() }

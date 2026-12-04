@@ -22,7 +22,7 @@ struct TVGeneralSettingsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TVSettingsSectionHeader("APPLE TV USER")
+            TVSettingsSectionHeader("Apple TV user")
 
             TVSettingsPickerRow(
                 title: "Paired \(AppBrand.name) Profile",
@@ -33,7 +33,7 @@ struct TVGeneralSettingsPane: View {
 
             TVSettingsFooter(pairingDescription)
 
-            TVSettingsSectionHeader("PROFILE AT LAUNCH")
+            TVSettingsSectionHeader("Profile at launch")
 
             TVSettingsPickerRow(
                 title: "Profile Selection",
@@ -53,12 +53,12 @@ struct TVGeneralSettingsPane: View {
             }
 
             if let message = preferences.capabilityMessage {
-                TVSettingsSectionHeader("SERVER SUPPORT")
+                TVSettingsSectionHeader("Server support")
                 TVSettingsFooter(message)
             }
 
             if preferences.hasDeviceOverrides {
-                TVSettingsSectionHeader("SYNC SOURCE")
+                TVSettingsSectionHeader("Sync source")
                 if preferences.cardPresentationUsesDeviceOverride {
                     familySettingsButton
                         .focused(detailFocus, equals: .generalCardPreset)
@@ -125,7 +125,7 @@ struct TVGeneralSettingsPane: View {
 
             TVSettingsFooter("Start with Balanced, Compact, Cinema, or Artwork Only, then fine-tune size and captions. These choices sync with other TV-family devices on this profile.")
 
-            TVSettingsSectionHeader("TOP MENU")
+            TVSettingsSectionHeader("Top menu")
             TVSettingsFooter("Home, Movies, Series, Live TV, and Sports form the Kyro TV foundation. Search and Settings stay fixed.")
 
             if let message = preferences.syncErrorMessage,
@@ -170,7 +170,7 @@ struct TVGeneralSettingsPane: View {
     /// See `TitleArtPreferences` for the scopes each row writes.
     @ViewBuilder
     private var titleArtGroup: some View {
-        TVSettingsSectionHeader("TITLE PAGES")
+        TVSettingsSectionHeader("Title pages")
 
         TVSettingsToggleRow(
             title: "Show Title Art",
@@ -204,7 +204,7 @@ struct TVGeneralSettingsPane: View {
     /// `ThemeMusicPreferences`.
     @ViewBuilder
     private var themeMusicGroup: some View {
-        TVSettingsSectionHeader("THEME MUSIC")
+        TVSettingsSectionHeader("Theme music")
 
         TVSettingsToggleRow(
             title: "Play Theme Music",
@@ -409,17 +409,6 @@ private struct TVMenuCustomizationSheet: View {
                         .disabled(!familyMenuMutationsEnabled)
                     }
 
-                    if !availableLibraryShortcuts.isEmpty {
-                        sectionHeader("AVAILABLE LIBRARY SHORTCUTS")
-                        VStack(spacing: 10) {
-                            ForEach(availableLibraryShortcuts) { item in
-                                showButton(item)
-                            }
-                        }
-                        .focusSection()
-                        .disabled(!familyMenuMutationsEnabled)
-                    }
-
                     if !libraries.isEmpty {
                         sectionHeader("PIN LIBRARIES")
                         VStack(spacing: 10) {
@@ -439,7 +428,7 @@ private struct TVMenuCustomizationSheet: View {
                         .disabled(!profilePinMutationsEnabled)
                     }
 
-                    TVSettingsFooter("Home cannot be hidden. Pinned libraries also enter your profile shortcut catalog; their top-menu placement stays specific to TV-family devices.")
+                    TVSettingsFooter("Home cannot be hidden. Pinned libraries join your profile shortcut catalog. They do not add a tab to this Apple TV's menu.")
                 }
                 .frame(maxWidth: 1120, alignment: .leading)
                 .padding(.horizontal, 72)
@@ -483,31 +472,13 @@ private struct TVMenuCustomizationSheet: View {
         return builtinCandidates.filter { !visibleIds.contains($0.id) }
     }
 
-    /// A profile shortcut and a TV-family menu row are separate pieces of
-    /// state. Keep a hidden pinned library pinned, while still offering an
-    /// explicit way to restore it to this TV's top menu.
-    private var availableLibraryShortcuts: [PrimaryMenuItem] {
-        let visibleIds = Set(visibleItems.map(\.id))
-        let availableLibraryIds = Set(libraries.map(\.id))
-        return preferences.shortcuts.items.filter { item in
-            guard case .library(let libraryId, _) = item else { return false }
-            return availableLibraryIds.contains(libraryId) && !visibleIds.contains(item.id)
-        }
-    }
-
     private var builtinCandidates: [PrimaryMenuItem] {
         var items: [PrimaryMenuItem] = [.builtin(.home)]
-        for type in TVLibraryTabType.allCases where Self.hasLibrary(type, in: libraries) {
-            let builtin: PrimaryMenuBuiltin
-            switch type {
-            case .movies: builtin = .movies
-            case .series: builtin = .series
-            case .music: builtin = .music
-            case .audiobooks: builtin = .audiobooks
-            }
-            items.append(.builtin(builtin))
+        // Only destinations this TV's bar can show. Offering the others saved a choice that never
+        // appeared.
+        for type in [TVLibraryTabType.movies, .series] where Self.hasLibrary(type, in: libraries) {
+            items.append(.builtin(type == .movies ? .movies : .series))
         }
-        items.append(contentsOf: [.builtin(.forYou), .builtin(.calendar)])
         return items
     }
 
@@ -628,7 +599,7 @@ private struct TVMenuCustomizationSheet: View {
 /// Mono caps header shared by the Home Sections and Top Menu editors.
 private func sectionHeader(_ title: String) -> some View {
     Text(title)
-        .font(.system(size: 15, weight: .semibold, design: .monospaced))
+        .font(.system(size: 23, weight: .semibold))
         .tracking(2)
         .foregroundStyle(Color.siloSecondaryText)
 }
