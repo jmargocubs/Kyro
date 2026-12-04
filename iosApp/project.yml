@@ -311,6 +311,7 @@ targets:
       - path: iosApp/Notifications/ApplePushDisplayMetadata.swift
       - path: iosApp/Notifications/ApplePushDisplayTargets.swift
       - path: iosApp/Shared/KeychainAudience.swift
+      - path: iosApp/Shared/AppEdition.swift
       - path: iosApp/Shared/SharedStorage.swift
     configFiles:
       Debug: Signing/SiloNotificationService.xcconfig

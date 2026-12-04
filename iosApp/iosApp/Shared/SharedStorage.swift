@@ -16,7 +16,7 @@ import Security
 enum SharedStorage {
     /// Must match the `com.apple.security.application-groups` entitlement
     /// on both the main app and the extension.
-    static let appGroup = "group.com.cubbiestream.kyro"
+    static let appGroup = AppEdition.current.appGroup
 
     /// Must match the `keychain-access-groups` entitlement on both sides.
     /// Resolved from a build-expanded Info.plist value so personal-team
@@ -24,10 +24,10 @@ enum SharedStorage {
     static let keychainAccessGroup = RuntimeConfiguration.sharedKeychainAccessGroup
 
     /// Shared Keychain service name. Same on both sides.
-    static let keychainService = "com.cubbiestream.kyro"
+    static let keychainService = AppEdition.current.keychainService
 
     /// Every Keychain account the apps own starts with this prefix.
-    static let keychainAccountPrefix = "com.cubbiestream.kyro."
+    static let keychainAccountPrefix = keychainService + "."
 
     /// Builds before the continuum → silo rename stored every item under
     /// this service, with `com.continuum.` where accounts now use
@@ -106,7 +106,7 @@ enum SharedStorage {
 }
 
 enum SideloadKeychainFallbackPolicy {
-    private static let canonicalAccessGroup = "com.cubbiestream.kyro.shared"
+    private static let canonicalAccessGroup = AppEdition.current.keychainGroup
 
     static func isEnabled(buildChannel: String, isPreIOS26: Bool) -> Bool {
         buildChannel == "sideload" && isPreIOS26
@@ -294,7 +294,8 @@ struct SharedKeychain {
         self.usesUserIndependentKeychain = usesUserIndependentKeychain
         self.allowsAppLocalFallback = allowsAppLocalFallback
         self.legacyService = legacyService
-            ?? (service == SharedStorage.keychainService ? SharedStorage.legacyKeychainService : nil)
+            ?? (AppEdition.current.inheritsLegacyData && service == SharedStorage.keychainService
+                ? SharedStorage.legacyKeychainService : nil)
     }
 
     func withAudience(_ audience: KeychainAudience) -> SharedKeychain {

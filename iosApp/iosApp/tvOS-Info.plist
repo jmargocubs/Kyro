@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Kyro</string>
+	<string>$(SILO_TV_DISPLAY_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIcons</key>
@@ -27,10 +27,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.cubbiestream.kyro</string>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>kyro</string>
+				<string>$(SILO_TV_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>
@@ -58,8 +58,10 @@
 	<string>Kyro uses your local network to find Silo servers, and to set up and control Silo on your Apple TV.</string>
 	<key>SiloBuildChannel</key>
 	<string>$(SILO_BUILD_CHANNEL)</string>
+	<key>KyroEdition</key>
+	<string>$(KYRO_TV_EDITION)</string>
 	<key>SiloKeychainAccessGroup</key>
-	<string>$(AppIdentifierPrefix)com.cubbiestream.kyro.shared</string>
+	<string>$(AppIdentifierPrefix)$(SILO_TV_KEYCHAIN_GROUP)</string>
 	<key>SiloSourceURL</key>
 	<string>$(SILO_SOURCE_URL)</string>
 	<key>SiloUsesUserIndependentKeychain</key>

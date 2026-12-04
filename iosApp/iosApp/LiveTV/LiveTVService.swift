@@ -1699,7 +1699,7 @@ protocol LiveTVSecretStore {
 
 @MainActor
 struct KeychainLiveTVSecretStore: LiveTVSecretStore {
-    private let keychain = SharedKeychain(service: "com.cubbiestream.kyro.livetv")
+    private let keychain = SharedKeychain(service: SharedStorage.keychainService + ".livetv")
 
     func read(account: String) -> String? { keychain.get(account) }
     func save(_ value: String, account: String) -> Bool { keychain.set(value, for: account) }
