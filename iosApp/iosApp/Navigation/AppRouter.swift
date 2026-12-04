@@ -1212,6 +1212,10 @@ private extension Route {
             return "secondaryDestination:\(destination)"
         case .liveTV:
             return "liveTV"
+        #if os(tvOS)
+        case .tvRoomsPage:
+            return "tvRoomsPage"
+        #endif
         case .libraryCollection:
             return "libraryCollection"
         case .itemDetail:

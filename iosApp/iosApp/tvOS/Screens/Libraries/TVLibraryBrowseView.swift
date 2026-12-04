@@ -19,6 +19,7 @@ struct TVLibraryBrowseView: View {
     /// dropped while the user is up in the menu so data loads never yank
     /// focus.
     var isTopMenuFocused: Bool = false
+    var restoresPushedDetailFocus = false
 
     // MARK: - State
 
@@ -27,6 +28,8 @@ struct TVLibraryBrowseView: View {
     @State private var sectionsError: ErrorState? = nil
     @State private var scopeIncomplete = false
     @State private var loadGeneration = 0
+    @State private var pushedFromDepth: Int?
+    @State private var detailReturnFocusRequest = 0
 
     @Environment(AppRouter.self) private var router
 
@@ -58,8 +61,10 @@ struct TVLibraryBrowseView: View {
                     sections: contentSections,
                     libraryId: library.id,
                     focusRequest: focusRequest,
+                    detailReturnFocusRequest: detailReturnFocusRequest,
                     isTopMenuFocused: isTopMenuFocused,
                     onItemTap: { destinationContentId, item in
+                        if restoresPushedDetailFocus { pushedFromDepth = router.path.count }
                         router.navigate(
                             to: .itemDetail(
                                 destinationContentId: destinationContentId,
@@ -81,6 +86,11 @@ struct TVLibraryBrowseView: View {
         .environment(\.browseLibraryId, library.id)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await loadContent() }
+        .onChange(of: router.path.count) { old, new in
+            guard restoresPushedDetailFocus, let source = pushedFromDepth, new <= source else { return }
+            pushedFromDepth = nil
+            if new == source, old > source { detailReturnFocusRequest += 1 }
+        }
     }
 
     private var emptyHint: some View {

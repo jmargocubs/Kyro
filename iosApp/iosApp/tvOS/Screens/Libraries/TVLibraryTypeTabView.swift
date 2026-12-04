@@ -27,6 +27,7 @@ struct TVLibraryTypeTabView: View {
     var vodProvider: LiveTVProvider? = nil
     var focusRequest: Int = 0
     var isTopMenuFocused: Bool = false
+    var restoresPushedDetailFocus = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -118,7 +119,8 @@ struct TVLibraryTypeTabView: View {
                 library: library,
                 mediaScope: mediaScope,
                 focusRequest: focusRequest,
-                isTopMenuFocused: isTopMenuFocused
+                isTopMenuFocused: isTopMenuFocused,
+                restoresPushedDetailFocus: restoresPushedDetailFocus
             )
         case .collections:
             TVLibraryCollectionsView(

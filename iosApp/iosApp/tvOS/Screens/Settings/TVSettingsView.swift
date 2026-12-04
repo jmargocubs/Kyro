@@ -16,6 +16,8 @@ import SwiftUI
 /// category, regardless of the detail row's vertical position. The outer scope
 /// chooses the active pane for entry and modal restoration (see docs/tvos-focus.md).
 struct TVSettingsView: View {
+    @AppStorage(TVInterfaceLayout.roomsKey) private var usesRooms = false
+    var returnsToPreviousRoom = false
     @State private var viewModel = SettingsViewModel()
     @State private var diagnosticsModel = DiagnosticsViewModel()
     @State private var experimental = ExperimentalFeatures.shared
@@ -520,10 +522,13 @@ struct TVSettingsView: View {
         }
     }
 
-    /// TVMainTabView routes `.home` through `selectRoot`, which already pops
-    /// to root; popping here as well would pop twice.
+    /// Rooms keeps the underlying destination. Standard retains its legacy Home exit.
     private func exitSettingsToHome() {
-        router.switchTab(to: .home)
+        if usesRooms || returnsToPreviousRoom {
+            router.goBack()
+        } else {
+            router.switchTab(to: .home)
+        }
     }
 
     // MARK: - Detail pane

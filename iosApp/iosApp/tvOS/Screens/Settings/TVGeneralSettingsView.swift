@@ -6,6 +6,7 @@ import SwiftUI
 /// directional movement, preserving the stable focus graph described in
 /// `docs/tvos-focus.md`.
 struct TVGeneralSettingsPane: View {
+    @AppStorage(TVInterfaceLayout.roomsKey) private var usesRooms = false
     @State private var preferences = UICustomizationPreferences.shared
     @State private var titleArt = TitleArtPreferences.shared
     @State private var themeMusic = ThemeMusicPreferences.shared
@@ -126,7 +127,13 @@ struct TVGeneralSettingsPane: View {
             TVSettingsFooter("Start with Balanced, Compact, Cinema, or Artwork Only, then fine-tune size and captions. These choices sync with other TV-family devices on this profile.")
 
             TVSettingsSectionHeader("TOP MENU")
-            TVSettingsFooter("Home, Movies, Series, Live TV, and Sports form the Kyro TV foundation. Search and Settings stay fixed.")
+            TVSettingsToggleRow(title: "Rooms (Experimental)", isOn: usesRooms) {
+                usesRooms.toggle()
+            }
+            .focused(detailFocus, equals: .generalTopMenu)
+            TVSettingsFooter(usesRooms
+                ? "Home, Watch, Live, and Listen. Search and Settings stay in the top menu."
+                : "Use Rooms to group video, live channels, sports, and audio without changing your saved data.")
 
             if let message = preferences.syncErrorMessage,
                message != preferences.capabilityMessage,

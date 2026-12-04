@@ -22,6 +22,9 @@ enum Route: Hashable {
     /// Optional live-channel destination, pushed from the profile menu so it
     /// does not add a fifth or sixth item to Silo's customizable native tab bar.
     case liveTV
+    #if os(tvOS)
+    case tvRoomsPage(TVRoomsPage)
+    #endif
     case libraryCollection(libraryId: Int, collectionId: String, title: String?, kind: LibraryCollectionKind?, mediaScope: LibraryVideoScope? = nil)
     case itemDetail(
         contentId: String,

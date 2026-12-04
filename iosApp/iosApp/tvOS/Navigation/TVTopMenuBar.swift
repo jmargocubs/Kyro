@@ -81,6 +81,7 @@ enum TVLibraryTabType: String, CaseIterable, Hashable {
 
 enum TVRootDestination: Hashable {
     case home
+    case room(TVRoom)
     case liveTV
     /// Phase 3: Kyro's native Sports Hub.
     case sports
@@ -98,6 +99,8 @@ enum TVRootDestination: Hashable {
             return true
         case (.libraryType(let lhsType), .libraryType(let rhsType)):
             return lhsType == rhsType
+        case (.room(let lhsRoom), .room(let rhsRoom)):
+            return lhsRoom == rhsRoom
         case (.libraryShortcut(let lhsId, _), .libraryShortcut(let rhsId, _)):
             return lhsId == rhsId
         default:
@@ -125,12 +128,16 @@ enum TVRootDestination: Hashable {
             hasher.combine(6)
         case .sports:
             hasher.combine(7)
+        case .room(let room):
+            hasher.combine(8)
+            hasher.combine(room)
         }
     }
 
     var title: String {
         switch self {
         case .home: return "Home"
+        case .room(let room): return room.rawValue
         case .liveTV: return "Live TV"
         case .sports: return "Sports"
         case .recommendations: return "For You"
@@ -167,6 +174,7 @@ struct TVTopMenuBar: View {
     /// panel returns focus to the *panel's* tab/avatar (§7), not whatever
     /// root happens to be selected.
     var focusRequestTarget: TVTopMenuPanel? = nil
+    var utilityReturnFocus: TVTopMenuFocus? = nil
     /// Which bar element currently has an anchored panel open (the host
     /// owns the panel; the bar only drives the dwell + hand-off). When set
     /// to the focused element, its capsule drops from inverted to
@@ -570,7 +578,7 @@ struct TVTopMenuBar: View {
             return TVLibraryMenuRootKind.directShortcut.hasSectionCascade ? .root(root) : nil
         case .recommendations:
             return .root(root)
-        case .home, .liveTV, .sports, .calendar, .requests:
+        case .home, .room, .liveTV, .sports, .calendar, .requests:
             return nil
         }
     }
@@ -583,7 +591,7 @@ struct TVTopMenuBar: View {
             return "Rest to choose a section"
         case .recommendations:
             return "Rest to choose Watchlist, Favorites, or Recommendations"
-        case .home, .liveTV, .sports, .calendar, .requests:
+        case .home, .room, .liveTV, .sports, .calendar, .requests:
             return ""
         }
     }
@@ -627,7 +635,7 @@ struct TVTopMenuBar: View {
             dwellSuppressedElement = .profile
             target = .profile
         case .none:
-            target = .root(selectedRoot)
+            target = utilityReturnFocus ?? .root(selectedRoot)
         }
         switch tvTopMenuFocusClaim(bindingMatchesTarget: focusedItem == target, barOwnsFocus: isMenuFocused) {
         case .alreadyFocused:
@@ -838,7 +846,7 @@ enum TVTopMenuPanel: Hashable {
     case profile
 }
 
-private enum TVTopMenuFocus: Hashable {
+enum TVTopMenuFocus: Hashable {
     case root(TVRootDestination)
     case search
     case settings

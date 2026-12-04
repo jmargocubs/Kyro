@@ -56,7 +56,12 @@ private enum TVPersonalRootDestination: Hashable {
 /// appears only if the profile can see at least one library of that type.
 struct TVMainTabView: View {
     @Bindable var router: AppRouter
+    @AppStorage(TVInterfaceLayout.roomsKey) private var usesRooms = false
     @State private var selectedRoot: TVRootDestination = .home
+    @State private var roomFocusMemory = TVRoomFocusMemory()
+    @State private var utilityReturnFocus: TVTopMenuFocus?
+    @State private var pushedUtilityOrigin: TVTopMenuFocus?
+    @State private var settingsOpenedInRooms = false
     /// Watchlist and Favorites are root-shell pages rather than pushed
     /// destinations, so the Skyline bar and profile controls remain present.
     /// The previously selected content root stays underneath and is restored
@@ -186,6 +191,7 @@ struct TVMainTabView: View {
                     focusRequest: topMenuFocusRequest,
                     focusResetRequest: topMenuFocusResetRequest,
                     focusRequestTarget: panelReturnFocus,
+                    utilityReturnFocus: utilityReturnFocus,
                     openPanel: openPanel,
                     panelHasFocus: panelHasFocus,
                     panelEntersFocus: panelEntersFocus,
@@ -198,7 +204,7 @@ struct TVMainTabView: View {
                     onContentFocusHandoff: contentFocusDidMoveFromBar,
                     onExit: personalRoot != nil
                         ? returnFromPersonalRootInMenu
-                        : (selectedRoot == .home ? nil : returnToHomeInMenu)
+                        : (usesRooms || selectedRoot == .home ? nil : returnToHomeInMenu)
                 )
             }
 
@@ -308,12 +314,16 @@ struct TVMainTabView: View {
                 markContentOwnsFocus(preservingBarClaim: barOwnsFocusOnPopToRoot)
                 if barOwnsFocusOnPopToRoot {
                     barOwnsFocusOnPopToRoot = false
+                    let origin = pushedUtilityOrigin
+                    pushedUtilityOrigin = nil
+                    let generation = contentHandoffGeneration
                     // Deferred one turn: the bar re-mounts in this same
                     // transaction, so a synchronous request bump would be
                     // its *initial* value and onChange(focusRequest) would
                     // never fire.
                     DispatchQueue.main.async {
-                        focusTopMenuIfVisible()
+                        guard generation == contentHandoffGeneration, barClaimPending else { return }
+                        focusTopMenuIfVisible(utility: origin)
                     }
                 } else {
                     detailReturnFocusRequest += 1
@@ -342,6 +352,9 @@ struct TVMainTabView: View {
         }
         .onChange(of: visibleRoots) { _, _ in
             reconcileVisibleRootsChange()
+        }
+        .onChange(of: currentLibraryAuthority) { _, _ in
+            roomFocusMemory.clear()
         }
         .onDisappear {
             controlReceiver.stop()
@@ -480,6 +493,15 @@ struct TVMainTabView: View {
                 detailReturnFocusRequest: detailReturnFocusRequest,
                 isTopMenuFocused: menuOwnsFocus
             )
+        case .room(let room):
+            TVRoomsLanding(
+                room: room,
+                libraries: roomsLibraries,
+                memory: roomFocusMemory,
+                focusRequest: contentFocusRequest,
+                returnRequest: detailReturnFocusRequest,
+                menuOwnsFocus: menuOwnsFocus
+            )
         case .liveTV:
             TVLiveTVRootView(
                 service: .shared,
@@ -616,7 +638,7 @@ struct TVMainTabView: View {
             switch root {
             case .libraryType, .libraryShortcut, .recommendations:
                 return .root(root)
-            case .home, .liveTV, .sports, .calendar, .requests:
+            case .home, .room, .liveTV, .sports, .calendar, .requests:
                 return nil
             }
         }
@@ -762,7 +784,7 @@ struct TVMainTabView: View {
                 )
             case .recommendations:
                 forYouPanel(panel: panel, isEligible: isEligible)
-            case .home, .liveTV, .sports, .calendar, .requests:
+            case .home, .room, .liveTV, .sports, .calendar, .requests:
                 EmptyView()
             }
         case .profile:
@@ -1077,11 +1099,19 @@ struct TVMainTabView: View {
     /// fixed outside this list, which keeps their focus anchors stable while
     /// the user rearranges content tabs.
     private var visibleRoots: [TVRootDestination] {
-        TVPrimaryMenuProjection.roots(
+        if usesRooms {
+            return TVRoom.allCases.map { $0 == .home ? .home : .room($0) }
+        }
+        return TVPrimaryMenuProjection.roots(
             for: uiCustomization.resolvedPrimaryMenuItems(),
             libraries: libraries,
             vodTypes: TVVideoSourceResolver.vodTypes(in: LiveTVService.shared.providers)
         )
+    }
+
+    private var roomsLibraries: [Library] {
+        guard loadedLibraryAuthority == currentLibraryAuthority else { return [] }
+        return libraries
     }
 
     private func tabType(for library: Library) -> TVLibraryTabType? {
@@ -1270,7 +1300,7 @@ struct TVMainTabView: View {
         // Tab content switches crossfade over 200 ms (§4.2); the outgoing
         // view never owns focus here because selection happens from the bar.
         // Reduce Motion snaps (the `.identity` transition + nil animation).
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: SiloTheme.normalDuration)) {
+        withAnimation(reduceMotion || usesRooms ? nil : .easeInOut(duration: SiloTheme.normalDuration)) {
             selectedRoot = root
             personalRoot = nil
             openPanel = nil
@@ -1301,7 +1331,7 @@ struct TVMainTabView: View {
     /// bar lands on (used by panel-close to return to the panel's anchor,
     /// §7); the default `nil` falls back to the selected tab. Always written
     /// so a prior override can't leak into a later content-exit call.
-    private func focusTopMenuIfVisible(focusing target: TVTopMenuPanel? = nil) {
+    private func focusTopMenuIfVisible(focusing target: TVTopMenuPanel? = nil, utility: TVTopMenuFocus? = nil) {
         TVFocusDiagnostics.value("scheduled", "Shell", "focusTopMenuIfVisible", target)
         // The custom top menu only exists on root pages. Pushed detail,
         // player, and settings routes should keep normal navigation-stack
@@ -1309,6 +1339,7 @@ struct TVMainTabView: View {
         guard router.path.isEmpty else { return }
 
         panelReturnFocus = target
+        utilityReturnFocus = utility
         // The bar is always enabled, so one claim lands directly. Ownership
         // (`isTopMenuFocused`) flips when the bar observes focus, not here.
         topMenuFocusRequest += 1
@@ -1363,6 +1394,16 @@ struct TVMainTabView: View {
 
         barOwnsFocusOnPopToRoot = true
         barClaimPending = true
+        switch route {
+        case .search:
+            pushedUtilityOrigin = usesRooms ? .search : nil
+        case .settings:
+            settingsOpenedInRooms = usesRooms
+            // Return to Settings even when enabling Rooms for the first time.
+            pushedUtilityOrigin = .settings
+        default:
+            pushedUtilityOrigin = nil
+        }
         router.navigate(to: route)
     }
 
@@ -1505,7 +1546,13 @@ struct TVMainTabView: View {
         case .search:
             SearchView(usesTVTopMenuInset: false, seededQuery: $siriSearchRequest)
         case .settings:
-            TVSettingsView()
+            TVSettingsView(returnsToPreviousRoom: settingsOpenedInRooms)
+        case .tvRoomsPage(let page):
+            TVRoomsDestination(
+                page: page,
+                libraries: roomsLibraries,
+                profileID: currentProfile?.id ?? AuthService.shared.profileId
+            )
         case .serverList:
             ServerListView()
         case .serverSetup:
