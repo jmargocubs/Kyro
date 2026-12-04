@@ -78,6 +78,7 @@ struct HomeView: View {
                     focusRequest: homeFocusRequest,
                     detailReturnFocusRequest: detailReturnFocusRequest,
                     isTopMenuFocused: isTopMenuFocused,
+                    showsLiveRow: true,
                     onItemTap: navigateToDetail,
                     onRemoveFromContinueWatching: dismissContinueWatching,
                     onSetWatched: setWatched
@@ -110,6 +111,9 @@ struct HomeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The player for Home's live row. It hangs off the page, not the row, so scrolling or a
+        // refresh underneath can never close it.
+        .modifier(LiveTVChannelCover(service: .shared, presenter: .shell, isEnabled: true))
         // Runs on every appear, so returning from the player refreshes
         // Continue Watching.
         .task {

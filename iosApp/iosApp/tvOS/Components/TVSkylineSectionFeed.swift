@@ -24,6 +24,8 @@ struct TVSkylineSectionFeed: View {
     /// Whether the top menu currently holds focus. A late content load must
     /// not steal focus while the user is up in the menu.
     var isTopMenuFocused: Bool = false
+    /// Home only: a row of the viewer's live channels under the first row.
+    var showsLiveRow: Bool = false
     /// Open a content item (detail).
     let onItemTap: (_ destinationContentId: String, _ item: SectionItem) -> Void
     /// Optional Home-only action. Library feeds leave this nil.
@@ -55,6 +57,7 @@ struct TVSkylineSectionFeed: View {
         focusRequest: Int = 0,
         detailReturnFocusRequest: Int = 0,
         isTopMenuFocused: Bool = false,
+        showsLiveRow: Bool = false,
         onItemTap: @escaping (String, SectionItem) -> Void,
         onRemoveFromContinueWatching: ((SectionItem) -> Void)? = nil,
         onSetWatched: ((SectionItem, Bool) async -> Bool)? = nil
@@ -64,6 +67,7 @@ struct TVSkylineSectionFeed: View {
         self.focusRequest = focusRequest
         self.detailReturnFocusRequest = detailReturnFocusRequest
         self.isTopMenuFocused = isTopMenuFocused
+        self.showsLiveRow = showsLiveRow
         self.onItemTap = onItemTap
         self.onRemoveFromContinueWatching = onRemoveFromContinueWatching
         self.onSetWatched = onSetWatched
@@ -109,6 +113,8 @@ struct TVSkylineSectionFeed: View {
             guard let source = marqueeSource,
                   let section = sections.first(where: { $0.id == source.section.id }),
                   let item = section.items.first(where: { $0.contentId == source.item.contentId }) else {
+                // A live channel holds the marquee; refreshed rows must not replace it.
+                if marqueeModel.content?.rowId == TVHomeLiveRow.rowID { return }
                 marqueeSource = nil
                 marqueeModel.clearSelection()
                 seedMarqueeFromFirstItem()
@@ -156,6 +162,15 @@ struct TVSkylineSectionFeed: View {
                         featuredRow(section, index: index)
                             .fixedSize(horizontal: false, vertical: true)
                             .id(section.id)
+                        if index == 0, showsLiveRow {
+                            TVHomeLiveRow { channel, program in
+                                focusRestorationOwnerSectionId = nil
+                                marqueeSource = nil
+                                marqueeModel.preview(TVMarqueeContent(channel: channel, program: program))
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .id(TVHomeLiveRow.rowID)
+                        }
                     }
                 }
                 .scrollTargetLayout()
