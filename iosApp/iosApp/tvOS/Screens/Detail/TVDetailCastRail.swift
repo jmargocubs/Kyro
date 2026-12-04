@@ -49,7 +49,7 @@ struct TVDetailCastRail: View {
     }
 }
 
-private struct TVCastCard: View {
+struct TVCastCard: View {
     let member: CastMember
     let photoSize: CGSize
     let onTap: (String) -> Void
@@ -87,13 +87,13 @@ private struct CastCardLabel: View {
             photo
             VStack(spacing: 4) {
                 Text(member.name)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundColor(isFocused ? .siloOnSurface : Color.siloOnSurface.opacity(0.88))
                     .lineLimit(2, reservesSpace: true)
                     .multilineTextAlignment(.center)
                 if let character = member.character, !character.isEmpty {
                     Text(character)
-                        .font(.system(size: 17, weight: .regular))
+                        .font(.system(size: 23, weight: .regular))
                         .foregroundColor(.siloSecondaryText)
                         .lineLimit(1)
                         .multilineTextAlignment(.center)

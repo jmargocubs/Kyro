@@ -33,12 +33,12 @@ struct TVDetailFactsSection: View {
                     }
                     HStack(alignment: .top, spacing: columnGap) {
                         Text(fact.label.uppercased())
-                            .font(.system(size: 18, weight: .bold))
+                            .font(.system(size: 23, weight: .bold))
                             .tracking(2.0)
                             .foregroundColor(.siloOnSurface.opacity(0.5))
                             .frame(width: 260, alignment: .leading)
                         Text(fact.value)
-                            .font(.system(size: 22, weight: .regular))
+                            .font(.system(size: 23, weight: .regular))
                             .foregroundColor(.siloOnSurface)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }

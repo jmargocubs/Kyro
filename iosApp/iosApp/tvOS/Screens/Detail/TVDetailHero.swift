@@ -7,7 +7,7 @@ import NukeUI
 /// root Skyline metrics: the detail experience has its own approved rhythm,
 /// while Home and Browse keep their existing layout untouched.
 enum TVDetailLayout {
-    static let horizontalInset: CGFloat = 100
+    static let horizontalInset: CGFloat = 80
     static let heroHeight: CGFloat = 690
     /// Shared title baseline for every detail page. Sits low enough that the
     /// first rail below the 690pt hero bottoms out just above the safe area.
@@ -16,13 +16,6 @@ enum TVDetailLayout {
     static let bodySectionSpacing: CGFloat = 64
     static let sectionHeaderSpacing: CGFloat = 14
     static let pageBottomPadding: CGFloat = 140
-
-    /// At the Large card size the Series episode rail's two-line caption runs
-    /// past the bottom of the pinned first screen, so the Series hero gives up
-    /// this much of its empty top inset and the season row and rail move up.
-    static func seriesHeroLift(for posterSize: CardPosterSize) -> CGFloat {
-        posterSize == .large ? 32 : 0
-    }
 }
 
 /// Fully opaque page surface sampled from the title artwork. The base tint is
@@ -427,13 +420,13 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
 
     private var metadataDivider: some View {
         Text("·")
-            .font(.system(size: 22, weight: .semibold))
+            .font(.system(size: 23, weight: .semibold))
             .foregroundColor(Color.white.opacity(0.45))
     }
 
     private func ratingBadge(_ value: String) -> some View {
         Text(value)
-            .font(.system(size: 18, weight: .bold))
+            .font(.system(size: 23, weight: .bold))
             .foregroundColor(.white)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
@@ -613,7 +606,7 @@ private struct TVHeroEyebrow: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 18, weight: .semibold))
+            .font(.system(size: 23, weight: .semibold))
             .tracking(1.2)
             .foregroundColor(.white)
             .padding(.horizontal, 16)
@@ -753,73 +746,22 @@ enum TVHeroMetadata {
     }
 }
 
-/// Fixed-width readout matching the Android TV detail branch. Labels stay in
-/// place and unresolved values render quiet skeletons while the newly focused
-/// episode's playback detail arrives.
-private struct TVPlaybackSelectionSummaryView: View {
+/// One quiet line naming what will play: audio, subtitles, version. Unresolved values leave the
+/// line's height in place while an episode's playback detail arrives.
+struct TVPlaybackSelectionSummaryView: View {
     let summary: TVPlaybackSelectionSummary
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            summaryItem(
-                label: "VERSION",
-                value: summary.version,
-                slotWidth: 313,
-                placeholderWidth: 128
-            )
-            summaryItem(
-                label: "AUDIO",
-                value: summary.audio,
-                slotWidth: 364,
-                placeholderWidth: 166
-            )
-            summaryItem(
-                label: "SUBTITLES",
-                value: summary.subtitles,
-                slotWidth: 338,
-                placeholderWidth: 77
-            )
-        }
-        // This matches the compact no-Restart action-row footprint. Starts stay
-        // fixed between episodes, while unusually long values scale down inside
-        // their own slot instead of wrapping or extending into the artwork.
-        .frame(width: 1_031, height: 44, alignment: .topLeading)
+        Text(text)
+            .font(.system(size: 25))
+            .foregroundStyle(KyroTheme.textSecondary)
+            .lineLimit(1)
+            .frame(height: 34, alignment: .leading)
     }
 
-    private func summaryItem(
-        label: String,
-        value: String?,
-        slotWidth: CGFloat,
-        placeholderWidth: CGFloat
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(label)
-                .font(.system(size: 23, weight: .bold))
-                .tracking(0.9)
-                .foregroundColor(Color.white.opacity(0.48))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-
-            Group {
-                if let value {
-                    Text(value)
-                        .font(.system(size: 23, weight: .medium))
-                        .foregroundColor(Color.white.opacity(0.82))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .allowsTightening(true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.white.opacity(0.14))
-                        .frame(width: placeholderWidth, height: 18)
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-        .frame(width: slotWidth, height: 44, alignment: .topLeading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label.capitalized), \(value ?? "loading")")
+    private var text: String {
+        [summary.audio, summary.subtitles.map { "Subtitles: \($0)" }, summary.version]
+            .compactMap(\.self).joined(separator: " · ")
     }
 }
 #endif

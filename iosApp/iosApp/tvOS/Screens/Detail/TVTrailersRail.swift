@@ -101,14 +101,14 @@ private struct TrailerCardLabel: View {
             thumbnail
             VStack(alignment: .center, spacing: 5) {
                 Text(entry.title)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 23, weight: .semibold))
                     .foregroundColor(titleColor)
                     .lineLimit(1)
                     .multilineTextAlignment(.center)
 
                 if let secondaryLine {
                     Text(secondaryLine)
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 23, weight: .medium))
                         .foregroundColor(.siloSecondaryText)
                         .lineLimit(1)
                 }

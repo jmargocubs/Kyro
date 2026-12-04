@@ -148,7 +148,7 @@ private struct TVActionPopoverRow: View {
                     .lineLimit(1)
                 if let detail = item.detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 23, weight: .medium))
                         .foregroundStyle(foreground.opacity(0.7))
                         .lineLimit(1)
                 }

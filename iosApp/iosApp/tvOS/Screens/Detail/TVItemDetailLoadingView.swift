@@ -8,15 +8,14 @@ import SwiftUI
 /// loaded detail view installs its own native focus graph and default owner.
 struct TVItemDetailLoadingView: View {
     let seed: TVItemDetailRouteSeed?
-    /// A series route places its title where the loaded Series hero will,
-    /// which sits higher at the Large card size.
     var isSeriesRoute = false
-    @State private var uiCustomization = UICustomizationPreferences.shared
 
     var body: some View {
         Group {
             if isAudiobook {
                 audiobookLayout
+            } else if isSeries {
+                seriesLayout
             } else {
                 cinematicLayout
             }
@@ -28,9 +27,42 @@ struct TVItemDetailLoadingView: View {
 
     // MARK: - Movie / series / episode
 
-    private var heroLift: CGFloat {
-        let isSeries = isSeriesRoute || seed.map { SiloMediaType.isSeries($0.mediaType) } == true
-        return isSeries ? TVDetailLayout.seriesHeroLift(for: uiCustomization.cardPresentation.posterSize) : 0
+    private var isSeries: Bool {
+        isSeriesRoute || seed.map { SiloMediaType.isSeries($0.mediaType) } == true
+    }
+
+    /// The loaded Series page's two halves.
+    private var seriesLayout: some View {
+        TVDetailPageSurface(backdropURL: seed?.backdropUrl) {
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 18) {
+                    loadingTitle.frame(width: 560, alignment: .leading)
+                    loadingMetadata
+                    VStack(alignment: .leading, spacing: 13) {
+                        placeholder(width: 600, height: 18, cornerRadius: 5)
+                        placeholder(width: 520, height: 18, cornerRadius: 5)
+                    }
+                    HStack(spacing: 18) {
+                        placeholder(width: 330, height: 74, cornerRadius: 12)
+                        placeholder(width: 220, height: 74, cornerRadius: 12)
+                    }
+                    .padding(.top, 8)
+                }
+                .padding(.leading, TVScreenLayout.overscan.leading)
+                .padding(.bottom, 150)
+                .frame(width: 820, alignment: .leading)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+
+                VStack(alignment: .leading, spacing: 14) {
+                    placeholder(width: 180, height: 62, cornerRadius: 31)
+                    TVEpisodeListPlaceholder()
+                }
+                .padding(.top, TVScreenLayout.overscan.top)
+                .padding(.trailing, TVScreenLayout.overscan.trailing)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+        }
     }
 
     /// An episode seed's backdrop is the episode still; spoiler protection
@@ -104,13 +136,10 @@ struct TVItemDetailLoadingView: View {
                 .frame(width: 920, height: 104, alignment: .topLeading)
                 .clipped()
 
-            loadingPlaybackSummary
-                .frame(width: 810, height: 44, alignment: .topLeading)
-
             loadingActions
                 .padding(.top, 6)
         }
-        .padding(.top, TVDetailLayout.heroTopInset - heroLift)
+        .padding(.top, TVDetailLayout.heroTopInset)
         .padding(.horizontal, TVDetailLayout.horizontalInset)
         .frame(
             maxWidth: .infinity,
@@ -172,34 +201,11 @@ struct TVItemDetailLoadingView: View {
         }
     }
 
-    private var loadingPlaybackSummary: some View {
-        HStack(alignment: .top, spacing: 8) {
-            playbackPlaceholder(label: "VERSION", width: 245, barWidth: 100)
-            playbackPlaceholder(label: "AUDIO", width: 285, barWidth: 130)
-            playbackPlaceholder(label: "SUBTITLES", width: 264, barWidth: 60)
-        }
-    }
-
-    private func playbackPlaceholder(
-        label: String,
-        width: CGFloat,
-        barWidth: CGFloat
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(.system(size: 12, weight: .bold))
-                .tracking(1.1)
-                .foregroundStyle(Color.white.opacity(0.42))
-            placeholder(width: barWidth, height: 14, cornerRadius: 4)
-        }
-        .frame(width: width, alignment: .leading)
-    }
-
     private var loadingActions: some View {
         HStack(spacing: 14) {
-            placeholder(width: 340, height: 64, cornerRadius: 14)
-            placeholder(width: 190, height: 64, cornerRadius: 14)
-            placeholder(width: 64, height: 64, cornerRadius: 14)
+            placeholder(width: 340, height: 74, cornerRadius: 12)
+            placeholder(width: 190, height: 74, cornerRadius: 12)
+            placeholder(width: 74, height: 74, cornerRadius: 12)
         }
     }
 
@@ -305,7 +311,7 @@ struct TVItemDetailLoadingView: View {
                 placeholder(width: 250, height: 22, cornerRadius: 6)
                 if let year = seed?.year {
                     Text(String(year))
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 23, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.64))
                 }
             }
@@ -322,9 +328,9 @@ struct TVItemDetailLoadingView: View {
             .padding(.top, 48)
 
             HStack(spacing: 14) {
-                placeholder(width: 340, height: 64, cornerRadius: 14)
-                placeholder(width: 200, height: 64, cornerRadius: 14)
-                placeholder(width: 180, height: 64, cornerRadius: 14)
+                placeholder(width: 340, height: 74, cornerRadius: 12)
+                placeholder(width: 200, height: 74, cornerRadius: 12)
+                placeholder(width: 180, height: 74, cornerRadius: 12)
             }
             .padding(.top, 48)
         }

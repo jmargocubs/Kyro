@@ -97,13 +97,13 @@ struct TVMovieDetailView: View {
                         .id(heroScrollId)
 
                         VStack(alignment: .leading, spacing: TVDetailLayout.bodySectionSpacing) {
+                            similarSection
+                                .focused($similarRailFocused)
+                                .id(similarSectionScrollId)
                             if let cast = detail.cast, !cast.isEmpty {
                                 castSection(cast: cast)
                             }
                             trailersSection
-                            similarSection
-                                .focused($similarRailFocused)
-                                .id(similarSectionScrollId)
                             detailsSection
                         }
                         .padding(.horizontal, TVDetailLayout.horizontalInset)
@@ -157,7 +157,8 @@ struct TVMovieDetailView: View {
             playFocused: $playFocused,
             rowFocused: $actionRowFocused,
             stabilizesFocusMotion: true,
-            primaryButtonWidth: 340,
+            isWatched: isWatched,
+            onToggleWatched: onToggleWatched,
             playbackSelectors: {
                 TVPlaybackActionSelectors(
                     versions: availableVersions,
@@ -185,7 +186,7 @@ struct TVMovieDetailView: View {
     // MARK: - More menu
 
     private enum MoreAction: String {
-        case watchParty, favorite, watched, trailers, translate
+        case watchParty, favorite, trailers, translate
     }
 
     @Environment(AppRouter.self) private var partyRouter
@@ -202,11 +203,6 @@ struct TVMovieDetailView: View {
                         id: MoreAction.favorite.rawValue,
                         title: isFavorite ? "Remove from Favorites" : "Add to Favorites",
                         systemImage: isFavorite ? "heart.fill" : "heart"
-                    ),
-                    TVActionPopoverItem(
-                        id: MoreAction.watched.rawValue,
-                        title: isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                        systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle"
                     ),
                 ]
                 if supportsTrailerFetch {
@@ -237,8 +233,6 @@ struct TVMovieDetailView: View {
                         preview: WatchPartySelectedItem(previewing: detail), router: partyRouter)
                 case .favorite:
                     onToggleFavorite()
-                case .watched:
-                    onToggleWatched()
                 case .trailers:
                     onFindTrailers()
                 case .translate:
@@ -262,7 +256,8 @@ struct TVMovieDetailView: View {
 
     private var primaryPlayLabel: String {
         guard let pos = resumePositionSeconds else { return "Play" }
-        return "Resume \(PlayerTimeFormatter.formatHMS(pos))"
+        guard let duration = detail.userData?.durationSeconds, duration > pos else { return "Resume" }
+        return "Resume, \(max(1, Int((duration - pos) / 60))) min left"
     }
 
     private var similarSection: some View {
@@ -270,7 +265,7 @@ struct TVMovieDetailView: View {
         // recommendations are disabled or empty.
         TVSimilarRail(
             contentId: detail.contentId,
-            title: "Related Movies",
+            title: "More Like This",
             onSelect: onNavigateToItem
         )
     }

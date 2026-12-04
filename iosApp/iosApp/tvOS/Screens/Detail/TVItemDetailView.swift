@@ -30,7 +30,6 @@ struct TVItemDetailView: View {
     @State private var nextUpPlaybackDetail: ItemDetail?
     /// The next-up episode's catalog item. The hero reads its ratings when
     /// the playback details for that episode could not be loaded.
-    @State private var nextUpCatalogDetail: ItemDetail?
     /// Series owns one in-place episode selection. `nil` means the series
     /// overview and its suggested next episode are active.
     @State private var activeSeriesEpisodeContentId: String?
@@ -43,8 +42,6 @@ struct TVItemDetailView: View {
     /// A Resume/Play press's in-flight watch-state read. A second press
     /// replaces it; leaving the page cancels it.
     @State private var resumeLookupTask: Task<Void, Never>?
-    @State private var carouselLoadFailed = false
-    @State private var carouselRetryGeneration = 0
     /// Whether remote YouTube trailers should be presented, probed once per
     /// page appearance. Real Apple TVs require the YouTube app because tvOS
     /// has no browser fallback. The simulator deliberately presents the
@@ -150,7 +147,6 @@ struct TVItemDetailView: View {
             didClearSubtitleOverride = false
             didClearNextUpSubtitleOverride = false
             nextUpPlaybackDetail = nil
-            nextUpCatalogDetail = nil
             if !isReturning {
                 activeSeriesEpisodeContentId = entryContext?.episodeContentId
             }
@@ -293,12 +289,6 @@ struct TVItemDetailView: View {
                 selectedSeason: viewModel.selectedSeason,
                 episodes: viewModel.episodes,
                 episodeWindow: viewModel.seriesEpisodeWindow,
-                carouselLoadFailed: carouselLoadFailed,
-                onLoadMoreEpisodes: {
-                    // Retry only after a failure; focus reaching the boundary
-                    // card already requests neighbours.
-                    if carouselLoadFailed { carouselRetryGeneration &+= 1 }
-                },
                 activeEpisodeContentId: activeSeriesEpisodeContentId,
                 episodeSelectionRequest: seriesEpisodeSelectionRequest,
                 episodeFavoriteStates: viewModel.episodeFavoriteStates,
@@ -310,7 +300,6 @@ struct TVItemDetailView: View {
                 selectedNextUpAudioTrackIndex: preferredNextUpAudioTrackIndex,
                 selectedNextUpSubtitleTrackIndex: preferredNextUpSubtitleTrackIndex,
                 nextUpPlaybackDetail: nextUpPlaybackDetail,
-                nextUpCatalogDetail: nextUpCatalogDetail,
                 nextUpSubtitleOverrideCleared: didClearNextUpSubtitleOverride,
                 trailerEntries: trailerEntries(for: detail),
                 onSelectTrailer: playTrailer,
@@ -460,7 +449,7 @@ struct TVItemDetailView: View {
                 await loadSeriesNextUpPlaybackDetail(for: detail)
             }
             .task(
-                id: "\(detail.contentId):\(viewModel.selectedSeason?.seasonNumber ?? -1):\(carouselRetryGeneration):\(viewModel.episodePagesRevision)",
+                id: "\(detail.contentId):\(viewModel.selectedSeason?.seasonNumber ?? -1):\(viewModel.episodePagesRevision)",
                 priority: .background
             ) {
                 await prefetchAdjacentSeriesSeasons(for: detail)
@@ -800,7 +789,6 @@ struct TVItemDetailView: View {
     private func loadSeriesNextUpPlaybackDetail(for detail: ItemDetail) async {
         guard let nextUp = seriesNextUpEpisode(for: detail) else {
             nextUpPlaybackDetail = nil
-            nextUpCatalogDetail = nil
             preferredNextUpFileId = nil
             preferredNextUpAudioTrackIndex = nil
             preferredNextUpSubtitleTrackIndex = nil
@@ -813,7 +801,6 @@ struct TVItemDetailView: View {
         )
         let usableCached = cached?.versions?.isEmpty == false ? cached : nil
         nextUpPlaybackDetail = usableCached
-        nextUpCatalogDetail = nil
         preferredNextUpFileId = nil
         preferredNextUpAudioTrackIndex = nil
         preferredNextUpSubtitleTrackIndex = nil
@@ -841,7 +828,6 @@ struct TVItemDetailView: View {
             )
             let item = try await MetadataRequestPool.shared.itemDetail(contentId: nextUp.contentId, libraryId: libraryId)
             guard !Task.isCancelled else { return }
-            nextUpCatalogDetail = item
             let watch = await watchDetail
             let enriched = applyingPlaybackMetadata(watch, to: item, contentId: nextUp.contentId)
             guard !Task.isCancelled else { return }
@@ -927,7 +913,6 @@ struct TVItemDetailView: View {
         guard detail.type == "series", let selected = viewModel.selectedSeason?.seasonNumber else { return }
         let order = SeriesEpisodeWindow.orderedSeasons(viewModel.seasons)
         guard let selectedIndex = order.firstIndex(where: { $0.seasonNumber == selected }) else { return }
-        carouselLoadFailed = false
         viewModel.episodesBySeason = SeriesEpisodeWindow.retainedPages(
             seasons: viewModel.seasons, selected: selected, pages: viewModel.episodesBySeason
         )
@@ -991,7 +976,6 @@ struct TVItemDetailView: View {
                 index += direction
             } catch {
                 guard !Task.isCancelled else { return }
-                carouselLoadFailed = true
                 break
             }
         }

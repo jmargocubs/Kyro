@@ -61,7 +61,7 @@ private struct TVPrimaryPillLabel: View {
                         .lineLimit(1)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 23, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -251,6 +251,7 @@ struct TVCircleActionButton: View {
     let title: String
     let accessibilityLabel: String
     let stabilizesFocusMotion: Bool
+    let showsTitle: Bool
     let action: () -> Void
 
     @FocusState private var isFocused: Bool
@@ -263,6 +264,7 @@ struct TVCircleActionButton: View {
         title: String,
         accessibilityLabel: String,
         stabilizesFocusMotion: Bool = false,
+        showsTitle: Bool = false,
         action: @escaping () -> Void
     ) {
         self.icon = icon
@@ -271,6 +273,7 @@ struct TVCircleActionButton: View {
         self.title = title
         self.accessibilityLabel = accessibilityLabel
         self.stabilizesFocusMotion = stabilizesFocusMotion
+        self.showsTitle = showsTitle
         self.action = action
     }
 
@@ -285,7 +288,8 @@ struct TVCircleActionButton: View {
             title: title,
             isFocused: isFocused,
             isPressed: isPressed,
-            stabilizesFocusMotion: stabilizesFocusMotion
+            stabilizesFocusMotion: stabilizesFocusMotion,
+            showsTitle: showsTitle
         )
         .accessibilityHidden(true)
         .overlay {
@@ -315,8 +319,12 @@ private struct TVCirclePillSurface: View {
     let isFocused: Bool
     let isPressed: Bool
     let stabilizesFocusMotion: Bool
+    /// Keeps the title visible at rest, so nothing moves when focus arrives.
+    var showsTitle = false
 
-    @State private var isExpanded = false
+    @State private var hasExpanded = false
+
+    private var isExpanded: Bool { showsTitle || hasExpanded }
 
     private var canExpand: Bool {
         guard let title else { return false }
@@ -354,11 +362,11 @@ private struct TVCirclePillSurface: View {
         .frame(minWidth: 76)
         .frame(height: 76)
         .background(
-            Capsule().fill(
-                isFocused ? .white : Color.white.opacity(0.10)
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(
+                isFocused ? .white : Color.white.opacity(0.15)
             )
         )
-        .clipShape(Capsule())
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .scaleEffect(scale)
         .shadow(
             color: .black.opacity(isFocused ? 0.34 : 0.0),
@@ -369,9 +377,9 @@ private struct TVCirclePillSurface: View {
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: isPressed)
         .onChange(of: isFocused, initial: true) { _, focused in
             let expanded = focused && canExpand
-            guard expanded != isExpanded else { return }
+            guard expanded != hasExpanded else { return }
             withAnimation(TVCircleFocusMotion.resize) {
-                isExpanded = expanded
+                hasExpanded = expanded
             }
         }
     }
@@ -427,6 +435,7 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
         case startOver
         case playbackSelectors
         case watchlist
+        case watched
         case more
     }
 
@@ -454,6 +463,11 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     var isPlaybackLoading = false
     var allowsInitialPlayFocus = true
     var tracksInitialFocusNavigation = false
+    /// Two short rows instead of one long one, for the narrow column on Series pages.
+    var isStacked = false
+    /// Movies show Watched beside Watchlist. Nil keeps it in the More menu.
+    var isWatched = false
+    var onToggleWatched: (() -> Void)? = nil
     @ViewBuilder let playbackSelectors: () -> PlaybackSelectors
     @ViewBuilder let moreMenu: () -> MoreMenu
 
@@ -465,59 +479,22 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     @FocusState private var playbackSelectorsFocused: Bool
 
     var body: some View {
-        HStack(spacing: stabilizesFocusMotion ? 18 : 36) {
-            if playTitle != nil || stabilizesFocusMotion {
-                TVPrimaryPillButton(
-                    icon: "play.fill",
-                    title: playTitle ?? (isPlaybackLoading ? "Loading episodes…" : "Play"),
-                    subtitle: playSubtitle,
-                    stabilizesFocusMotion: stabilizesFocusMotion,
-                    fixedWidth: primaryButtonWidth,
-                    action: onPlay,
-                    focused: playFocused
-                )
-                .disabled(playTitle == nil)
-                .focused($focusedAction, equals: .play)
-                .onGeometryChange(for: Bool.self) { proxy in
-                    proxy.size.width > 0 && proxy.size.height > 0
-                } action: { isLaidOut in
-                    // Series mounts a disabled placeholder while its first
-                    // playable episode is still loading. Do not consume
-                    // the page's one-shot focus claim until Play is live.
-                    guard isLaidOut, playTitle != nil else { return }
-                    resetInitialPlayFocus()
+        Group {
+            if isStacked {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 18) { primaryButton; watchlistButton }
+                    HStack(spacing: 18) { startOverButton; selectors; moreButton }
                 }
-
-                if let onStartOver {
-                    TVCircleActionButton(
-                        icon: "backward.end.fill",
-                        title: "Start Over",
-                        accessibilityLabel: "Start Over",
-                        stabilizesFocusMotion: stabilizesFocusMotion,
-                        action: onStartOver
-                    )
-                    .focused($focusedAction, equals: .startOver)
+            } else {
+                HStack(spacing: 18) {
+                    primaryButton
+                    startOverButton
+                    watchlistButton
+                    watchedButton
+                    selectors
+                    moreButton
                 }
-
-                playbackSelectors()
-                    .focused($playbackSelectorsFocused)
             }
-
-            TVCircleActionButton(
-                icon: "bookmark",
-                iconActive: "bookmark.fill",
-                isActive: inWatchlist,
-                title: stabilizesFocusMotion
-                    ? "Watchlist"
-                    : (inWatchlist ? "Remove from Watchlist" : "Watchlist"),
-                accessibilityLabel: inWatchlist ? "Remove from watchlist" : "Add to watchlist",
-                stabilizesFocusMotion: stabilizesFocusMotion,
-                action: onToggleWatchlist
-            )
-            .focused($focusedAction, equals: .watchlist)
-
-            moreMenu()
-                .focused($focusedAction, equals: .more)
         }
         .focused(rowFocused)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -563,6 +540,68 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
         .onDisappear {
             cancelInitialPlayFocusRetry()
         }
+    }
+
+    @ViewBuilder
+    private var primaryButton: some View {
+        if playTitle != nil || stabilizesFocusMotion {
+            TVPrimaryPillButton(
+                icon: "play.fill",
+                title: playTitle ?? (isPlaybackLoading ? "Loading" : "Play"),
+                subtitle: playSubtitle,
+                stabilizesFocusMotion: stabilizesFocusMotion,
+                fixedWidth: primaryButtonWidth,
+                action: onPlay,
+                focused: playFocused
+            )
+            .disabled(playTitle == nil)
+            .focused($focusedAction, equals: .play)
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width > 0 && proxy.size.height > 0
+            } action: { isLaidOut in
+                // Series mounts a disabled placeholder while its first playable episode is still
+                // loading. Do not consume the page's one-shot focus claim until Play is live.
+                guard isLaidOut, playTitle != nil else { return }
+                resetInitialPlayFocus()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var startOverButton: some View {
+        if let onStartOver {
+            TVCircleActionButton(icon: "backward.end.fill", title: "Start Over", accessibilityLabel: "Start Over",
+                                 stabilizesFocusMotion: stabilizesFocusMotion, showsTitle: !isStacked,
+                                 action: onStartOver)
+                .focused($focusedAction, equals: .startOver)
+        }
+    }
+
+    private var watchlistButton: some View {
+        TVCircleActionButton(icon: "plus", iconActive: "checkmark", isActive: inWatchlist, title: "Watchlist",
+                             accessibilityLabel: inWatchlist ? "Remove from watchlist" : "Add to watchlist",
+                             stabilizesFocusMotion: stabilizesFocusMotion, showsTitle: true,
+                             action: onToggleWatchlist)
+            .focused($focusedAction, equals: .watchlist)
+    }
+
+    @ViewBuilder
+    private var watchedButton: some View {
+        if let onToggleWatched {
+            TVCircleActionButton(icon: "eye", iconActive: "checkmark", isActive: isWatched, title: "Watched",
+                                 accessibilityLabel: isWatched ? "Mark as unwatched" : "Mark as watched",
+                                 stabilizesFocusMotion: stabilizesFocusMotion, showsTitle: true,
+                                 action: onToggleWatched)
+                .focused($focusedAction, equals: .watched)
+        }
+    }
+
+    private var selectors: some View {
+        playbackSelectors().focused($playbackSelectorsFocused)
+    }
+
+    private var moreButton: some View {
+        moreMenu().focused($focusedAction, equals: .more)
     }
 
     private var seasonKey: String? {
@@ -673,7 +712,7 @@ private struct TVPillButtonBody: View {
             .padding(.horizontal, horizontalPadding)
             .frame(width: fixedWidth, height: 76)
             .background(
-                Capsule().fill(background)
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background)
             )
             .scaleEffect(scale)
             .shadow(
@@ -691,7 +730,7 @@ private struct TVPillButtonBody: View {
     private var horizontalPadding: CGFloat {
         switch kind {
         case .primary:
-            if stabilizesFocusMotion { return 22 }
+            if stabilizesFocusMotion { return 30 }
             return isFocused ? 70 : 20
         case .secondary:
             return stabilizesFocusMotion ? 20 : 40
@@ -701,7 +740,7 @@ private struct TVPillButtonBody: View {
     private var background: Color {
         switch kind {
         case .primary:
-            return isFocused ? .white : Color.white.opacity(0.10)
+            return isFocused ? .white : Color.white.opacity(0.28)
         case .secondary:
             return isFocused ? .white : Color.black.opacity(0.52)
         }

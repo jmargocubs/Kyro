@@ -2,181 +2,10 @@
 import SwiftUI
 import UIKit
 
-/// Single-page Series experience. Episode focus updates the hero details and
-/// selectors in place; Select quick-plays without pushing a second page.
-/// More > Show Series Info restores the series overview.
+/// Series page: artwork, title and actions on the left; season tabs over a vertical episode list on
+/// the right. The page itself never scrolls, so Left and Right always cross between the two halves.
+/// Resting on an episode makes it the one Play and the track menus act on; Select plays it.
 struct TVSeriesDetailView: View {
-    private enum PrimaryFocusRegion {
-        case outside
-        case mode
-        case episodes
-        case supporting
-    }
-
-    /// Owns only the outer vertical UIScrollView. Locking this concrete scroll
-    /// view leaves every nested horizontal season/episode rail fully native.
-    ///
-    /// Every page-level trip — the return to the hero and the descent that
-    /// centers the Cast section — runs through this one animator slot. A new
-    /// trip stops the current one at its presentation position first, so a
-    /// rapid reversal in either direction continues from where the page
-    /// visibly is instead of letting two animations race to the finish.
-    private final class PageScrollCoordinator {
-        weak var scrollView: UIScrollView?
-        /// Marker view laid out behind the first supporting section; its frame converted
-        /// into the scroll view gives the centering target in content space.
-        weak var supportingAnchorView: UIView?
-        private var pageAnimator: UIViewPropertyAnimator?
-        private var animationGeneration = 0
-        private(set) var primaryOwnsViewport = false
-
-        func attach(_ scrollView: UIScrollView) {
-            guard self.scrollView !== scrollView else { return }
-            stopPageAnimation()
-            self.scrollView = scrollView
-            if primaryOwnsViewport {
-                pinTopAndLock()
-            }
-        }
-
-        func enterPrimary(animated: Bool, reduceMotion: Bool) {
-            primaryOwnsViewport = true
-            // Moves between rows inside the fixed viewport (Season row <->
-            // Episodes) ask for `animated: false` because the page should
-            // already be resting at the top. On a double Up from Cast the
-            // first press's return trip is still mid-flight; jumping now is
-            // the snap. Finish that trip as an animation from wherever the
-            // page visibly is instead.
-            let continuesInFlightTrip = pageAnimator?.state == .active
-            stopPageAnimation()
-            guard let scrollView else { return }
-
-            scrollView.isScrollEnabled = true
-            let target = topOffset(in: scrollView)
-            guard animated || continuesInFlightTrip,
-                  !reduceMotion,
-                  abs(scrollView.contentOffset.y - target.y) > 0.5 else {
-                scrollView.setContentOffset(target, animated: false)
-                scrollView.isScrollEnabled = false
-                return
-            }
-
-            animatePage(to: target) { [weak self, weak scrollView] in
-                guard let self, self.primaryOwnsViewport, let scrollView else { return }
-                scrollView.setContentOffset(
-                    self.topOffset(in: scrollView),
-                    animated: false
-                )
-                scrollView.isScrollEnabled = false
-            }
-        }
-
-        /// Centers the first supporting section after focus leaves the top viewport.
-        /// Runs in the same animator slot as the return trip so that an Up
-        /// press mid-descent stops this motion where it is and the return
-        /// starts from that exact offset.
-        func revealSupporting(reduceMotion: Bool) {
-            primaryOwnsViewport = false
-            stopPageAnimation()
-            guard let scrollView, let supportingAnchorView else { return }
-
-            scrollView.isScrollEnabled = true
-            let target = centeredOffset(for: supportingAnchorView, in: scrollView)
-            guard !reduceMotion,
-                  abs(scrollView.contentOffset.y - target.y) > 0.5 else {
-                scrollView.setContentOffset(target, animated: false)
-                return
-            }
-
-            // No settle write here. The model offset is already at `target`
-            // once the animation block runs, so the focus engine's own reveal
-            // for the Cast card sees it as visible and stays quiet, while a
-            // later move on to Trailers or Similar must be allowed to win.
-            animatePage(to: target) {}
-        }
-
-        func releasePrimary() {
-            primaryOwnsViewport = false
-            stopPageAnimation()
-            scrollView?.isScrollEnabled = true
-        }
-
-        func detach() {
-            primaryOwnsViewport = false
-            stopPageAnimation()
-            scrollView?.isScrollEnabled = true
-            scrollView = nil
-        }
-
-        private func animatePage(to target: CGPoint, onSettle: @escaping () -> Void) {
-            guard let scrollView else { return }
-            animationGeneration &+= 1
-            let generation = animationGeneration
-            let timing = UICubicTimingParameters(
-                controlPoint1: CGPoint(x: 0.4, y: 0),
-                controlPoint2: CGPoint(x: 0.2, y: 1)
-            )
-            let animator = UIViewPropertyAnimator(
-                duration: 0.55,
-                timingParameters: timing
-            )
-            pageAnimator = animator
-            animator.addAnimations { [weak scrollView] in
-                scrollView?.setContentOffset(target, animated: false)
-            }
-            animator.addCompletion { [weak self] _ in
-                guard let self, self.animationGeneration == generation else { return }
-                self.pageAnimator = nil
-                onSettle()
-            }
-            animator.startAnimation()
-        }
-
-        private func pinTopAndLock() {
-            guard let scrollView else { return }
-            scrollView.setContentOffset(topOffset(in: scrollView), animated: false)
-            scrollView.isScrollEnabled = false
-        }
-
-        private func stopPageAnimation() {
-            animationGeneration &+= 1
-            guard let pageAnimator else { return }
-            self.pageAnimator = nil
-            if pageAnimator.state == .active {
-                pageAnimator.stopAnimation(false)
-                pageAnimator.finishAnimation(at: .current)
-            } else {
-                pageAnimator.stopAnimation(true)
-            }
-        }
-
-        private func topOffset(in scrollView: UIScrollView) -> CGPoint {
-            CGPoint(
-                x: scrollView.contentOffset.x,
-                y: -scrollView.adjustedContentInset.top
-            )
-        }
-
-        /// Equivalent of `scrollTo(id, anchor: .center)` for the anchor view,
-        /// clamped to the scrollable range like the SwiftUI proxy does.
-        private func centeredOffset(for anchor: UIView, in scrollView: UIScrollView) -> CGPoint {
-            let rect = scrollView.convert(anchor.bounds, from: anchor)
-            let viewportHeight = scrollView.bounds.height
-            let minY = -scrollView.adjustedContentInset.top
-            let maxY = max(
-                minY,
-                scrollView.contentSize.height
-                    + scrollView.adjustedContentInset.bottom
-                    - viewportHeight
-            )
-            let centered = rect.midY - viewportHeight / 2
-            return CGPoint(
-                x: scrollView.contentOffset.x,
-                y: min(max(centered, minY), maxY)
-            )
-        }
-    }
-
     let detail: ItemDetail
     let isFavorite: Bool
     let inWatchlist: Bool
@@ -188,8 +17,6 @@ struct TVSeriesDetailView: View {
     let selectedSeason: Season?
     let episodes: [EpisodeListItem]
     let episodeWindow: SeriesEpisodeWindow
-    let carouselLoadFailed: Bool
-    let onLoadMoreEpisodes: () -> Void
     let activeEpisodeContentId: String?
     /// Non-zero changes move the episode row to `activeEpisodeContentId`,
     /// even while the row holds focus.
@@ -203,9 +30,6 @@ struct TVSeriesDetailView: View {
     let selectedNextUpAudioTrackIndex: Int?
     let selectedNextUpSubtitleTrackIndex: Int?
     let nextUpPlaybackDetail: ItemDetail?
-    /// The next-up episode's catalog item, kept when its playback details
-    /// fail to load so the hero can still show the episode's ratings.
-    let nextUpCatalogDetail: ItemDetail?
     var nextUpSubtitleOverrideCleared = false
     let trailerEntries: [TrailerRailEntry]
     let onSelectTrailer: (TrailerRailEntry) -> Void
@@ -244,91 +68,61 @@ struct TVSeriesDetailView: View {
     @Namespace private var detailFocusNamespace
     @Namespace private var modeFocusNamespace
     @FocusState private var playFocused: Bool
-    @FocusState private var showActionRowFocused: Bool
+    @FocusState private var actionRowFocused: Bool
     @FocusState private var focusedModeId: String?
-    @State private var isShowingSeriesOverview = true
+    /// Cast or Extras, when one is open instead of the selected season.
+    @State private var supportingPane: SupportingPane?
     @State private var userNavigated = false
     @State private var hierarchyRetryTask: Task<Void, Never>?
     @State private var isUpdatingSeasonWatched = false
     @State private var seasonWatchedUpdateFailed = false
     @State private var seasonWatchedNotice: PersonalStateNotice?
-    @State private var primaryFocusRegion: PrimaryFocusRegion = .outside
-    @State private var supportingRailFocusRequest = 0
-    @State private var supportingRailFocusGeneration = 0
     @State private var modeActivationTask: Task<Void, Never>?
     @State private var modeFocusAppearanceTask: Task<Void, Never>?
     @State private var presentedFocusedModeId: String?
     @State private var hasPositionedModeRow = false
     @State private var seasonSelection = SeriesSeasonSelection()
-    @State private var episodeScrollTarget: String?
-    @State private var episodeScrollRequest = 0
-    @State private var pageScrollCoordinator = PageScrollCoordinator()
-    @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var shuffleLauncher = ShuffleLauncher()
     @ObservedObject private var profilePrefsStore = ProfilePrefsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private enum SupportingPane: String, CaseIterable {
+        case cast, extras
+        var id: String { "series-pane-\(rawValue)" }
+        var title: String { self == .cast ? "Cast" : "Extras" }
+    }
+
+    private static let leftWidth: CGFloat = 760
+    private static let paneLeading: CGFloat = 820
+    /// Room for a focused row's ring and lift before the pane is clipped.
+    private static let paneRoom: CGFloat = 30
     private let noSeasonModeId = "series-season-none"
-    private let heroScrollId = "series-hero"
 
     var body: some View {
         TVDetailPageSurface(backdropURL: detail.backdropUrl) {
-            ScrollViewReader { scrollProxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        heroView
-                            .id(heroScrollId)
-
-                        VStack(alignment: .leading, spacing: TVDetailLayout.bodySectionSpacing) {
-                            episodeExperience
-                            if let cast = detail.cast, !cast.isEmpty {
-                                castSection(cast: cast)
-                            }
-                            trailersSection
-                            similarSection
-                            detailsSection
-                        }
-                        .padding(.horizontal, TVDetailLayout.horizontalInset)
-                        .padding(.bottom, TVDetailLayout.pageBottomPadding)
-                    }
-                    .background {
-                        TVDetailScrollViewResolver { scrollView in
-                            pageScrollCoordinator.attach(scrollView)
-                        }
-                    }
-                }
-                .ignoresSafeArea()
-                .focusScope(detailFocusNamespace)
-                .defaultFocus($playFocused, true, priority: .userInitiated)
-                .detailFocusScroll(
-                    proxy: scrollProxy,
-                    actionRowFocused: showActionRowFocused,
-                    heroId: heroScrollId
-                )
-                .tvActionPopoverHost()
+            ZStack(alignment: .topLeading) {
+                artwork
+                summaryColumn
+                    .frame(width: Self.leftWidth, alignment: .leading)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .defaultFocus($playFocused, true, priority: .userInitiated)
+                    .focusSection()
+                browser
+                    .padding(.leading, Self.paneLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .focusScope(detailFocusNamespace)
+            .defaultFocus($playFocused, true, priority: .userInitiated)
+            .tvActionPopoverHost()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { notification in
-            // Nothing resets this flag, so stop walking the hierarchy once set.
-            guard !userNavigated else { return }
-            // Automatic fallback has no heading. Observe native movement; do
-            // not intercept remote presses or infer intent from focus alone.
-            guard let context = notification.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey]
+            // Any directional move ends the page-entry claim on Play.
+            guard !userNavigated,
+                  let context = notification.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey]
                     as? UIFocusUpdateContext,
-                  let scrollView = pageScrollCoordinator.scrollView else { return }
-            let previouslyInPage = context.previouslyFocusedView?.isDescendant(of: scrollView) == true
-            let nextInPage = context.nextFocusedView?.isDescendant(of: scrollView) == true
-            let directionalMove = !context.focusHeading.isEmpty && (previouslyInPage || nextInPage)
-            // Selecting an automatically focused control can open a modal
-            // without any directional movement. That interaction also wins.
-            let leftPage = previouslyInPage && context.nextFocusedView != nil && !nextInPage
-            guard directionalMove || leftPage else { return }
+                  context.previouslyFocusedView != nil, !context.focusHeading.isEmpty else { return }
             userNavigated = true
-        }
-        .onChange(of: activeEpisodeContentId, initial: true) { _, contentId in
-            if contentId != nil {
-                isShowingSeriesOverview = false
-            }
         }
         .onDisappear {
             userNavigated = true
@@ -340,7 +134,6 @@ struct TVSeriesDetailView: View {
             modeFocusAppearanceTask = nil
             presentedFocusedModeId = nil
             seasonSelection.cancel()
-            pageScrollCoordinator.detach()
         }
         .alert("Couldn't Update Watched Status", isPresented: $seasonWatchedUpdateFailed) {
             Button("OK", role: .cancel) {}
@@ -351,152 +144,87 @@ struct TVSeriesDetailView: View {
         .shuffleFailureAlert(shuffleLauncher)
     }
 
-    // MARK: - Fixed series hero
+    // MARK: - Left: artwork, summary and actions
 
-    private var heroView: some View {
-        TVDetailHero(
-            // Show and Season browsing share one title identity. Episode
-            // focus changes the bounded synopsis/metadata only, never the
-            // logo or title block that determines the page geometry.
-            title: detail.title,
-            logoUrl: detail.logoUrl,
-            // Deliberately never switch to episode artwork. The series image
-            // remains a stable visual anchor while episode details change.
-            backdropUrl: detail.backdropUrl,
-            backdropThumbhash: detail.backdropThumbhash,
-            eyebrow: nil,
-            sourceTokens: heroSourceTokens,
-            ratingChip: TVHeroMetadata.contentRatingChip(from: detail),
-            overlayData: OverlayData.from(detail),
-            overview: heroOverview,
-            synopsisStatus: heroSynopsisStatus,
-            factsLine: heroFactsLine,
-            ratings: heroRatings,
-            // Series cast is intentionally painted once across Show, Season,
-            // and episode focus. Episode credits are almost always identical;
-            // retaining this value avoids a blank/load/change flash in the
-            // bottom-locked disclosure block.
-            starringText: TVHeroMetadata.starringText(from: detail),
-            playbackSummary: TVPlaybackSelectionSummary.make(
-                currentVersion: effectiveNextUpVersion,
-                selectedVersionFileId: selectedNextUpFileId,
-                selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
-                selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
-                subtitleMode: nextUpSubtitleOverrideCleared
-                    ? nil
-                    : matchingPlaybackDetail?.effectiveSubtitleMode,
-                subtitleSignature: nextUpSubtitleOverrideCleared
-                    ? nil
-                    : matchingPlaybackDetail?.effectiveSubtitleTrackSignature,
-                preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
-                showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true
-            ),
-            showsPlaybackSummary: isLoadingEpisodes || playbackEpisode != nil,
-            backdropHeight: TVDetailLayout.heroHeight,
-            // The hero shares the standard height and title inset with Movie
-            // so the first viewport bottoms out on the episode rail: the season
-            // row lands at ~690 and the rail finishes just above the bottom
-            // safe area with Cast & Crew fully below the fold.
-            heroHeight: TVDetailLayout.heroHeight - heroLift,
-            topInset: TVDetailLayout.heroTopInset - heroLift,
-            // Reserves the action controls plus the fixed three-line synopsis slot.
-            editorialReservedHeight: 435,
-            metadataReservedHeight: 36,
-            // Fits three 26-point synopsis lines plus line spacing.
-            synopsisReservedHeight: 112,
-            creditReservedHeight: 28,
-            actionSpacing: 4,
-            extendsBackdropFadeBelowHero: true,
-            actions: {
-                showActionRow
-            },
-            belowSynopsis: { EmptyView() }
+    private var artwork: some View {
+        AsyncImageView(
+            url: detail.backdropUrl ?? "",
+            thumbhash: detail.backdropThumbhash,
+            targetSize: TVScreenLayout.referenceScreen,
+            contentMode: .fill
+        )
+        .frame(width: Self.leftWidth, height: TVScreenLayout.referenceScreen.height)
+        .clipped()
+        .mask {
+            LinearGradient(stops: [.init(color: .white, location: 0.8), .init(color: .clear, location: 1)],
+                           startPoint: .leading, endPoint: .trailing)
+        }
+        .overlay {
+            LinearGradient(stops: [.init(color: .black.opacity(0.05), location: 0.2),
+                                   .init(color: .black.opacity(0.88), location: 0.72)],
+                           startPoint: .top, endPoint: .bottom)
+                .mask {
+                    LinearGradient(stops: [.init(color: .white, location: 0.75), .init(color: .clear, location: 1)],
+                                   startPoint: .leading, endPoint: .trailing)
+                }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var summaryColumn: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            TVDecodedLogoTitle(logoUrl: detail.logoUrl, accessibilityLabel: detail.title,
+                               maxWidth: 560, maxHeight: 150) {
+                Text(detail.title)
+                    .font(.system(size: 66, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+            }
+            Text(factsText)
+                .font(.system(size: 27))
+                .foregroundStyle(KyroTheme.textSecondary)
+                .lineLimit(2)
+            if let overview = detail.overview, !overview.isEmpty {
+                TVHeroSynopsis(overview: overview, status: synopsisStatus)
+            }
+            actionRow.padding(.top, 8)
+            TVPlaybackSelectionSummaryView(summary: playbackSummary)
+                .opacity(isLoadingEpisodes || playbackEpisode != nil ? 1 : 0)
+            if let trailerFetchStatus {
+                TVTrailerStatusPill(message: trailerFetchStatus, isFetching: isFetchingTrailers,
+                                    onAutoDismiss: onTrailerStatusShown)
+            }
+        }
+        .padding(.leading, TVScreenLayout.overscan.leading)
+        .padding(.trailing, 40)
+        .padding(.bottom, TVScreenLayout.overscan.bottom)
+    }
+
+    private var factsText: String {
+        var parts = TVHeroMetadata.seriesFactsLine(from: detail, seasons: seasons).map { token in
+            switch token { case .text(let value): value }
+        }
+        parts += TVHeroMetadata.seriesSourceTokens(from: detail)
+        if let rating = TVHeroMetadata.contentRatingChip(from: detail) { parts.append(rating) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var playbackSummary: TVPlaybackSelectionSummary {
+        TVPlaybackSelectionSummary.make(
+            currentVersion: effectiveNextUpVersion,
+            selectedVersionFileId: selectedNextUpFileId,
+            selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
+            selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
+            subtitleMode: nextUpSubtitleOverrideCleared ? nil : matchingPlaybackDetail?.effectiveSubtitleMode,
+            subtitleSignature: nextUpSubtitleOverrideCleared
+                ? nil : matchingPlaybackDetail?.effectiveSubtitleTrackSignature,
+            preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
+            showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true
         )
     }
 
-    /// The episode text the hero shows. The season's episode rows are what
-    /// an on-view translation refreshes, so they win over the focused
-    /// episode's playback detail, which is read once per focus.
-    ///
-    /// Spoiler protection keeps the episode title and drops its description
-    /// (the Series overview is never hidden). The playback detail may be a
-    /// cached copy; the refreshed episode list can know the episode has
-    /// started, so either source can reveal it.
-    private var heroEpisodeOverview: (text: String, machineTranslatedFields: [String]?)? {
-        let spoilers = EpisodeSpoilerPreferences.shared.settings
-        let hidesOverview = [matchingPlaybackDetail?.userData, displayedEpisode?.userData]
-            .allSatisfy { spoilers.hidesOverview(for: EpisodeWatchState($0)) }
-        if hidesOverview { return nil }
-        if let episode = displayedEpisode, let overview = episode.overview, !overview.isEmpty {
-            return (overview, episode.machineTranslatedFields)
-        }
-        if let detail = matchingPlaybackDetail, let overview = detail.overview, !overview.isEmpty {
-            return (overview, detail.machineTranslatedFields)
-        }
-        return nil
-    }
-
-    private var heroSynopsisStatus: DescriptionTranslationStatus? {
-        guard !isShowingSeriesOverview else { return synopsisStatus }
-        guard let overview = heroEpisodeOverview else { return nil }
-        return .resolve(
-            translating: isTranslatingEpisodes && displayedEpisode?.pendingTranslationLanguage?.isEmpty == false,
-            machineTranslatedFields: overview.machineTranslatedFields
-        )
-    }
-
-    private var heroOverview: String? {
-        guard !isShowingSeriesOverview else { return detail.overview }
-        let episodeTitle = matchingPlaybackDetail?.title
-            ?? displayedEpisode?.title
-            ?? displayedEpisode.map { "Episode \($0.episodeNumber)" }
-        let overview = heroEpisodeOverview?.text
-        switch (episodeTitle, overview) {
-        case let (.some(title), .some(line)) where !title.isEmpty && !line.isEmpty:
-            return "\(title) · \(line)"
-        case let (.some(title), _):
-            return title
-        case let (_, .some(line)):
-            return line
-        default:
-            return nil
-        }
-    }
-
-    private var heroSourceTokens: [String] {
-        guard !isShowingSeriesOverview, let episode = displayedEpisode else {
-            return TVHeroMetadata.seriesSourceTokens(from: detail)
-        }
-        let season = episode.seasonNumber == 0 ? "Specials" : "Season \(episode.seasonNumber)"
-        return [season, "Episode \(episode.episodeNumber)"]
-    }
-
-    private var heroFactsLine: [TVHeroFactToken] {
-        guard !isShowingSeriesOverview, let episode = displayedEpisode else {
-            return TVHeroMetadata.seriesFactsLine(from: detail, seasons: seasons)
-        }
-        return TVHeroMetadata.seriesEpisodeFactsLine(
-            episode: episode,
-            playbackDetail: matchingPlaybackDetail,
-            selectedVersion: effectiveNextUpVersion
-        )
-    }
-
-    /// The show's ratings in Show mode. With an episode focused, the row
-    /// follows the facts and shows that episode's own ratings once its detail
-    /// has loaded; the fixed metadata slot keeps the layout still meanwhile.
-    /// A fresh catalog detail is authoritative, even when its list is empty;
-    /// the playback detail may be a cached copy kept only for its selectors.
-    private var heroRatings: [DisplayRating] {
-        guard !isShowingSeriesOverview, displayedEpisode != nil else {
-            return detail.displayRatings
-        }
-        return (matchingCatalogDetail ?? matchingPlaybackDetail)?.displayRatings ?? []
-    }
-
-    // MARK: - Show mode actions
-
-    private var showActionRow: some View {
+    private var actionRow: some View {
         TVDetailActionRow(
             playTitle: playbackEpisode.map(showPlayTitle(for:)),
             playSubtitle: nil,
@@ -521,16 +249,16 @@ struct TVSeriesDetailView: View {
             initialFocusScope: .page,
             focusNamespace: detailFocusNamespace,
             playFocused: $playFocused,
-            rowFocused: $showActionRowFocused,
+            rowFocused: $actionRowFocused,
             stabilizesFocusMotion: true,
-            primaryButtonWidth: 340,
+            primaryButtonWidth: 330,
             isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil,
             allowsInitialPlayFocus: !userNavigated,
             tracksInitialFocusNavigation: true,
+            isStacked: true,
             playbackSelectors: {
-                // Keep all three triggers mounted while a newly focused
-                // episode's playback detail loads. They disable themselves
-                // until a valid version arrives, preserving every x-position.
+                // Keep all three triggers mounted while a newly focused episode's playback detail
+                // loads, so nothing beside them moves.
                 TVPlaybackActionSelectors(
                     versions: nextUpVersions,
                     currentVersion: effectiveNextUpVersion,
@@ -559,46 +287,25 @@ struct TVSeriesDetailView: View {
         return "\(verb) S\(episode.seasonNumber):E\(episode.episodeNumber)"
     }
 
-    // MARK: - Show / Season modes and episode carousel
+    // MARK: - Right: season tabs and what they open
 
-    private var episodeExperience: some View {
+    private var browser: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if seasons.isEmpty {
-                HStack(spacing: 12) {
-                    ForEach(0..<4) { _ in
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(.white.opacity(0.10))
-                            .frame(width: 170, height: 48)
-                    }
+            modeRow
+            Group {
+                switch supportingPane {
+                case .cast: castPane
+                case .extras: extrasPane
+                case nil: episodeBody
                 }
-                .frame(height: 60)
-                .opacity(isLoadingEpisodes ? 1 : 0)
-                .accessibilityHidden(!isLoadingEpisodes)
-                .accessibilityLabel("Loading seasons")
-            } else {
-                modeRow
             }
-            episodeBody
-            if let hierarchyError, !episodeWindow.episodes.isEmpty {
-                HStack {
-                    Text(hierarchyError)
-                    Button("Retry", action: retryHierarchy)
-                }
-                .font(.system(size: 18))
-            }
-            if carouselLoadFailed {
-                Text("Couldn't load more episodes. Move away and back to retry.")
-                    .font(.system(size: 18))
-                    .foregroundStyle(Color.siloSecondaryText)
-            }
-            if let trailerFetchStatus {
-                TVTrailerStatusPill(
-                    message: trailerFetchStatus,
-                    isFetching: isFetchingTrailers,
-                    onAutoDismiss: onTrailerStatusShown
-                )
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, Self.paneRoom)
+            .clipped()
+            .padding(.horizontal, -Self.paneRoom)
         }
+        .padding(.top, TVScreenLayout.overscan.top)
+        .padding(.trailing, TVScreenLayout.overscan.trailing)
     }
 
     private var modeRow: some View {
@@ -628,16 +335,19 @@ struct TVSeriesDetailView: View {
                             }
                             .disabled(isUpdatingSeasonWatched || season.episodeCount == 0)
                         }
-                        // The episode row is entered natively and lands on its
-                        // anchored card. Only a row with nothing focusable
-                        // (still loading, or empty) needs Down handed on to
-                        // the supporting rails below the locked viewport.
-                        .onMoveCommand { direction in
-                            guard direction == .down,
-                                  episodeWindow.episodes.isEmpty,
-                                  hierarchyError == nil else { return }
-                            focusSupportingRail()
-                        }
+                    }
+                    ForEach(supportingPanes, id: \.id) { pane in
+                        TVSeriesModeTab(
+                            title: pane.title,
+                            isSelected: selectedModeId == pane.id,
+                            rendersFocusedAppearance: presentedFocusedModeId == pane.id,
+                            action: {
+                                userNavigated = true
+                                supportingPane = pane
+                            }
+                        )
+                        .id(pane.id)
+                        .focused($focusedModeId, equals: pane.id)
                     }
                 }
                 .padding(.vertical, 4)
@@ -679,24 +389,7 @@ struct TVSeriesDetailView: View {
                 guard let focusedId else {
                     modeActivationTask?.cancel()
                     modeActivationTask = nil
-                    if primaryFocusRegion == .mode {
-                        primaryFocusRegion = .outside
-                        pageScrollCoordinator.releasePrimary()
-                    }
                     return
-                }
-                let previousRegion = primaryFocusRegion
-                primaryFocusRegion = .mode
-                if previousRegion == .outside || previousRegion == .supporting {
-                    pageScrollCoordinator.enterPrimary(
-                        animated: true,
-                        reduceMotion: reduceMotion
-                    )
-                } else if previousRegion != .mode {
-                    pageScrollCoordinator.enterPrimary(
-                        animated: false,
-                        reduceMotion: reduceMotion
-                    )
                 }
                 scheduleModeActivation(for: focusedId)
             }
@@ -725,24 +418,18 @@ struct TVSeriesDetailView: View {
         }
     }
 
-    /// The season pill stays selected while the hero shows series info, since
-    /// the rail below still lists that season's episodes.
     private var selectedModeId: String {
-        selectedSeason?.id ?? noSeasonModeId
+        supportingPane?.id ?? selectedSeason?.id ?? noSeasonModeId
+    }
+
+    private var supportingPanes: [SupportingPane] {
+        SupportingPane.allCases.filter { $0 != .cast || !(detail.cast?.isEmpty ?? true) }
     }
 
     private func retryHierarchy() {
         userNavigated = true
         hierarchyRetryTask?.cancel()
         hierarchyRetryTask = Task { await onRetryHierarchy() }
-    }
-
-    private func showSeriesOverview() {
-        modeActivationTask?.cancel()
-        modeActivationTask = nil
-        seasonSelection.cancel()
-        isShowingSeriesOverview = true
-        onActivateEpisode(nil)
     }
 
     private func setSeasonWatched(_ season: Season) {
@@ -765,12 +452,11 @@ struct TVSeriesDetailView: View {
     private func activateSeason(_ season: Season) {
         modeActivationTask?.cancel()
         modeActivationTask = nil
-        isShowingSeriesOverview = false
+        supportingPane = nil
+        guard season.id != selectedSeason?.id || episodes.isEmpty else { return }
         onActivateEpisode(nil)
         seasonSelection.select(season, load: onSelectSeason) { contentId in
-            episodeScrollTarget = contentId
             onActivateEpisode(contentId)
-            episodeScrollRequest &+= 1
         }
     }
 
@@ -780,7 +466,7 @@ struct TVSeriesDetailView: View {
     private func scheduleModeActivation(for modeId: String) {
         modeActivationTask?.cancel()
         modeActivationTask = nil
-        guard modeId != (seasonSelection.latestSeasonId ?? selectedModeId) else { return }
+        guard modeId != selectedModeId else { return }
 
         modeActivationTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(70))
@@ -789,125 +475,67 @@ struct TVSeriesDetailView: View {
 
             if let season = seasons.first(where: { $0.id == modeId }) {
                 activateSeason(season)
+            } else {
+                supportingPane = supportingPanes.first { $0.id == modeId }
             }
         }
     }
 
-    /// One lazy native focus row spans the loaded season window. Season
-    /// chips scroll this row rather than mounting a second horizontal pager.
+    /// The selected season's episodes. Episodes still listed from the previous season are left out
+    /// while the new one loads.
+    private var listedEpisodes: [EpisodeListItem] {
+        guard let selectedSeason else { return episodes }
+        return episodes.filter { $0.seasonNumber == selectedSeason.seasonNumber }
+    }
+
     @ViewBuilder
     private var episodeBody: some View {
-        let carouselEpisodes = episodeWindow.episodes
-        if let hierarchyError, carouselEpisodes.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(hierarchyError)
-                    .font(.system(size: 22))
-                Button("Retry", action: retryHierarchy)
+        if let hierarchyError, listedEpisodes.isEmpty {
+            VStack(alignment: .leading, spacing: 24) {
+                Text(hierarchyError).font(.siloBody)
+                Button("Try Again", action: retryHierarchy).buttonStyle(TVKyroActionStyle())
             }
-            .frame(maxWidth: .infinity, minHeight: episodeRailReservedHeight, alignment: .topLeading)
+            .padding(.top, 30)
             .focusSection()
-        } else if isLoadingEpisodes && carouselEpisodes.isEmpty {
-            TVEpisodeRailPlaceholder(
-                cardWidth: SiloTheme.thumbnailCardWidth
-                    * uiCustomization.cardPresentation.posterSize.scale,
-                cardHeightRatio: SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth,
-                cardSpacing: 40
-            )
-            .frame(height: episodeRailReservedHeight)
-        } else if carouselEpisodes.isEmpty {
+        } else if listedEpisodes.isEmpty, isLoadingEpisodes || (selectedSeason?.episodeCount ?? 0) > 0 {
+            TVEpisodeListPlaceholder()
+        } else if listedEpisodes.isEmpty {
             Text("No episodes available")
-                .font(.system(size: 22))
-                .foregroundStyle(Color.siloSecondaryText)
-                .frame(maxWidth: .infinity, minHeight: episodeRailReservedHeight, alignment: .topLeading)
+                .font(.siloBody)
+                .foregroundStyle(KyroTheme.textSecondary)
+                .padding(.top, 30)
         } else {
-            TVEpisodeRail(
-                episodes: carouselEpisodes,
-                onSelect: quickPlayEpisode,
-                onPlay: quickPlayEpisode,
-                onFocusedEpisodeChange: focusEpisode,
-                onSetWatched: onSetEpisodeWatched,
-                onSetFavorite: onSetEpisodeFavorite,
-                onSetWatchlist: onSetEpisodeWatchlist,
-                currentContentId: displayedEpisode?.contentId,
-                favoriteStates: episodeFavoriteStates,
-                watchlistStates: episodeWatchlistStates,
-                baseCardWidth: SiloTheme.thumbnailCardWidth,
-                cardHeightRatio: SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth,
-                cardSpacing: 40,
-                anchorsFocusedCard: true,
-                scrollRequest: episodeScrollRequest,
-                scrollTargetContentId: episodeScrollTarget,
-                selectionRequest: episodeSelectionRequest,
-                selectionTargetContentId: activeEpisodeContentId,
-                isSelectingSeason: primaryFocusRegion == .mode,
-                onRequestPrevious: episodeWindow.previousSeason == nil ? nil : onLoadMoreEpisodes,
-                onRequestNext: episodeWindow.nextSeason == nil ? nil : onLoadMoreEpisodes
-            )
-            .padding(.trailing, -TVDetailLayout.horizontalInset)
+            VStack(alignment: .leading, spacing: 8) {
+                if isTranslatingEpisodes {
+                    DescriptionTranslationStatusLabel(status: .translating, fontSize: 23)
+                }
+                TVEpisodeList(
+                    episodes: listedEpisodes,
+                    currentContentId: displayedEpisode?.contentId,
+                    selectionRequest: episodeSelectionRequest,
+                    selectionTargetContentId: activeEpisodeContentId,
+                    favoriteStates: episodeFavoriteStates,
+                    watchlistStates: episodeWatchlistStates,
+                    onPlay: quickPlayEpisode,
+                    onFocus: focusEpisode,
+                    onSetWatched: onSetEpisodeWatched,
+                    onSetFavorite: onSetEpisodeFavorite,
+                    onSetWatchlist: onSetEpisodeWatchlist
+                )
+                // A season is its own list: its scroll position never carries over.
+                .id(selectedSeason?.id ?? noSeasonModeId)
+            }
         }
     }
 
-    private var episodeRailReservedHeight: CGFloat {
-        TVEpisodeRail.anchoredHeight(
-            cardWidth: SiloTheme.thumbnailCardWidth * uiCustomization.cardPresentation.posterSize.scale,
-            cardHeightRatio: SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth
-        )
-    }
-
-    private var heroLift: CGFloat {
-        TVDetailLayout.seriesHeroLift(for: uiCustomization.cardPresentation.posterSize)
-    }
-
-    private func focusSupportingRail() {
-        guard primaryFocusRegion != .supporting else { return }
-        // Used by the season row while episodes are still loading. The focus
-        // engine snapshots scroll eligibility before delivering the move
-        // command. Unlock now, then request Cast on the next main-loop turn so
-        // its first focus update receives native reveal.
-        pageScrollCoordinator.releasePrimary()
-        primaryFocusRegion = .outside
-        supportingRailFocusGeneration &+= 1
-        let generation = supportingRailFocusGeneration
-        DispatchQueue.main.async {
-            guard supportingRailFocusGeneration == generation,
-                  primaryFocusRegion == .outside else { return }
-            supportingRailFocusRequest &+= 1
-        }
-    }
-
-    private func focusEpisode(_ contentId: String?) {
-        // Lazy row updates can briefly clear focus during fast lateral input.
-        // Keep the viewport pinned until a real destination claims focus.
-        guard let contentId else { return }
+    private func focusEpisode(_ contentId: String) {
         seasonSelection.cancel()
-
-        // Cancel a pending season-row -> Cast handoff once an episode claims focus.
-        supportingRailFocusGeneration &+= 1
-        let previousRegion = primaryFocusRegion
-        primaryFocusRegion = .episodes
-        switch previousRegion {
-        case .mode:
-            pageScrollCoordinator.enterPrimary(
-                animated: false,
-                reduceMotion: reduceMotion
-            )
-        case .outside, .supporting:
-            pageScrollCoordinator.enterPrimary(
-                animated: true,
-                reduceMotion: reduceMotion
-            )
-        case .episodes:
-            break
-        }
-
-        isShowingSeriesOverview = false
         guard activeEpisodeContentId != contentId else { return }
         onActivateEpisode(contentId)
     }
 
     private func quickPlayEpisode(_ contentId: String) {
         seasonSelection.cancel()
-        isShowingSeriesOverview = false
         onActivateEpisode(contentId)
         let episode = episodeWindow.episodes.first(where: { $0.contentId == contentId })
         onPlayEpisode(
@@ -918,7 +546,7 @@ struct TVSeriesDetailView: View {
     }
 
     private enum MoreAction: String {
-        case shuffleSeason, shuffleSeries, watchParty, overview, favorite, seriesWatched, watched, trailers, translate
+        case shuffleSeason, shuffleSeries, watchParty, favorite, seriesWatched, watched, trailers, translate
     }
 
     private var canShuffleSeries: Bool {
@@ -928,7 +556,7 @@ struct TVSeriesDetailView: View {
 
     /// The season on screen, when it has at least two episodes with files.
     private var shuffleSeason: Season? {
-        guard !isShowingSeriesOverview, let selectedSeason,
+        guard let selectedSeason,
               ShuffleFeatureStore.shared.supports(.season), !isLoadingEpisodes else { return nil }
         let playable = episodes.filter {
             $0.seasonNumber == selectedSeason.seasonNumber && !($0.files ?? []).isEmpty
@@ -961,13 +589,6 @@ struct TVSeriesDetailView: View {
                         title: "Shuffle Series",
                         systemImage: "shuffle",
                         isEnabled: !shuffleLauncher.isStarting
-                    ))
-                }
-                if !isShowingSeriesOverview {
-                    items.append(TVActionPopoverItem(
-                        id: MoreAction.overview.rawValue,
-                        title: "Show Series Info",
-                        systemImage: "info.circle"
                     ))
                 }
                 items.append(TVActionPopoverItem(
@@ -1025,7 +646,6 @@ struct TVSeriesDetailView: View {
                             preview: WatchPartySelectedItem(previewing: episode, series: detail, seasons: seasons),
                             router: partyRouter)
                     }
-                case .overview: showSeriesOverview()
                 case .favorite: onToggleFavorite()
                 case .seriesWatched: onToggleSeriesWatched()
                 case .watched: onToggleSeasonWatched()
@@ -1052,7 +672,7 @@ struct TVSeriesDetailView: View {
     }
 
     private var playbackEpisode: EpisodeListItem? {
-        isShowingSeriesOverview ? suggestedEpisode : displayedEpisode
+        displayedEpisode
     }
 
     private var matchingPlaybackDetail: ItemDetail? {
@@ -1061,14 +681,6 @@ struct TVSeriesDetailView: View {
             return nil
         }
         return nextUpPlaybackDetail
-    }
-
-    private var matchingCatalogDetail: ItemDetail? {
-        guard let playbackEpisode,
-              nextUpCatalogDetail?.contentId == playbackEpisode.contentId else {
-            return nil
-        }
-        return nextUpCatalogDetail
     }
 
     private var nextUpVersions: [FileVersion] {
@@ -1100,100 +712,38 @@ struct TVSeriesDetailView: View {
         return "Season \(season.seasonNumber)"
     }
 
-    // MARK: - Supporting rails
+    // MARK: - Cast and extras
 
-    private func supportingRailDidFocus(centerFirstSection: Bool) {
-        primaryFocusRegion = .supporting
-        if centerFirstSection {
-            pageScrollCoordinator.revealSupporting(reduceMotion: reduceMotion)
-        } else {
-            pageScrollCoordinator.releasePrimary()
-        }
-    }
-
-    private var similarSection: some View {
-        TVSimilarRail(
-            contentId: detail.contentId,
-            title: "Recommended Series",
-            onSelect: onNavigateToItem,
-            focusRequest: !hasCast && trailerEntries.isEmpty ? supportingRailFocusRequest : 0,
-            onFocusChange: { focused in
-                guard focused else { return }
-                supportingRailDidFocus(centerFirstSection: !hasCast && trailerEntries.isEmpty)
-            }
-        )
-        .background {
-            if !hasCast && trailerEntries.isEmpty {
-                TVSeriesAnchorResolver { pageScrollCoordinator.supportingAnchorView = $0 }
-            }
-        }
-    }
-
-    private var trailersSection: some View {
-        TVTrailersRail(
-            entries: trailerEntries,
-            onSelect: onSelectTrailer,
-            focusScale: 1.0,
-            focusRequest: hasCast ? 0 : supportingRailFocusRequest,
-            onFocusChange: { focused in
-                guard focused else { return }
-                supportingRailDidFocus(centerFirstSection: !hasCast)
-            }
-        )
-        .background {
-            if !hasCast && !trailerEntries.isEmpty {
-                TVSeriesAnchorResolver { pageScrollCoordinator.supportingAnchorView = $0 }
-            }
-        }
-    }
-
-    private func castSection(cast: [CastMember]) -> some View {
-        VStack(alignment: .leading, spacing: TVDetailLayout.sectionHeaderSpacing) {
-            TVSectionHeader(title: "Cast & Crew")
-            TVDetailCastRail(
-                cast: cast,
-                onTap: onPersonTap,
-                focusRequest: supportingRailFocusRequest,
-                onFocusChange: { focused in
-                    guard focused else { return }
-                    supportingRailDidFocus(centerFirstSection: true)
+    private var castPane: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 30, alignment: .top), count: 4),
+                      spacing: 40) {
+                ForEach((detail.cast ?? []).prefix(40)) { member in
+                    TVCastCard(member: member, photoSize: TVDetailCastRail.photoSize, onTap: onPersonTap)
                 }
-            )
+            }
+            .padding(.vertical, TVScreenLayout.focusRoom)
+            .padding(.bottom, TVScreenLayout.overscan.bottom)
         }
-        .padding(.top, 20)
-        .background {
-            TVSeriesAnchorResolver { pageScrollCoordinator.supportingAnchorView = $0 }
+        .scrollClipDisabled()
+        .focusSection()
+    }
+
+    private var extrasPane: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 44) {
+                TVTrailersRail(entries: trailerEntries, onSelect: onSelectTrailer, focusScale: 1.0)
+                TVSimilarRail(contentId: detail.contentId, title: "More Like This", onSelect: onNavigateToItem)
+                VStack(alignment: .leading, spacing: TVDetailLayout.sectionHeaderSpacing) {
+                    TVSectionHeader(title: "Details")
+                    TVDetailFactsSection(detail: detail)
+                }
+            }
+            .padding(.vertical, TVScreenLayout.focusRoom)
+            .padding(.bottom, TVScreenLayout.overscan.bottom)
         }
-    }
-
-    private var hasCast: Bool {
-        !(detail.cast?.isEmpty ?? true)
-    }
-
-    private var detailsSection: some View {
-        VStack(alignment: .leading, spacing: TVDetailLayout.sectionHeaderSpacing) {
-            TVSectionHeader(title: "Details")
-            TVDetailFactsSection(detail: detail)
-        }
-    }
-}
-
-/// Invisible marker laid out behind a page section. Its UIView frame is what
-/// the page coordinator converts into scroll content space to center that
-/// section without going through the SwiftUI scroll proxy.
-private struct TVSeriesAnchorResolver: UIViewRepresentable {
-    let onResolve: (UIView) -> Void
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        view.backgroundColor = .clear
-        onResolve(view)
-        return view
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        onResolve(uiView)
+        .scrollClipDisabled()
+        .focusSection()
     }
 }
 
@@ -1208,9 +758,9 @@ struct TVSeriesModeTab: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 22, weight: isSelected ? .semibold : .medium))
-                .padding(.horizontal, 24)
-                .frame(height: 52)
+                .font(.system(size: 29, weight: .semibold))
+                .padding(.horizontal, 22)
+                .frame(height: 62)
         }
         .buttonStyle(
             TVSeriesModeTabStyle(
@@ -1228,12 +778,12 @@ private struct TVSeriesModeTabStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundColor(rendersFocusedAppearance ? .black : .white)
+            .foregroundStyle(rendersFocusedAppearance ? TVKyroFocus.focusedInk : (isSelected ? .white : KyroTheme.textSecondary))
             .background(
                 Capsule().fill(
                     rendersFocusedAppearance
                         ? Color.white
-                        : (isSelected ? Color.white.opacity(0.20) : Color.white.opacity(0.05))
+                        : (isSelected ? Color.white.opacity(0.16) : Color.clear)
                 )
             )
             .shadow(
