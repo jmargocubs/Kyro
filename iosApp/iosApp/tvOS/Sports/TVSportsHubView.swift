@@ -19,7 +19,8 @@ struct TVSportsHubView: View {
     let isTopMenuFocused: Bool
 
     @State private var store = TVSportsStores.hub
-    @State private var mode: TVSportsMode = .live
+    /// Entry skips days without events, until the viewer picks a day.
+    @State private var choseDay = false
     @State private var detailGame: KyroSportsGame?
     @State private var focusMemory = TVSportsFocusMemory()
     @State private var lastPlayedGame: KyroSportsGame?
@@ -27,25 +28,17 @@ struct TVSportsHubView: View {
 
     fileprivate enum Focus: Hashable {
         case category(KyroSportsCategory)
-        case mode(TVSportsMode)
+        case watch
+        case details
         case day(Date)
         case game(KyroGameID)
-        case refresh
         case bannerAction
     }
 
-    /// Adaptive (Build 99): three cards across 1080p using the full width (Build 98 capped them at
-    /// 520 pt, leaving about 130 pt unused), two on a narrower viewport.
     private let columns = [GridItem(.adaptive(minimum: TVSportsLayout.minimumCardWidth),
-                                    spacing: TVSportsLayout.columnSpacing)]
+                                    spacing: TVSportsLayout.columnSpacing, alignment: .top)]
 
-    private var games: [KyroSportsGame] {
-        TVSportsFeed.games(mode: mode, live: store.liveGames, schedule: store.scheduleGames)
-    }
-
-    private var days: [Date] {
-        TVSportsFeed.days(mode: mode, browseDays: store.browseDays, now: store.clockNow, calendar: store.browseCalendar)
-    }
+    private var page: TVSportsPage { TVSportsPage.make(live: store.liveGames, schedule: store.scheduleGames) }
 
     private var banner: TVSportsPlaybackBanner? {
         TVSportsPlaybackBanner.make(for: service.sportsPlayback.phase)
@@ -57,7 +50,8 @@ struct TVSportsHubView: View {
         ZStack {
             TVKyroAmbientBackdrop()
             if let game = detailGame {
-                TVSportsEventDetailView(game: game, service: service, close: closeDetails)
+                // The refreshed event, so the scoreboard keeps up while it is open.
+                TVSportsEventDetailView(game: page.games.first { $0.id == game.id } ?? game, service: service, close: closeDetails)
             } else {
                 feed
             }
@@ -67,13 +61,13 @@ struct TVSportsHubView: View {
         .modifier(LiveTVChannelCover(service: service, presenter: .shell, isEnabled: true))
         .task(id: LoadKey(category: store.selectedCategory, day: store.selectedDay)) {
             await store.loadIfNeeded()
+            skipEmptyDay()
         }
         .task(id: store.selectedCategory) { await pollScores() }
         .task(id: focusRequest) { claimEntryFocus() }
         .onAppear { service.prewarmSportsMatching() }
         .tvObserveFocus("Sports", value: focus)
         .onChange(of: detailGame == nil) { _, value in TVFocusDiagnostics.value("state", "Sports", "detailClosed", value) }
-        .onChange(of: mode) { _, value in TVFocusDiagnostics.value("state", "Sports", "mode", value) }
     }
 
     private struct LoadKey: Hashable {
@@ -84,50 +78,81 @@ struct TVSportsHubView: View {
     // MARK: Feed
 
     private var feed: some View {
-        VStack(alignment: .leading, spacing: TVScreenLayout.sectionSpacing) {
-            header
+        let page = page
+        return VStack(alignment: .leading, spacing: TVScreenLayout.sectionSpacing) {
             categoryRow
-            modeRow
-            if mode.usesDayStrip { dayRow }
             if let banner { bannerView(banner) }
-            content
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 40) {
+                    if let featured = page.featured {
+                        TVSportsHero(game: featured,
+                                     isPlaying: service.sportsPlayback.isPlaying(featured.id)) {
+                            heroActions(featured)
+                        }
+                    }
+                    if !page.live.isEmpty { section("Live now", games: page.live) }
+                    VStack(alignment: .leading, spacing: 22) {
+                        dayRow
+                        if page.day.isEmpty {
+                            dayNotice(hasFeatured: page.featured != nil)
+                        } else {
+                            grid(page.day)
+                        }
+                    }
+                }
+            }
+            .tvEdgeToEdgeScroll(horizontalBleed: TVScreenLayout.pageHorizontalInset, topRoom: 8)
         }
         .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
         .padding(.top, TVTopMenuLayout.contentTopInset)
-        // Native entry: Down from the top menu lands on the selected mode chip,
-        // the same target the shell's selection hand-off claims, instead of
-        // whatever control sits under the focused tab. The feed's only
-        // outside neighbour is the top menu, so this applies to that entry.
-        .defaultFocus($focus, .mode(mode), priority: .userInitiated)
+        // Native entry: Down from the top menu lands on the featured event's main action, the same
+        // target the shell's selection hand-off claims, instead of whatever sits under the tab.
+        .defaultFocus($focus, entryFocus, priority: .userInitiated)
         .focusSection()
+        .onChange(of: focus) { _, newFocus in
+            if case .game(let id) = newFocus { focusMemory.remember(id) }
+        }
+        // The featured event can leave the page while its button has focus (it ended and the next
+        // one needs no Watch button). Move to the control that is still there.
+        .onChange(of: page.featured.map(TVSportsFeed.selectionAction)) { _, action in
+            guard focus == .watch, action != .play else { return }
+            DispatchQueue.main.async { focus = entryFocus }
+        }
     }
 
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Sports")
-                .font(.system(size: 52, weight: .heavy))
-                .foregroundStyle(Color.siloOnSurface)
-            Spacer()
-            if let notice = store.refreshNotice {
-                Text(notice.title)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .lineLimit(1)
-            }
-            // Never disabled: a disabled button loses focus, and polling runs a
-            // refresh every 10-60 s. `refresh()` ignores repeat presses. Up
-            // reaches the top menu natively from anywhere in the header.
-            Button {
-                Task { await store.refresh() }
-            } label: {
-                Label(store.isRefreshing ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
-                    .opacity(store.isRefreshing ? 0.6 : 1)
-            }
-            .accessibilityLabel("Refresh")
-            .accessibilityValue(store.isRefreshing ? "Refreshing" : "")
-            .buttonStyle(TVKyroChipStyle())
-            .focused($focus, equals: .refresh)
+    private var entryFocus: Focus {
+        guard let featured = page.featured else { return .category(store.selectedCategory) }
+        return TVSportsFeed.selectionAction(for: featured) == .play ? .watch : .details
+    }
+
+    @ViewBuilder
+    private func heroActions(_ game: KyroSportsGame) -> some View {
+        if TVSportsFeed.selectionAction(for: game) == .play {
+            Button { activate(game) } label: { Label("Watch Live", systemImage: "play.fill") }
+                .buttonStyle(TVKyroActionStyle(isPrimary: true))
+                .focused($focus, equals: .watch)
         }
+        Button("Game Details") { openDetails(game) }
+            .buttonStyle(TVKyroActionStyle())
+            .focused($focus, equals: .details)
+    }
+
+    private func section(_ title: String, games: [KyroSportsGame]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(title).font(.siloHeadline).foregroundStyle(Color.siloOnSurface)
+            grid(games)
+        }
+    }
+
+    private func grid(_ games: [KyroSportsGame]) -> some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: TVSportsLayout.columnSpacing) {
+            ForEach(games) { game in
+                TVSportsEventCard(game: game, isPlaying: service.sportsPlayback.isPlaying(game.id),
+                                  select: { activate(game) }, openDetails: { openDetails(game) })
+                    .focused($focus, equals: .game(game.id))
+            }
+        }
+        .focusSection()
     }
 
     private var categoryRow: some View {
@@ -137,37 +162,34 @@ struct TVSportsHubView: View {
                     chip(category.shortName, systemImage: category.symbolName,
                          selected: store.selectedCategory == category) {
                         store.selectCategory(category)
+                        if !choseDay {
+                            store.selectDay(TVSportsFeed.defaultDay(now: store.clockNow, calendar: store.browseCalendar))
+                        }
                     }
                     .focused($focus, equals: .category(category))
                 }
+                // Never disabled: a disabled button loses focus, and polling runs a refresh every
+                // 10-60 s. `refresh()` ignores repeat presses.
+                Button { Task { await store.refresh() } } label: {
+                    Image(systemName: "arrow.clockwise").opacity(store.isRefreshing ? 0.5 : 1)
+                }
+                .buttonStyle(TVKyroChipStyle())
+                .accessibilityLabel("Refresh")
+                .accessibilityValue(store.isRefreshing ? "Refreshing" : "")
             }
             .padding(.vertical, 8)
         }
-        .focusSection()
-    }
-
-    private var modeRow: some View {
-        HStack(spacing: 18) {
-            ForEach(TVSportsMode.allCases) { option in
-                chip(option.title, systemImage: nil, selected: mode == option) { select(mode: option) }
-                    .focused($focus, equals: .mode(option))
-            }
-            if mode == .live, !store.liveGames.isEmpty {
-                Text("Select to watch. Press and hold for details.")
-                    .font(.system(size: 20))
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .padding(.leading, 12)
-            }
-        }
+        .scrollClipDisabled()
         .focusSection()
     }
 
     private var dayRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 14) {
-                ForEach(days, id: \.self) { day in
+                ForEach(store.browseDays, id: \.self) { day in
                     chip(Self.dayLabel(day, calendar: store.browseCalendar, now: store.clockNow), systemImage: nil,
                          selected: store.browseCalendar.isDate(day, inSameDayAs: store.selectedDay)) {
+                        choseDay = true
                         store.selectDay(day)
                     }
                     .focused($focus, equals: .day(day))
@@ -175,6 +197,7 @@ struct TVSportsHubView: View {
             }
             .padding(.vertical, 6)
         }
+        .scrollClipDisabled()
         .focusSection()
     }
 
@@ -213,69 +236,30 @@ struct TVSportsHubView: View {
         .focusSection()
     }
 
-    // MARK: Games
-
+    /// What stands in for the day's games. Focus stays on the day chips above it.
     @ViewBuilder
-    private var content: some View {
-        let list = games
-        if list.isEmpty {
-            emptyState
-        } else {
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 34) {
-                    ForEach(list) { game in
-                        TVSportsEventCard(
-                            game: game,
-                            isPlaying: service.sportsPlayback.isPlaying(game.id),
-                            select: { activate(game) },
-                            openDetails: { openDetails(game) }
-                        )
-                        .focused($focus, equals: .game(game.id))
-                    }
-                }
-            }
-            .tvEdgeToEdgeScroll(horizontalBleed: TVScreenLayout.pageHorizontalInset)
-            .focusSection()
-            .onChange(of: focus) { _, newFocus in
-                if case .game(let id) = newFocus { focusMemory.remember(id) }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        VStack(spacing: 14) {
-            Spacer()
+    private func dayNotice(hasFeatured: Bool) -> some View {
+        HStack(spacing: 18) {
             if store.isLoadingSelectedDay || store.phase == .loading {
                 ProgressView()
-                Text("Loading events…")
+                Text("Loading events")
+            } else if let notice = store.refreshNotice {
+                Text(notice.title)
             } else {
-                Image(systemName: "sportscourt")
-                    .font(.system(size: 54))
-                Text(emptyMessage)
-                    .multilineTextAlignment(.center)
+                Text(hasFeatured ? "Nothing else is scheduled for this day." : "No events on this day. Choose another day.")
             }
-            Spacer()
         }
-        .font(.system(size: 26, weight: .semibold))
-        .foregroundStyle(Color.siloSecondaryText)
-        .frame(maxWidth: .infinity)
-    }
-
-    private var emptyMessage: String {
-        switch mode {
-        case .live: "No live events right now."
-        case .upcoming: "No upcoming events for this day."
-        case .recent: "No results for this day."
-        }
+        .font(.siloBody)
+        .foregroundStyle(KyroTheme.textSecondary)
+        .padding(.vertical, 24)
     }
 
     // MARK: Actions
 
-    private func select(mode newMode: TVSportsMode) {
-        guard newMode != mode else { return }
-        mode = newMode
-        store.selectDay(TVSportsFeed.defaultDay(now: store.clockNow, calendar: store.browseCalendar))
+    private func skipEmptyDay() {
+        guard !choseDay, page.featured == nil, store.lastRefreshError == nil, !store.isLoadingSelectedDay, store.phase != .loading,
+              let next = TVSportsFeed.nextDay(after: store.selectedDay, browseDays: store.browseDays) else { return }
+        store.selectDay(next)
     }
 
     /// A live event starts one-tap playback; every other event opens its details. A second select
@@ -305,9 +289,9 @@ struct TVSportsHubView: View {
         TVFocusDiagnostics.record("scheduled", "Sports", "restoreAfterYield")
         Task { @MainActor in
             await Task.yield()
-            if let id = focusMemory.restoreTarget(visible: games.map(\.id)) {
+            if let id = focusMemory.restoreTarget(visible: page.games.map(\.id)) {
                 TVFocusDiagnostics.value("request", "Sports", "restoreAfterYieldExecuted", Focus.game(id))
-                focus = .game(id)
+                focus = id == page.featured?.id ? .details : .game(id)
             }
         }
     }
@@ -317,8 +301,8 @@ struct TVSportsHubView: View {
         Task { @MainActor in
             await Task.yield()
             guard !isTopMenuFocused else { return }
-            TVFocusDiagnostics.value("request", "Sports", "entryAfterYield", Focus.mode(mode))
-            focus = .mode(mode)
+            TVFocusDiagnostics.value("request", "Sports", "entryAfterYield", entryFocus)
+            focus = entryFocus
         }
     }
 
@@ -339,10 +323,10 @@ struct TVSportsHubView: View {
     }
 }
 
-/// Sports feed grid geometry (Build 99).
+/// Sports feed grid geometry: four cards across a television.
 enum TVSportsLayout {
-    static let minimumCardWidth: CGFloat = 440
-    static let columnSpacing: CGFloat = 34
+    static let minimumCardWidth: CGFloat = 380
+    static let columnSpacing: CGFloat = 32
 
     static func columnCount(width: CGFloat) -> Int {
         TVScreenLayout.adaptiveColumnCount(width: width, minimum: minimumCardWidth, spacing: columnSpacing)

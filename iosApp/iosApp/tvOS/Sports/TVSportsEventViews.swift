@@ -26,13 +26,15 @@ struct TVSportsTeamLogo: View {
     var size: CGFloat = 64
 
     var body: some View {
-        LazyImage(url: team.logoURL ?? team.flagURL) { state in
+        LazyImage(url: team.darkLogoURL ?? team.logoURL ?? team.flagURL) { state in
             if let image = state.image {
                 image.resizable().scaledToFit()
             } else {
                 Text(team.abbreviation.prefix(3))
-                    .font(.system(size: size * 0.32, weight: .heavy))
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .font(.system(size: max(size * 0.34, 17), weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: size, height: size)
+                    .background(TVTeamColor.solid(team), in: RoundedRectangle(cornerRadius: size * 0.2))
             }
         }
         .frame(width: size, height: size)
@@ -50,77 +52,55 @@ struct TVSportsEventCard: View {
 
     var body: some View {
         Button(action: select) {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    statusBadge
-                    Spacer()
-                    if let label = leagueLabel {
-                        Text(label)
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Color.siloSecondaryText)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 14) {
+                status
                 teamRow(game.away)
                 teamRow(game.home)
-                if let broadcast = game.broadcast, !broadcast.isEmpty {
-                    Label(broadcast, systemImage: "tv")
-                        .font(.system(size: 18))
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .lineLimit(1)
-                }
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Color.siloSurfaceVariant, in: RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 if isPlaying { TVKyroPlayingBadge().padding(14) }
             }
         }
-        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: 22))
+        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cornerRadius))
         .contextMenu { Button("Event Details", systemImage: "info.circle", action: openDetails) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
     }
 
-    private var leagueLabel: String? {
-        if let tournament = game.tournament, !tournament.isEmpty { return tournament }
-        return game.league.shortName
+    private var status: some View {
+        HStack(spacing: 10) {
+            if game.status.isLive { Circle().fill(KyroTheme.live).frame(width: 13, height: 13) }
+            Text(statusText)
+                .font(.system(size: 25, weight: game.status.isLive ? .semibold : .regular))
+                .foregroundStyle(game.status.isLive ? Color.siloOnSurface : KyroTheme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
     }
 
-    @ViewBuilder
-    private var statusBadge: some View {
-        if game.status.isLive {
-            HStack(spacing: 8) {
-                Text("LIVE")
-                    .font(.system(size: 16, weight: .black))
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(KyroTheme.live, in: Capsule())
-                Text(TVSportsFormat.statusText(game))
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Color.siloOnSurface)
-            }
-        } else {
-            Text(TVSportsFormat.statusText(game))
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(game.status.isFinal ? Color.siloSecondaryText : Color.siloOnSurface)
+    private var statusText: String {
+        guard !game.status.isLive, let broadcast = game.broadcast, !broadcast.isEmpty else {
+            return TVSportsFormat.statusText(game)
         }
+        return "\(TVSportsFormat.statusText(game)) · \(broadcast)"
     }
 
     private func teamRow(_ side: KyroGameTeam) -> some View {
         HStack(spacing: 16) {
-            TVSportsTeamLogo(team: side.team, size: 56)
+            TVSportsTeamLogo(team: side.team, size: 50)
             Text(side.team.shortName)
-                .font(.system(size: 28, weight: side.isWinner == true ? .heavy : .semibold))
-                .foregroundStyle(Color.siloOnSurface)
+                .font(.system(size: 29, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            Spacer()
+            Spacer(minLength: 8)
             if game.hasScore, let score = side.score {
-                Text("\(score)")
-                    .font(.system(size: 34, weight: .heavy).monospacedDigit())
-                    .foregroundStyle(Color.siloOnSurface)
+                Text("\(score)").font(.system(size: 34, weight: .bold).monospacedDigit())
             }
         }
+        .foregroundStyle(game.status.isFinal && side.isWinner == false ? KyroTheme.textSecondary : Color.siloOnSurface)
     }
 
     private var accessibilityText: String {
@@ -156,6 +136,7 @@ struct TVSportsEventDetailView: View {
     @State private var isSearchingStreams = false
     @State private var playerTeamIndex = 0
     @FocusState private var focusedTab: TVSportsDetailTab?
+    @FocusState private var watchFocused: Bool
 
     private var loaded: KyroSportsEventDetails? {
         details.details?.gameID == game.id ? details.details : nil
@@ -163,7 +144,7 @@ struct TVSportsEventDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: TVScreenLayout.sectionSpacing) {
-            matchupHeader
+            matchupHeader.padding(.horizontal, -TVScreenLayout.pageHorizontalInset)
             tabRow
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -187,44 +168,38 @@ struct TVSportsEventDetailView: View {
         // and stops when this screen leaves.
         .task(id: game.id) { await details.keepCurrent(for: game) }
         .task(id: game.id) { await findStreams() }
-        .task { focusedTab = tab }
+        .task {
+            if KyroSportsPlaybackEligibility.isInProgress(game) { watchFocused = true } else { focusedTab = tab }
+        }
     }
+
+    private var bestMatch: KyroSportsStreamMatch? { streamResult?.matches.first }
 
     private var matchupHeader: some View {
-        HStack(spacing: 36) {
-            side(game.away)
-            VStack(spacing: 8) {
-                if game.hasScore {
-                    Text("\(game.away.score ?? 0) – \(game.home.score ?? 0)")
-                        .font(.system(size: 64, weight: .heavy).monospacedDigit())
-                }
-                HStack(spacing: 10) {
-                    if game.status.isLive {
-                        Text("LIVE").font(.system(size: 18, weight: .black))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(KyroTheme.live, in: Capsule())
+        TVSportsScoreboard(game: game) {
+            if KyroSportsPlaybackEligibility.isInProgress(game) {
+                // Present from the first frame, so it can hold focus while channels are matched.
+                Button {
+                    if let match = bestMatch, let streamResult {
+                        service.playSportsStream(match, for: game, result: streamResult)
+                    } else {
+                        service.playSportsEvent(game)
                     }
-                    Text(TVSportsFormat.statusText(game)).font(.system(size: 24, weight: .semibold))
+                } label: {
+                    Label(bestMatch.map { "Watch on \($0.channel.name)" } ?? "Watch Live", systemImage: "play.fill")
+                }
+                .buttonStyle(TVKyroActionStyle(isPrimary: true))
+                .focused($watchFocused)
+                if let count = streamResult?.matches.count, count > 1 {
+                    Button("\(count - 1) other \(count == 2 ? "channel" : "channels")") {
+                        tab = .streams
+                        focusedTab = .streams
+                    }
+                    .buttonStyle(TVKyroActionStyle())
                 }
             }
-            .foregroundStyle(Color.siloOnSurface)
-            .frame(maxWidth: .infinity)
-            side(game.home)
         }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func side(_ team: KyroGameTeam) -> some View {
-        HStack(spacing: 18) {
-            TVSportsTeamLogo(team: team.team, size: 96)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(team.team.fullName).font(.system(size: 32, weight: .bold)).lineLimit(2)
-                if let record = team.displayRecord {
-                    Text(record).font(.system(size: 22)).foregroundStyle(Color.siloSecondaryText)
-                }
-            }
-            .foregroundStyle(Color.siloOnSurface)
-        }
+        .focusSection()
     }
 
     private var tabRow: some View {
@@ -235,9 +210,6 @@ struct TVSportsEventDetailView: View {
                     .focused($focusedTab, equals: option)
                     .accessibilityAddTraits(tab == option ? .isSelected : [])
             }
-            Spacer()
-            Button(action: close) { Label("Back", systemImage: "chevron.left") }
-                .buttonStyle(TVKyroChipStyle())
         }
         .focusSection()
     }
@@ -297,18 +269,32 @@ struct TVSportsEventDetailView: View {
             ForEach(teams[index].groups) { group in
                 Text(group.name).font(.system(size: 28, weight: .bold)).foregroundStyle(KyroTheme.accentInk)
                     .padding(.top, 12)
-                ForEach(group.athletes.prefix(15)) { athlete in
-                    HStack {
-                        Text(athlete.displayName).frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
-                        Text(athlete.values.prefix(6).joined(separator: "   "))
-                            .foregroundStyle(Color.siloSecondaryText)
+                ForEach(group.tables(maximumColumns: 12)) { table in
+                    statColumns(name: "Player", values: table.labels)
+                        .foregroundStyle(Color.siloSecondaryText)
+                        .accessibilityHidden(true)
+                    ForEach(table.rows) { athlete in
+                        statColumns(name: athlete.name, values: athlete.values)
+                            .foregroundStyle(Color.siloOnSurface)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(([athlete.name] + zip(table.labels, athlete.values).map { "\($0) \($1)" })
+                                .joined(separator: ", "))
+                            .tvReadableRowFocus()
                     }
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(Color.siloOnSurface)
-                    .tvReadableRowFocus()
                 }
             }
         }
+    }
+
+    private func statColumns(name: String, values: [String]) -> some View {
+        HStack(spacing: 8) {
+            Text(name).frame(width: 330, alignment: .leading).lineLimit(1)
+            ForEach(Array(values.enumerated()), id: \.offset) { _, value in
+                Text(value).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .font(.system(size: 23, weight: .medium))
     }
 
     @ViewBuilder
@@ -320,7 +306,7 @@ struct TVSportsEventDetailView: View {
             ForEach(items.prefix(20)) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.headline).font(.system(size: 26, weight: .semibold)).lineLimit(3)
-                    Text(item.source).font(.system(size: 19)).foregroundStyle(Color.siloSecondaryText)
+                    Text(item.source).font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
                 }
                 .foregroundStyle(Color.siloOnSurface)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -336,7 +322,7 @@ struct TVSportsEventDetailView: View {
             if let broadcast = game.broadcast, !broadcast.isEmpty { row("Broadcast", broadcast) }
         } else if isSearchingStreams {
             HStack(spacing: 14) { ProgressView(); Text("Searching your Live TV channels…") }
-                .font(.system(size: 24)).foregroundStyle(Color.siloSecondaryText)
+                .font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText)
         } else if let result = streamResult, !result.matches.isEmpty {
             ForEach(result.matches) { match in
                 Button {
@@ -346,7 +332,7 @@ struct TVSportsEventDetailView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(match.channel.name).font(.system(size: 26, weight: .semibold))
                             if let reason = match.reasons.first {
-                                Text(reason).font(.system(size: 19)).foregroundStyle(Color.siloSecondaryText)
+                                Text(reason).font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
                             }
                         }
                         Spacer()
@@ -370,22 +356,24 @@ struct TVSportsEventDetailView: View {
         switch details.phase {
         case .loading, .idle:
             HStack(spacing: 14) { ProgressView(); Text("Loading event details…") }
-                .font(.system(size: 24)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
+                .font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
         case .failed(let error):
-            Text(error.userMessage).font(.system(size: 24)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
+            if tab != .overview {
+                Text(error.userMessage).font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
+            }
         case .loaded:
             if loaded?.hasStatistics == false, tab != .overview, tab != .news {
                 Text("Statistics are not published for this event yet.")
-                    .font(.system(size: 24)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
+                    .font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
             } else if tab == .news, (loaded?.news ?? []).isEmpty {
-                Text("No news for this event.").font(.system(size: 24)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
+                Text("No news for this event.").font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText).tvReadableRowFocus()
             }
         }
     }
 
     private func row(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 24) {
-            Text(label).font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.siloSecondaryText)
+            Text(label).font(.system(size: 25, weight: .semibold)).foregroundStyle(Color.siloSecondaryText)
                 .frame(width: 200, alignment: .leading)
             Text(value).font(.system(size: 26, weight: .medium)).foregroundStyle(Color.siloOnSurface)
             Spacer()

@@ -6,56 +6,37 @@ import Foundation
 // provider fallback, caching, stream matching and playback stay in the shared
 // `KyroSportsHubStore`, `KyroSportsStreamMatcher` and `KyroSportsPlaybackCoordinator`.
 
-/// The three feeds of the TV Sports Hub.
-enum TVSportsMode: String, CaseIterable, Identifiable, Sendable {
-    case live
-    case upcoming
-    case recent
+/// What the Sports landing page shows: one featured event, everything else that is live, then the
+/// chosen day's schedule. An event appears once.
+struct TVSportsPage: Equatable {
+    let featured: KyroSportsGame?
+    let live: [KyroSportsGame]
+    let day: [KyroSportsGame]
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .live: "Live"
-        case .upcoming: "Upcoming"
-        case .recent: "Recent"
-        }
+    /// The featured event is live whenever anything is. Otherwise it is the day's next event, then
+    /// its latest result, so the page never opens on an empty hero while the day has events.
+    static func make(live: [KyroSportsGame], schedule: [KyroSportsGame]) -> TVSportsPage {
+        let liveIDs = Set(live.map(\.id))
+        let rest = schedule.filter { !liveIDs.contains($0.id) }
+        let upcoming = rest.filter { $0.status.isScheduled }
+        let other = rest.filter { !$0.status.isScheduled }
+        let featured = live.first ?? upcoming.first ?? other.first
+        return TVSportsPage(featured: featured,
+                            live: live.filter { $0.id != featured?.id },
+                            day: (upcoming + other).filter { $0.id != featured?.id })
     }
 
-    /// Live is not tied to a day; the other two browse days.
-    var usesDayStrip: Bool { self != .live }
+    var games: [KyroSportsGame] { (featured.map { [$0] } ?? []) + live + day }
 }
 
 enum TVSportsFeed {
-    /// Games for a feed. `live` comes from the store's cross-day live list; the rest are
-    /// filtered from the selected day's schedule, in the store's order.
-    static func games(mode: TVSportsMode, live: [KyroSportsGame], schedule: [KyroSportsGame]) -> [KyroSportsGame] {
-        switch mode {
-        case .live:
-            return live
-        case .upcoming:
-            return schedule.filter { $0.status.isScheduled || $0.status == .postponed || $0.status == .suspended }
-        case .recent:
-            return schedule.filter { $0.status.isFinal }
-        }
-    }
-
-    /// Days offered by the strip. Upcoming looks forward from today, Recent looks back,
-    /// newest first. Live has no strip.
-    static func days(mode: TVSportsMode, browseDays: [Date], now: Date, calendar: Calendar) -> [Date] {
-        let today = calendar.startOfDay(for: now)
-        switch mode {
-        case .live:
-            return []
-        case .upcoming:
-            return browseDays.filter { $0 >= today }.sorted()
-        case .recent:
-            return browseDays.filter { $0 <= today }.sorted(by: >)
-        }
-    }
-
     /// The day a feed opens on.
     static func defaultDay(now: Date, calendar: Calendar) -> Date { calendar.startOfDay(for: now) }
+
+    /// The next browsable day after `day`, used to skip days without events on entry.
+    static func nextDay(after day: Date, browseDays: [Date]) -> Date? {
+        browseDays.sorted().first { $0 > day }
+    }
 
     /// A live event starts playback on select. Everything else opens its details.
     static func selectionAction(for game: KyroSportsGame) -> SelectionAction {
