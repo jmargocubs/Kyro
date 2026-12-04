@@ -43,10 +43,15 @@ struct ErrorView: View {
                 }
                 ForEach(Array(secondaryActions.enumerated()), id: \.offset) { _, action in
                     Button(action.title, action: action.run)
+                        #if os(tvOS)
+                        .buttonStyle(TVKyroChipStyle())
+                        .padding(.top, 14)
+                        #else
                         .buttonStyle(.plain)
                         .foregroundColor(.siloSecondaryText)
                         .font(.siloBody)
                         .padding(.top, 4)
+                        #endif
                 }
             }
             .padding(.top, SiloTheme.smallPadding)
@@ -58,8 +63,7 @@ struct ErrorView: View {
     private func primaryButton(_ action: Action) -> some View {
         #if os(tvOS)
         Button(action.title, action: action.run)
-            .siloPrimaryButton()
-            .frame(width: 200)
+            .buttonStyle(TVKyroActionStyle(isPrimary: true))
             .modifier(TVErrorActionFocus(request: tvFocusRequest, isTopMenuFocused: tvIsTopMenuFocused))
         #else
         Button(action.title, action: action.run)

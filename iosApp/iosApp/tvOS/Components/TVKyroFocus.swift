@@ -50,19 +50,22 @@ struct TVReadableRowFocus: ViewModifier {
     }
 }
 
-/// Kyro's Siri Remote focus treatment for Live TV, the guide, Sports and provider screens.
+/// Kyro X's Siri Remote focus treatment, shared by every page.
 ///
-/// Focus is shown by shape and size as well as color: a thick bright-cyan ring with a dark inner
-/// keyline (readable on light artwork and dark surfaces alike), a small lift and a shadow.
-/// Selected items use a filled background and a checkmark; the playing item uses a labelled
-/// badge. The three states never share a cue, so they stay distinguishable without color.
+/// Focus is always white: cards get a ring held off the artwork by a small gap, plus a lift and a
+/// shadow; buttons and chips turn solid white with dark text. Selected items use a quiet fill and
+/// an outline; the playing item has a labelled badge. Red never marks focus, so the three states
+/// stay distinguishable without color.
 enum TVKyroFocus {
-    /// Bright cyan, about 12:1 against Kyro's black page.
-    static let ring = Color(hex: "#22E5FF")
-    static let ringWidth: CGFloat = 4
+    static let ring = Color.white
+    static let ringWidth: CGFloat = 5
+    /// Space between the artwork's edge and the ring.
+    static let ringGap: CGFloat = 4
     static let keyline = Color.black.opacity(0.85)
     static let keylineWidth: CGFloat = 2
-    static let selectedFill = KyroTheme.accent.opacity(0.42)
+    static let selectedFill = KyroTheme.selectedFill
+    /// Text and icons on a focused (white) control.
+    static let focusedInk = Color(hex: "#0B0B0E")
     static let duration: Double = 0.12
 
     enum Role: Equatable {
@@ -81,18 +84,25 @@ enum TVKyroFocus {
 }
 
 /// The ring itself, drawn on top of the content so it is never clipped by the content's own shape.
-private struct TVKyroFocusRing: View {
+/// `isInset` keeps it inside the bounds for cells that touch their neighbours (the TV guide).
+struct TVKyroFocusRing: View {
     let cornerRadius: CGFloat
     let isFocused: Bool
+    var isInset = false
+
+    private var outset: CGFloat { isInset ? 0 : TVKyroFocus.ringWidth + TVKyroFocus.ringGap }
 
     var body: some View {
         if isFocused {
             ZStack {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius + outset, style: .continuous)
                     .strokeBorder(TVKyroFocus.ring, lineWidth: TVKyroFocus.ringWidth)
-                RoundedRectangle(cornerRadius: max(cornerRadius - TVKyroFocus.ringWidth, 0), style: .continuous)
-                    .strokeBorder(TVKyroFocus.keyline, lineWidth: TVKyroFocus.keylineWidth)
-                    .padding(TVKyroFocus.ringWidth)
+                    .padding(-outset)
+                if isInset {
+                    RoundedRectangle(cornerRadius: max(cornerRadius - TVKyroFocus.ringWidth, 0), style: .continuous)
+                        .strokeBorder(TVKyroFocus.keyline, lineWidth: TVKyroFocus.keylineWidth)
+                        .padding(TVKyroFocus.ringWidth)
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -103,20 +113,22 @@ private struct TVKyroFocusRing: View {
 /// Cards, program cells, channel rows and list rows. The label supplies its own background.
 struct TVKyroCardFocusStyle: ButtonStyle {
     var cornerRadius: CGFloat = 16
+    var ringIsInset = false
 
     func makeBody(configuration: Configuration) -> some View {
-        StyledBody(configuration: configuration, cornerRadius: cornerRadius)
+        StyledBody(configuration: configuration, cornerRadius: cornerRadius, ringIsInset: ringIsInset)
     }
 
     private struct StyledBody: View {
         let configuration: ButtonStyleConfiguration
         let cornerRadius: CGFloat
+        let ringIsInset: Bool
         @Environment(\.isFocused) private var isFocused
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             configuration.label
-                .overlay { TVKyroFocusRing(cornerRadius: cornerRadius, isFocused: isFocused) }
+                .overlay { TVKyroFocusRing(cornerRadius: cornerRadius, isFocused: isFocused, isInset: ringIsInset) }
                 .scaleEffect(TVKyroFocus.scale(for: .card, focused: isFocused, reduceMotion: reduceMotion)
                              * (configuration.isPressed ? 0.98 : 1))
                 .shadow(color: .black.opacity(isFocused ? 0.55 : 0.25), radius: isFocused ? 18 : 6, y: isFocused ? 8 : 3)
@@ -128,12 +140,12 @@ struct TVKyroCardFocusStyle: ButtonStyle {
 }
 
 /// Filters, sections, tabs and toolbar-style buttons: a capsule with text and an optional icon.
-/// `isSelected` fills it and prefixes a checkmark, so a selected chip reads differently from a
-/// focused one even in grayscale.
+/// Focus turns it solid white. `isSelected` keeps a quiet fill and an outline, so a selected chip
+/// reads differently from a focused one even in grayscale.
 struct TVKyroChipStyle: ButtonStyle {
     var isSelected = false
     var isDestructive = false
-    var fontSize: CGFloat = 24
+    var fontSize: CGFloat = 25
     var minHeight: CGFloat = 58
     var horizontalPadding: CGFloat = 24
     /// False for a chip that is disabled only to keep it out of the focus graph (Live TV's control
@@ -159,22 +171,15 @@ struct TVKyroChipStyle: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
-            HStack(spacing: 10) {
-                if isSelected {
-                    Image(systemName: "checkmark").font(.system(size: 20, weight: .heavy))
-                }
-                configuration.label
-            }
-            .font(.system(size: fontSize, weight: isSelected || isFocused ? .bold : .medium))
+            configuration.label
+            .font(.system(size: fontSize, weight: .semibold))
             .foregroundStyle(foreground)
             .padding(.horizontal, horizontalPadding)
             .frame(minHeight: minHeight)
             .background(background, in: Capsule())
             .overlay {
-                if isFocused {
-                    Capsule().strokeBorder(TVKyroFocus.ring, lineWidth: TVKyroFocus.ringWidth)
-                    Capsule().strokeBorder(TVKyroFocus.keyline, lineWidth: TVKyroFocus.keylineWidth)
-                        .padding(TVKyroFocus.ringWidth)
+                if isSelected, !isFocused {
+                    Capsule().strokeBorder(KyroTheme.selectedBorder, lineWidth: 2)
                 }
             }
             .opacity(isEnabled || !dimsWhenDisabled ? 1 : 0.45)
@@ -187,13 +192,49 @@ struct TVKyroChipStyle: ButtonStyle {
         }
 
         private var foreground: Color {
-            if isDestructive { return isFocused ? .white : KyroTheme.live }
-            return .white
+            if isFocused { return isDestructive ? .white : TVKyroFocus.focusedInk }
+            if isDestructive { return KyroTheme.accentInk }
+            return isSelected ? .white : KyroTheme.textSecondary
         }
 
         private var background: Color {
-            if isFocused { return isSelected ? KyroTheme.accent : Color.white.opacity(0.22) }
+            if isFocused { return isDestructive ? KyroTheme.accent : .white }
             return isSelected ? TVKyroFocus.selectedFill : Color.white.opacity(0.08)
+        }
+    }
+}
+
+/// The large action buttons on heroes and details pages. Focus turns every one of them solid
+/// white, so the primary action is marked by its position and its brighter resting fill.
+struct TVKyroActionStyle: ButtonStyle {
+    var isPrimary = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledBody(configuration: configuration, isPrimary: isPrimary)
+    }
+
+    private struct StyledBody: View {
+        let configuration: ButtonStyleConfiguration
+        let isPrimary: Bool
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 29, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(isFocused ? TVKyroFocus.focusedInk : .white)
+                .padding(.horizontal, 36)
+                .frame(minHeight: 74)
+                .background(isFocused ? Color.white : Color.white.opacity(isPrimary ? 0.28 : 0.15),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .scaleEffect(TVKyroFocus.scale(for: .chip, focused: isFocused, reduceMotion: reduceMotion)
+                             * (configuration.isPressed ? 0.97 : 1))
+                .shadow(color: .black.opacity(isFocused ? 0.5 : 0), radius: 16, y: 8)
+                .zIndex(isFocused ? 1 : 0)
+                .focusEffectDisabled()
+                .tvDisabledAppearance()
+                .animation(.easeOut(duration: TVKyroFocus.duration), value: isFocused)
         }
     }
 }
@@ -203,7 +244,7 @@ struct TVKyroChipStyle: ButtonStyle {
 struct TVKyroPlayingBadge: View {
     var body: some View {
         Label("PLAYING", systemImage: "play.fill")
-            .font(.system(size: 15, weight: .black))
+            .font(.system(size: 23, weight: .bold))
             .foregroundStyle(.black)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)

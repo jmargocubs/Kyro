@@ -346,19 +346,12 @@ struct EpisodeThumbCard: View {
         let button = Button(action: action) {
             thumbnail
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cornerRadius))
         .applyEpisodeFocus(
             focusedItemId,
             itemId: item.contentId,
             standaloneBinding: $standaloneFocused
         )
-        .scaleEffect(isFocused && !reduceMotion ? 1.025 : 1)
-        .shadow(
-            color: .black.opacity(isFocused ? 0.5 : 0.2),
-            radius: isFocused ? 20 : 8,
-            y: isFocused ? 10 : 4
-        )
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
         .applyEpisodePlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)

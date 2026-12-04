@@ -9,7 +9,11 @@ struct EmptyStateView: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: icon)
+                #if os(tvOS)
+                .font(.system(size: 72))
+                #else
                 .font(.system(size: 44))
+                #endif
                 .foregroundColor(.siloOnSurface.opacity(0.3))
 
             Text(title)

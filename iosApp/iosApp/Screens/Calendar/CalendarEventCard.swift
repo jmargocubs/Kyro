@@ -304,7 +304,7 @@ private struct FocusableCalendarCard<Content: View>: View {
             Button(action: action) {
                 content()
             }
-            .buttonStyle(.card)
+            .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cornerRadius))
             .focused($isFocused)
             .applyShelfFocus(focusedItemId, itemId: event.contentId)
             .accessibilityElement(children: .ignore)

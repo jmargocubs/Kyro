@@ -1,14 +1,14 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Kyro's television brand treatment. It reuses the approved metallic
+/// Kyro's television brand treatment. It reuses the approved Kyro X
 /// wordmark, but composes it against a restrained 16:9 halo instead of
 /// stretching the portrait iPhone splash artwork onto a television.
 struct TVKyroWordmarkView: View {
     var width: CGFloat
 
     var body: some View {
-        Image("KyroTVWordmark")
+        Image("KyroXWordmark")
             .resizable()
             .interpolation(.high)
             .scaledToFit()
@@ -26,14 +26,14 @@ struct TVKyroAmbientBackdrop: View {
             KyroTheme.background
 
             RadialGradient(
-                colors: [KyroTheme.depth.opacity(0.48), .clear],
+                colors: [Color(hex: "#1E1E26").opacity(0.9), .clear],
                 center: UnitPoint(x: 0.18, y: 0.08),
                 startRadius: 0,
                 endRadius: 820
             )
 
             RadialGradient(
-                colors: [KyroTheme.live.opacity(0.09), KyroTheme.highlight.opacity(0.04), .clear],
+                colors: [KyroTheme.accent.opacity(0.10), .clear],
                 center: UnitPoint(x: 0.92, y: 0.94),
                 startRadius: 0,
                 endRadius: 700
@@ -59,7 +59,7 @@ struct TVKyroStartupSplashView: View {
             TVKyroAmbientBackdrop()
 
             EllipticalGradient(
-                colors: [KyroTheme.accentInk.opacity(0.22), KyroTheme.depth.opacity(0.12), .clear],
+                colors: [KyroTheme.accent.opacity(0.20), KyroTheme.depth.opacity(0.12), .clear],
                 center: .center,
                 endRadiusFraction: 0.48
             )

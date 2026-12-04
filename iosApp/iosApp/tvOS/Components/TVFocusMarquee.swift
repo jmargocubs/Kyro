@@ -1291,8 +1291,7 @@ struct TVFocusMarquee: View {
 // MARK: - Content block
 
 /// One marquee frame: title (text first; cached logo art may swap in),
-/// identity line, synopsis, enrichment, request status, then technical
-/// badges. The parent keys identity on the content id, so each selection
+/// identity line, synopsis, request status, then technical badges. The parent keys identity on the content id, so each selection
 /// owns its logo task.
 private struct TVMarqueeBlock: View {
     let content: TVMarqueeContent
@@ -1344,13 +1343,11 @@ private struct TVMarqueeBlock: View {
                 Text(synopsis)
                     .font(.system(size: SiloTheme.Skyline.marqueeSynopsisSize, weight: .regular))
                     .lineSpacing(6)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .foregroundStyle(Color.white.opacity(0.88))
                     .lineLimit(synopsisLineLimit)
                     .frame(maxWidth: SiloTheme.Skyline.marqueeSynopsisMaxWidth, alignment: .leading)
                     .opacity(content.translationStatus == .translating ? 0.5 : 1)
             }
-
-            detailLine
 
             requestStatusLine
 
@@ -1369,7 +1366,7 @@ private struct TVMarqueeBlock: View {
                 RequestStatusLabel(
                     progress: progress,
                     text: content.requestStatusText,
-                    font: .system(size: 22, weight: .semibold),
+                    font: .system(size: 23, weight: .semibold),
                     color: .siloOnSurface
                 )
                 .fixedSize()
@@ -1393,41 +1390,6 @@ private struct TVMarqueeBlock: View {
         return (titleWrapsTwoLines || shownLogo != nil) ? min(cap, 2) : cap
     }
 
-    /// Air date + top-billed cast (§9 backfill). For any item that can
-    /// enrich (has a contentId) an invisible one-line sizer always holds the
-    /// row's height, and the real line appears in an overlay on top of it.
-    /// Because the overlay never contributes to layout, the bottom-anchored
-    /// block can't reflow when the async detail lands — the text above stays
-    /// put. Previews without a content id never enrich, so they reserve nothing.
-    @ViewBuilder
-    private var detailLine: some View {
-        if content.contentId != nil {
-            Text(verbatim: "Ag")
-                .font(.system(size: scale.metaSize, weight: .medium))
-                .lineLimit(1)
-                .opacity(0)
-                .frame(maxWidth: SiloTheme.Skyline.marqueeSynopsisMaxWidth, alignment: .leading)
-                .overlay(alignment: .leading) {
-                    // The translation status leads the line rather than adding
-                    // one, so the bottom-anchored block keeps its height.
-                    HStack(spacing: 18) {
-                        if let status = content.translationStatus {
-                            DescriptionTranslationStatusLabel(status: status, fontSize: scale.metaSize * 0.85)
-                                .fixedSize()
-                        }
-                        if let line = enrichment?.detailLine, !line.isEmpty {
-                            Text(line)
-                                .font(.system(size: scale.metaSize, weight: .medium))
-                                .foregroundStyle(Color.siloOnSurface.opacity(0.5))
-                                .lineLimit(1)
-                                .transition(.identity)
-                        }
-                    }
-                    .frame(maxWidth: SiloTheme.Skyline.marqueeSynopsisMaxWidth, alignment: .leading)
-                }
-        }
-    }
-
     @ViewBuilder
     private var titleSlot: some View {
         if let logoImage = shownLogo {
@@ -1443,7 +1405,7 @@ private struct TVMarqueeBlock: View {
                 .accessibilityHidden(true)
         } else {
             Text(content.title)
-                .font(.system(size: scale.titleSize, weight: .heavy).leading(.tight))
+                .font(.system(size: scale.titleSize, weight: .bold).leading(.tight))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
@@ -1470,7 +1432,7 @@ private struct TVMarqueeBlock: View {
             }
             // Keep the line's height stable when a rating arrives, while its
             // natural width leaves only the stack spacing before the text.
-            .frame(height: 27, alignment: .leading)
+            .frame(height: 34, alignment: .leading)
             .frame(
                 maxWidth: SiloTheme.Skyline.marqueeSynopsisMaxWidth,
                 alignment: .leading
@@ -1523,7 +1485,7 @@ private struct TVMarqueeBlock: View {
         content.contentRatingBadge ?? enrichment?.contentRatingBadge
     }
 
-    /// Technical capabilities sit below the async aired/cast line. Content
+    /// Technical capabilities sit below the synopsis. Content
     /// ratings consistently lead the identity line above, matching Continue
     /// Watching across Home, Movies, and Series.
     /// Every media item reserves the same slot, so saved-file enrichment can
@@ -1532,11 +1494,17 @@ private struct TVMarqueeBlock: View {
     private var badgeLine: some View {
         if content.contentId != nil {
             HStack(spacing: 10) {
+                // The translation status leads the line rather than adding
+                // one, so the bottom-anchored block keeps its height.
+                if let status = content.translationStatus {
+                    DescriptionTranslationStatusLabel(status: status, fontSize: scale.metaSize * 0.85)
+                        .fixedSize()
+                }
                 ForEach(displayedBadges, id: \.self) { badge in
                     badgeChip(badge)
                 }
             }
-            .frame(height: 27, alignment: .leading)
+            .frame(height: 34, alignment: .leading)
         }
     }
 

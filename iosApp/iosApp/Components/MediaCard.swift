@@ -533,7 +533,7 @@ private struct FocusableMediaCard<Content: View>: View {
         let button = Button(action: action) {
             content()
         }
-        .buttonStyle(.card)
+        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cornerRadius))
         .applyCardFocus(
             focusedItemId,
             itemId: itemId,

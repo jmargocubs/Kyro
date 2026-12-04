@@ -31,12 +31,9 @@ struct TVMediaCard: View {
     var aspect: MediaCardAspect = .poster
     var prefersDefaultFocus: Bool = false
     var defaultFocusNamespace: Namespace.ID? = nil
-    /// Focus visual. `.nativeCard` keeps tvOS's `.card` lift + parallax
-    /// (library grids, search). `.ring` matches the white-ring + scale
-    /// treatment of the episode and cast rails so the detail-page
-    /// "Recommended / More Like This" rail reads consistently with its
-    /// neighbours instead of using the subtler native lift.
-    var focusTreatment: FocusTreatment = .nativeCard
+    /// Focus visual. `.ring` is Kyro X's white ring and lift, used everywhere.
+    /// `.nativeCard` keeps tvOS's `.card` lift and parallax.
+    var focusTreatment: FocusTreatment = .ring
     /// Optional external focus hook so a parent rail can make this card a
     /// `.defaultFocus` target on d-pad entry. The focusable element is the
     /// inner Button, so the binding is applied there — a `.focused` on the
@@ -69,6 +66,7 @@ struct TVMediaCard: View {
         switch focusTreatment {
         case .nativeCard: TVCardCaption.cardLiftOverhang
         case .ring: (TVCardFocusButtonStyle().scale - 1) / 2 * cardHeight
+            + TVKyroFocus.ringWidth + TVKyroFocus.ringGap
         }
     }
 
@@ -157,8 +155,7 @@ struct TVMediaCard: View {
                 Button(action: action) {
                     posterImage.tvFocusRing(
                         isFocused: isFocused,
-                        cornerRadius: SiloTheme.cornerRadius,
-                        lineWidth: 4
+                        cornerRadius: SiloTheme.cornerRadius
                     )
                 }
                 .buttonStyle(TVCardFocusButtonStyle(

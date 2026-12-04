@@ -10,28 +10,28 @@ extension Font {
     /// Large screen titles — "Discover", "TV Shows" (48pt bold)
     static let siloTitle = Font.system(size: 48, weight: .bold)
 
-    /// Section headlines — "Continue Watching" (36pt semibold)
-    static let siloHeadline = Font.system(size: 36, weight: .semibold)
+    /// Section headlines — "Continue Watching" (semibold)
+    static let siloHeadline = Font.system(size: 33, weight: .semibold)
 
-    /// Card titles and subheadlines (28pt semibold)
-    static let siloSubheadline = Font.system(size: 28, weight: .semibold)
+    /// Card titles and subheadlines (semibold)
+    static let siloSubheadline = Font.system(size: 29, weight: .semibold)
 
     /// Movie/series names directly beneath artwork. Kept quieter than general
     /// subheadlines so dense eight-across rows remain readable rather than
     /// visually shouting over the posters.
-    static let siloPosterTitle = Font.system(size: 24, weight: .medium)
+    static let siloPosterTitle = Font.system(size: 25, weight: .medium)
 
     /// Year, episode title, and other secondary poster-card metadata.
-    static let siloPosterMetadata = Font.system(size: 20, weight: .regular)
+    static let siloPosterMetadata = Font.system(size: 23, weight: .regular)
 
-    /// Body text — descriptions, synopses (26pt regular)
-    static let siloBody = Font.system(size: 26)
+    /// Body text — descriptions, synopses (regular)
+    static let siloBody = Font.system(size: 29)
 
-    /// Captions and metadata (22pt regular)
-    static let siloCaption = Font.system(size: 22, weight: .regular)
+    /// Captions and metadata (regular)
+    static let siloCaption = Font.system(size: 25, weight: .regular)
 
-    /// Smallest text — badges, episode numbers, tab labels (20pt regular)
-    static let siloSmall = Font.system(size: 20, weight: .regular)
+    /// Smallest text — badges, episode numbers, tab labels (regular)
+    static let siloSmall = Font.system(size: 23, weight: .regular)
 
     /// Numeric displays like PINs (64pt monospaced bold)
     static let siloPIN = Font.system(size: 64, weight: .bold, design: .monospaced)

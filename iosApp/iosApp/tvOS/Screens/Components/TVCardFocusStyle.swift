@@ -64,8 +64,8 @@ enum TVCardCaption {
     /// Visible space kept between a focused poster and its title.
     static let focusedClearance: CGFloat = 8
     /// Unfocused captions dim well back so the focused one stands out.
-    static let unfocusedTitleOpacity: Double = 0.45
-    static let unfocusedSubtitleOpacity: Double = 0.32
+    static let unfocusedTitleOpacity: Double = 0.72
+    static let unfocusedSubtitleOpacity: Double = 0.55
 }
 
 /// With Reduce Motion on, the caption still drops clear of the lifted poster
@@ -89,17 +89,10 @@ private struct TVCardCaptionFocusModifier: ViewModifier {
 extension View {
     func tvFocusRing(
         isFocused: Bool,
-        cornerRadius: CGFloat,
-        lineWidth: CGFloat = 3
+        cornerRadius: CGFloat
     ) -> some View {
-        overlay(
-            RoundedRectangle(cornerRadius: cornerRadius)
-                .stroke(
-                    Color.white.opacity(isFocused ? 0.9 : 0),
-                    lineWidth: isFocused ? lineWidth : 0
-                )
-        )
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+        overlay { TVKyroFocusRing(cornerRadius: cornerRadius, isFocused: isFocused) }
+            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
     }
 
     /// Focused card title: brighter and heavier than its dimmed neighbours.

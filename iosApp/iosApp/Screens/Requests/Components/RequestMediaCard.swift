@@ -88,7 +88,7 @@ struct RequestMediaCard: View {
             Button(action: onTap) {
                 posterImage
             }
-            .buttonStyle(.card)
+            .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cornerRadius))
             .modifier(OptionalCardFocus(binding: focusBinding, id: focusId))
             // The caption lives outside the button (so the .card style
             // lifts only the poster) — without an explicit label VoiceOver

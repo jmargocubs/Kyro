@@ -8,11 +8,11 @@ enum SiloTheme {
 
     #if os(tvOS)
     /// Standard card/poster corner radius (12pt on tvOS, larger so focus rings read well)
-    static let cornerRadius: CGFloat = 12
+    static let cornerRadius: CGFloat = 14
     /// Smaller elements like episode thumbnail corners
     static let smallCornerRadius: CGFloat = 8
     /// Card container radius
-    static let cardCornerRadius: CGFloat = 18
+    static let cardCornerRadius: CGFloat = 16
     #else
     /// Standard card/poster corner radius (8pt)
     static let cornerRadius: CGFloat = 8
@@ -169,15 +169,15 @@ enum SiloTheme {
     /// mockup pixels at 1920×1080, which render 1:1 as points on tvOS.
     enum Skyline {
         /// Root horizontal inset for chrome and content — `safeArea.x`.
-        static let safeAreaX: CGFloat = 88
+        static let safeAreaX: CGFloat = 80
         /// Top bar offset from the screen's top edge — `safeArea.top`.
         static let barTopInset: CGFloat = 56
         /// Top bar row height.
         static let barHeight: CGFloat = 64
         /// Gap between tab capsules in the bar's center cluster.
         static let tabSpacing: CGFloat = 8
-        static let tabLabelSize: CGFloat = 26
-        static let tabPaddingHorizontal: CGFloat = 29
+        static let tabLabelSize: CGFloat = 29
+        static let tabPaddingHorizontal: CGFloat = 24
         static let tabPaddingVertical: CGFloat = 12
         /// Square hit target of the search button and the profile avatar.
         static let barIconSize: CGFloat = 58
@@ -194,7 +194,7 @@ enum SiloTheme {
 
         /// A–Z alphabet rail letter size when expanded (§6.4: "mono 15").
         /// Rendered monospaced; the collapsed edge peek uses a smaller frame.
-        static let alphabetRailLetterSize: CGFloat = 15
+        static let alphabetRailLetterSize: CGFloat = 18
 
         /// Top inset for library-tab content that has no hero of its own
         /// (grids, chip clouds): clears the bar and the pill row.
@@ -204,8 +204,8 @@ enum SiloTheme {
         static let dropdownWidth: CGFloat = 460
         static let dropdownCornerRadius: CGFloat = 22
         static let dropdownPadding: CGFloat = 14
-        static let dropdownRowTextSize: CGFloat = 22
-        static let dropdownHeaderSize: CGFloat = 14
+        static let dropdownRowTextSize: CGFloat = 25
+        static let dropdownHeaderSize: CGFloat = 20
         /// Panel top offset — anchored just under the bar.
         static let dropdownTopInset: CGFloat = 132
 
@@ -225,7 +225,7 @@ enum SiloTheme {
         static let cascadeScrimDuration: Double = 0.15
 
         /// Level-1 library row metrics (§5.3).
-        static let cascadeRowTextSize: CGFloat = 22
+        static let cascadeRowTextSize: CGFloat = 25
         static let cascadeRowPaddingHorizontal: CGFloat = 18
         static let cascadeRowPaddingVertical: CGFloat = 16
         static let cascadeRowCornerRadius: CGFloat = 14
@@ -239,11 +239,11 @@ enum SiloTheme {
         static let flyoutPadding: CGFloat = 10
         /// Gap between the level-1 panel's right edge and the flyout.
         static let flyoutGap: CGFloat = 18
-        static let flyoutRowTextSize: CGFloat = 20
+        static let flyoutRowTextSize: CGFloat = 24
         static let flyoutRowPaddingHorizontal: CGFloat = 16
         static let flyoutRowPaddingVertical: CGFloat = 13
         static let flyoutRowCornerRadius: CGFloat = 12
-        static let flyoutHeaderSize: CGFloat = 13
+        static let flyoutHeaderSize: CGFloat = 20
         static let flyoutOpenDuration: Double = 0.16
         /// Rest debounce before the flyout follows focus to a new library
         /// row (§5.3) — rolling the list never thrashes the flyout.
@@ -269,21 +269,21 @@ enum SiloTheme {
         static let marqueeContentWidth: CGFloat = 880
         static let marqueeTitleSizeHome: CGFloat = 84
         static let marqueeTitleSizeLibrary: CGFloat = 66
-        static let marqueeMetaSizeHome: CGFloat = 20
-        static let marqueeMetaSizeLibrary: CGFloat = 19
-        static let marqueeSynopsisSize: CGFloat = 22
+        static let marqueeMetaSizeHome: CGFloat = 25
+        static let marqueeMetaSizeLibrary: CGFloat = 24
+        static let marqueeSynopsisSize: CGFloat = 27
         /// Synopsis column cap (§4.1) — narrower than the content block.
-        static let marqueeSynopsisMaxWidth: CGFloat = 780
+        static let marqueeSynopsisMaxWidth: CGFloat = 860
         /// Cached server logo art caps in the marquee title slot. With
         /// the row stack owning the lower half of the screen, Home affords
         /// the full §5.4 cap; the library scale stays tighter because the
         /// pill row eats into its band. While a logo is shown the synopsis
         /// drops a line, like a wrapped title.
-        static let marqueeLogoMaxWidth: CGFloat = 880
-        static let marqueeLogoMaxHeightHome: CGFloat = 200
+        static let marqueeLogoMaxWidth: CGFloat = 760
+        static let marqueeLogoMaxHeightHome: CGFloat = 180
         static let marqueeLogoMaxHeightLibrary: CGFloat = 150
         /// Codec/HDR badge chip label size (§4.1).
-        static let marqueeBadgeSize: CGFloat = 15
+        static let marqueeBadgeSize: CGFloat = 20
         /// Focus must rest this long before the backdrop swaps and uncached
         /// detail requests start (§4.2). Foreground text follows focus
         /// immediately; this gate only keeps a roll across a row from

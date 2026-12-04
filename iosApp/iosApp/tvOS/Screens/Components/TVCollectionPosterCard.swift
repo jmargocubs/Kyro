@@ -49,7 +49,7 @@ struct TVCollectionPosterCard: View {
 
     private var posterButton: some View {
         Button(action: action) { poster }
-            .buttonStyle(.card)
+            .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cornerRadius))
             .focused($isFocused)
             .applyDefaultFocusIfNeeded(prefersDefaultFocus, namespace: defaultFocusNamespace)
             .tvFocused(focusBinding, equals: focusContentId)
