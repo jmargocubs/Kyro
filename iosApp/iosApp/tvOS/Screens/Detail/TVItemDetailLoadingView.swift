@@ -9,13 +9,14 @@ import SwiftUI
 struct TVItemDetailLoadingView: View {
     let seed: TVItemDetailRouteSeed?
     var isSeriesRoute = false
+    @AppStorage(TVSeriesLayout.storageKey) private var layout = TVSeriesLayout.adaptive
 
     var body: some View {
         Group {
             if isAudiobook {
                 audiobookLayout
             } else if isSeries {
-                seriesLayout
+                if layout == .split { seriesLayout } else { wideSeriesLayout }
             } else {
                 cinematicLayout
             }
@@ -29,6 +30,26 @@ struct TVItemDetailLoadingView: View {
 
     private var isSeries: Bool {
         isSeriesRoute || seed.map { SiloMediaType.isSeries($0.mediaType) } == true
+    }
+
+    /// The loaded Series page's full-screen artwork, summary and episode row.
+    private var wideSeriesLayout: some View {
+        TVDetailPageSurface(backdropURL: seed?.backdropUrl) {
+            ZStack(alignment: .bottomLeading) {
+                TVSeriesArtwork(url: seed?.backdropUrl, thumbhash: seed?.backdropThumbhash, isSplit: false)
+                VStack(alignment: .leading, spacing: 18) {
+                    loadingTitle.frame(width: 560, alignment: .leading)
+                    loadingMetadata
+                    loadingSynopsis.frame(width: 920, height: 112, alignment: .topLeading).clipped()
+                    loadingActions
+                    TVEpisodeRailPlaceholder(cardWidth: 330, spacing: 28).padding(.top, 110)
+                }
+                .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
+                .padding(.bottom, 80)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .clipped()
+        }
     }
 
     /// The loaded Series page's two halves.

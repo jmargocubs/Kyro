@@ -28,7 +28,7 @@ struct TVDetailPageSurface<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     private static var fallbackTints: HeroBackdropPalette.Tints {
-        .flat(Color(red: 0.04, green: 0.12, blue: 0.14))
+        .flat(Color(white: 0.11))
     }
 
     @State private var sampledTints = Self.fallbackTints

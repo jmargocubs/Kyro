@@ -584,6 +584,8 @@ struct TVSettingsView: View {
                 detailFocus: $detailFocus,
                 changePairedProfile: router.switchProfile
             )
+        case .appearance:
+            TVAppearanceSettingsPane(detailFocus: $detailFocus, presentPicker: presentPicker)
         case .playback:
             TVPlaybackSettingsPane(
                 viewModel: viewModel,
@@ -773,6 +775,7 @@ enum TVSettingsDetailFocus: Hashable {
 
 enum TVSettingsCategory: String, CaseIterable, Identifiable {
     case general
+    case appearance
     case playback
     case subtitles
     case diagnostics
@@ -783,6 +786,7 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: return "General"
+        case .appearance: return "Appearance"
         case .playback: return "Playback"
         case .subtitles: return "Subtitles"
         case .diagnostics: return "Diagnostics"
@@ -793,6 +797,7 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .general: return "gearshape"
+        case .appearance: return "paintbrush"
         case .playback: return "play.rectangle"
         case .subtitles: return "captions.bubble"
         case .diagnostics: return "stethoscope"
@@ -804,6 +809,8 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
         switch self {
         case .general:
             return "App-level options for this Apple TV."
+        case .appearance:
+            return "How pages look on this Apple TV."
         case .playback:
             return "Streaming quality and episode behavior for this Apple TV."
         case .subtitles:
@@ -818,6 +825,7 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
     var railDescription: String {
         switch self {
         case .general: return "App and navigation"
+        case .appearance: return "Page layouts"
         case .playback: return "Quality and episodes"
         case .subtitles: return "Language and appearance"
         case .diagnostics: return "Reports and support"

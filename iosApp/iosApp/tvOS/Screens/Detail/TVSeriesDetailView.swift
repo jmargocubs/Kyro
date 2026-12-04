@@ -2,9 +2,10 @@
 import SwiftUI
 import UIKit
 
-/// Series page: artwork, title and actions on the left; season tabs over a vertical episode list on
-/// the right. The page itself never scrolls, so Left and Right always cross between the two halves.
-/// Resting on an episode makes it the one Play and the track menus act on; Select plays it.
+/// Series page in the layout the viewer chose (`TVSeriesLayout`). The full-screen page has episodes in
+/// a row under the actions, with cast and extras below. The split page has season tabs over a
+/// vertical episode list on the right and never scrolls, so Left and Right always cross between its
+/// halves. Resting on an episode makes it the one Play and the track menus act on; Select plays it.
 struct TVSeriesDetailView: View {
     let detail: ItemDetail
     let isFavorite: Bool
@@ -83,6 +84,16 @@ struct TVSeriesDetailView: View {
     @State private var hasPositionedModeRow = false
     @State private var seasonSelection = SeriesSeasonSelection()
     @State private var shuffleLauncher = ShuffleLauncher()
+    @AppStorage(TVSeriesLayout.storageKey) private var layout = TVSeriesLayout.adaptive
+    /// Adaptive: the episode browser is open beside the artwork.
+    @State private var isExpanded = false
+    /// The episode list takes focus once, when Episodes opens it.
+    @State private var wantsEpisodeFocus = false
+    /// The description follows the episode row while it has focus.
+    @State private var isEpisodeRowFocused = false
+    @State private var isBelowHero = false
+    @FocusState private var episodesButtonFocused: Bool
+    @FocusState private var heroFocused: Bool
     @ObservedObject private var profilePrefsStore = ProfilePrefsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -92,7 +103,9 @@ struct TVSeriesDetailView: View {
         var title: String { self == .cast ? "Cast" : "Extras" }
     }
 
-    private static let leftWidth: CGFloat = 760
+    private static let heroId = "series-hero"
+    private static let railCardWidth: CGFloat = 330
+    private static let railSpacing: CGFloat = 28
     private static let paneLeading: CGFloat = 820
     /// Room for a focused row's ring and lift before the pane is clipped.
     private static let paneRoom: CGFloat = 30
@@ -101,15 +114,12 @@ struct TVSeriesDetailView: View {
     var body: some View {
         TVDetailPageSurface(backdropURL: detail.backdropUrl) {
             ZStack(alignment: .topLeading) {
-                artwork
-                summaryColumn
-                    .frame(width: Self.leftWidth, alignment: .leading)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .defaultFocus($playFocused, true, priority: .userInitiated)
-                    .focusSection()
-                browser
-                    .padding(.leading, Self.paneLeading)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                TVSeriesArtwork(url: detail.backdropUrl, thumbhash: detail.backdropThumbhash, isSplit: isSplit)
+                    .overlay {
+                        Color.black.opacity(isBelowHero && !isSplit ? 0.78 : 0)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: isBelowHero)
+                    }
+                if isSplit { splitPage.transition(.opacity) } else { widePage.transition(.opacity) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .focusScope(detailFocusNamespace)
@@ -144,32 +154,139 @@ struct TVSeriesDetailView: View {
         .shuffleFailureAlert(shuffleLauncher)
     }
 
-    // MARK: - Left: artwork, summary and actions
+    // MARK: - Layouts
 
-    private var artwork: some View {
-        AsyncImageView(
-            url: detail.backdropUrl ?? "",
-            thumbhash: detail.backdropThumbhash,
-            targetSize: TVScreenLayout.referenceScreen,
-            contentMode: .fill
-        )
-        .frame(width: Self.leftWidth, height: TVScreenLayout.referenceScreen.height)
-        .clipped()
-        .mask {
-            LinearGradient(stops: [.init(color: .white, location: 0.8), .init(color: .clear, location: 1)],
-                           startPoint: .leading, endPoint: .trailing)
+    private var isSplit: Bool { layout.showsSplit(isExpanded: isExpanded) }
+
+    private var splitPage: some View {
+        ZStack(alignment: .topLeading) {
+            summaryColumn
+                .frame(width: TVSeriesArtwork.splitWidth, alignment: .leading)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .defaultFocus($playFocused, true, priority: .userInitiated)
+                .focusSection()
+            browser
+                .padding(.leading, Self.paneLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .overlay {
-            LinearGradient(stops: [.init(color: .black.opacity(0.05), location: 0.2),
-                                   .init(color: .black.opacity(0.88), location: 0.72)],
-                           startPoint: .top, endPoint: .bottom)
-                .mask {
-                    LinearGradient(stops: [.init(color: .white, location: 0.75), .init(color: .clear, location: 1)],
-                                   startPoint: .leading, endPoint: .trailing)
-                }
-        }
-        .accessibilityHidden(true)
+        // Nil leaves Back to the navigation stack, so only an opened browser closes first.
+        .onExitCommand(perform: layout == .adaptive ? collapseEpisodes : nil)
     }
+
+    private var widePage: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        summaryColumn
+                            .defaultFocus($playFocused, true, priority: .userInitiated)
+                        episodeStrip
+                    }
+                    .frame(maxWidth: .infinity, minHeight: TVScreenLayout.referenceScreen.height, alignment: .bottomLeading)
+                    .focused($heroFocused)
+                    .id(Self.heroId)
+                    VStack(alignment: .leading, spacing: TVDetailLayout.bodySectionSpacing) {
+                        if let cast = detail.cast, !cast.isEmpty {
+                            VStack(alignment: .leading, spacing: TVDetailLayout.sectionHeaderSpacing) {
+                                TVSectionHeader(title: "Cast")
+                                TVDetailCastRail(cast: cast, onTap: onPersonTap)
+                            }
+                        }
+                        extras
+                    }
+                    .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
+                    .padding(.top, 20)
+                    .padding(.bottom, TVDetailLayout.pageBottomPadding)
+                }
+            }
+            .ignoresSafeArea()
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 240 } action: { _, isBelow in
+                isBelowHero = isBelow
+            }
+            .detailFocusScroll(proxy: proxy, actionRowFocused: heroFocused, heroId: Self.heroId)
+        }
+        .onDisappear { isBelowHero = false }
+    }
+
+    /// Seasons and their episodes along the bottom of the full-screen page.
+    private var episodeStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 18) {
+                if layout == .adaptive, !listedEpisodes.isEmpty {
+                    Button(action: expandEpisodes) {
+                        Label("Episodes", systemImage: "list.bullet")
+                    }
+                    .buttonStyle(TVKyroActionStyle())
+                    .focused($episodesButtonFocused)
+                    .accessibilityHint("Opens the full episode list")
+                }
+                modeRow(panes: [])
+            }
+            if listedEpisodes.isEmpty {
+                episodeStripStatus
+            } else {
+                TVEpisodeRail(
+                    episodes: listedEpisodes,
+                    onSelect: quickPlayEpisode,
+                    onFocusedEpisodeChange: { contentId in
+                        isEpisodeRowFocused = contentId != nil
+                        if let contentId { focusEpisode(contentId) }
+                    },
+                    currentContentId: displayedEpisode?.contentId,
+                    baseCardWidth: Self.railCardWidth,
+                    cardSpacing: Self.railSpacing,
+                    selectionRequest: episodeSelectionRequest,
+                    selectionTargetContentId: activeEpisodeContentId,
+                    favoriteStates: episodeFavoriteStates,
+                    watchlistStates: episodeWatchlistStates,
+                    onPlay: quickPlayEpisode,
+                    onSetWatched: onSetEpisodeWatched,
+                    onSetFavorite: onSetEpisodeFavorite,
+                    onSetWatchlist: onSetEpisodeWatchlist
+                )
+                .id(selectedSeason?.id ?? noSeasonModeId)
+            }
+        }
+        .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
+        .padding(.bottom, 44)
+    }
+
+    @ViewBuilder
+    private var episodeStripStatus: some View {
+        if let hierarchyError {
+            HStack(spacing: 28) {
+                Text(hierarchyError).font(.siloBody)
+                Button("Try Again", action: retryHierarchy).buttonStyle(TVKyroActionStyle())
+            }
+            .frame(height: 200, alignment: .leading)
+            .focusSection()
+        } else if isLoadingEpisodes || (selectedSeason?.episodeCount ?? 0) > 0 {
+            TVEpisodeRailPlaceholder(cardWidth: Self.railCardWidth, spacing: Self.railSpacing)
+        } else {
+            Text("No episodes available")
+                .font(.siloBody)
+                .foregroundStyle(KyroTheme.textSecondary)
+                .frame(height: 200, alignment: .leading)
+        }
+    }
+
+    private func expandEpisodes() {
+        userNavigated = true
+        wantsEpisodeFocus = true
+        supportingPane = nil
+        isEpisodeRowFocused = false
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { isExpanded = true }
+    }
+
+    private func collapseEpisodes() {
+        wantsEpisodeFocus = false
+        supportingPane = nil
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { isExpanded = false }
+        // One turn later, after the focused row's teardown has settled (docs/tvos-focus.md).
+        DispatchQueue.main.async { episodesButtonFocused = true }
+    }
+
+    // MARK: - Summary and actions
 
     private var summaryColumn: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -185,10 +302,14 @@ struct TVSeriesDetailView: View {
                 .font(.system(size: 27))
                 .foregroundStyle(KyroTheme.textSecondary)
                 .lineLimit(2)
-            if let overview = detail.overview, !overview.isEmpty {
-                TVHeroSynopsis(overview: overview, status: synopsisStatus)
+            if isSplit {
+                if let overview = detail.overview, !overview.isEmpty {
+                    TVHeroSynopsis(overview: overview, status: synopsisStatus)
+                }
+            } else {
+                wideSynopsis
             }
-            actionRow.padding(.top, 8)
+            actionRow.padding(.top, isSplit ? 8 : 0)
             TVPlaybackSelectionSummaryView(summary: playbackSummary)
                 .opacity(isLoadingEpisodes || playbackEpisode != nil ? 1 : 0)
             if let trailerFetchStatus {
@@ -198,7 +319,28 @@ struct TVSeriesDetailView: View {
         }
         .padding(.leading, TVScreenLayout.overscan.leading)
         .padding(.trailing, 40)
-        .padding(.bottom, TVScreenLayout.overscan.bottom)
+        .padding(.bottom, isSplit ? TVScreenLayout.overscan.bottom : 22)
+    }
+
+    /// Fixed height, so moving along the episodes never moves the actions above them.
+    private var wideSynopsis: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if isEpisodeRowFocused, let episode = displayedEpisode {
+                Text(episode.tvRowTitle).font(.system(size: 29, weight: .semibold)).lineLimit(1)
+                if let overview = episode.overview, !overview.isEmpty,
+                   !EpisodeSpoilerPreferences.shared.settings.hidesOverview(for: EpisodeWatchState(episode.userData)) {
+                    Text(overview)
+                        .font(.system(size: 26))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineSpacing(4)
+                        .lineLimit(2)
+                }
+            } else if let overview = detail.overview, !overview.isEmpty {
+                TVHeroSynopsis(overview: overview, status: synopsisStatus)
+            }
+        }
+        .frame(maxWidth: 980, alignment: .leading)
+        .frame(height: 112, alignment: .topLeading)
     }
 
     private var factsText: String {
@@ -255,7 +397,7 @@ struct TVSeriesDetailView: View {
             isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil,
             allowsInitialPlayFocus: !userNavigated,
             tracksInitialFocusNavigation: true,
-            isStacked: true,
+            isStacked: isSplit,
             playbackSelectors: {
                 // Keep all three triggers mounted while a newly focused episode's playback detail
                 // loads, so nothing beside them moves.
@@ -291,7 +433,7 @@ struct TVSeriesDetailView: View {
 
     private var browser: some View {
         VStack(alignment: .leading, spacing: 14) {
-            modeRow
+            modeRow(panes: supportingPanes)
             Group {
                 switch supportingPane {
                 case .cast: castPane
@@ -308,7 +450,7 @@ struct TVSeriesDetailView: View {
         .padding(.trailing, TVScreenLayout.overscan.trailing)
     }
 
-    private var modeRow: some View {
+    private func modeRow(panes: [SupportingPane]) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
@@ -336,7 +478,7 @@ struct TVSeriesDetailView: View {
                             .disabled(isUpdatingSeasonWatched || season.episodeCount == 0)
                         }
                     }
-                    ForEach(supportingPanes, id: \.id) { pane in
+                    ForEach(panes, id: \.id) { pane in
                         TVSeriesModeTab(
                             title: pane.title,
                             isSelected: selectedModeId == pane.id,
@@ -516,6 +658,7 @@ struct TVSeriesDetailView: View {
                     selectionTargetContentId: activeEpisodeContentId,
                     favoriteStates: episodeFavoriteStates,
                     watchlistStates: episodeWatchlistStates,
+                    takesFocusOnAppear: wantsEpisodeFocus,
                     onPlay: quickPlayEpisode,
                     onFocus: focusEpisode,
                     onSetWatched: onSetEpisodeWatched,
@@ -529,6 +672,7 @@ struct TVSeriesDetailView: View {
     }
 
     private func focusEpisode(_ contentId: String) {
+        wantsEpisodeFocus = false
         seasonSelection.cancel()
         guard activeEpisodeContentId != contentId else { return }
         onActivateEpisode(contentId)
@@ -731,19 +875,22 @@ struct TVSeriesDetailView: View {
 
     private var extrasPane: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 44) {
-                TVTrailersRail(entries: trailerEntries, onSelect: onSelectTrailer, focusScale: 1.0)
-                TVSimilarRail(contentId: detail.contentId, title: "More Like This", onSelect: onNavigateToItem)
-                VStack(alignment: .leading, spacing: TVDetailLayout.sectionHeaderSpacing) {
-                    TVSectionHeader(title: "Details")
-                    TVDetailFactsSection(detail: detail)
-                }
-            }
+            VStack(alignment: .leading, spacing: 44) { extras }
             .padding(.vertical, TVScreenLayout.focusRoom)
             .padding(.bottom, TVScreenLayout.overscan.bottom)
         }
         .scrollClipDisabled()
         .focusSection()
+    }
+
+    @ViewBuilder
+    private var extras: some View {
+        TVTrailersRail(entries: trailerEntries, onSelect: onSelectTrailer, focusScale: 1.0)
+        TVSimilarRail(contentId: detail.contentId, title: "More Like This", onSelect: onNavigateToItem)
+        VStack(alignment: .leading, spacing: TVDetailLayout.sectionHeaderSpacing) {
+            TVSectionHeader(title: "Details")
+            TVDetailFactsSection(detail: detail)
+        }
     }
 }
 

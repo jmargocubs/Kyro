@@ -1,8 +1,8 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Horizontal rail of episode cards with native focus, used by the Watch Party picker. Series pages
-/// list episodes vertically in `TVEpisodeList`.
+/// Horizontal rail of episode cards with native focus, used by full-screen Series pages and the Watch
+/// Party picker. The split Series page lists episodes vertically in `TVEpisodeList`.
 struct TVEpisodeRail: View {
     let episodes: [EpisodeListItem]
     let onSelect: (String) -> Void
@@ -12,6 +12,15 @@ struct TVEpisodeRail: View {
     /// Card width before the poster-size scale.
     var baseCardWidth: CGFloat = 480
     var cardSpacing: CGFloat = 54
+    /// Non-zero changes move the rail, and focus if the rail has it, to the target episode.
+    var selectionRequest = 0
+    var selectionTargetContentId: String? = nil
+    var favoriteStates: [String: Bool] = [:]
+    var watchlistStates: [String: Bool] = [:]
+    var onPlay: ((String) -> Void)? = nil
+    var onSetWatched: ((_ contentId: String, _ played: Bool) async -> PersonalStateOutcome)? = nil
+    var onSetFavorite: ((_ contentId: String, _ isFavorite: Bool) async -> PersonalStateOutcome)? = nil
+    var onSetWatchlist: ((_ contentId: String, _ inWatchlist: Bool) async -> PersonalStateOutcome)? = nil
 
     @FocusState private var focusedCardId: String?
     /// The rail centers the current card once. Returning from a pushed page re-runs onAppear and
@@ -38,7 +47,13 @@ struct TVEpisodeRail: View {
                             isCurrent: currentContentId == episode.contentId,
                             baseCardWidth: baseCardWidth,
                             posterSize: uiCustomization.cardPresentation.posterSize,
-                            onSelect: { onSelect(episode.contentId) }
+                            onSelect: { onSelect(episode.contentId) },
+                            onPlay: onPlay,
+                            onSetWatched: onSetWatched,
+                            initialIsFavorite: favoriteStates[episode.contentId] ?? false,
+                            onSetFavorite: onSetFavorite,
+                            onSetWatchlist: onSetWatchlist,
+                            initialInWatchlist: watchlistStates[episode.contentId] ?? false
                         )
                         .id(episode.contentId)
                         .focused($focusedCardId, equals: episode.contentId)
@@ -53,6 +68,13 @@ struct TVEpisodeRail: View {
             .onChange(of: focusedCardId) { _, contentId in
                 if let contentId { lastFocusedCardId = contentId }
                 onFocusedEpisodeChange?(contentId)
+            }
+            .onChange(of: selectionRequest) { _, request in
+                guard request > 0, let target = selectionTargetContentId,
+                      episodes.contains(where: { $0.contentId == target }) else { return }
+                let hadFocus = focusedCardId != nil
+                proxy.scrollTo(target, anchor: .center)
+                if hadFocus { DispatchQueue.main.async { focusedCardId = target } }
             }
             .onDisappear {
                 onFocusedEpisodeChange?(nil)

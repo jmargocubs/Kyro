@@ -12,6 +12,8 @@ struct TVEpisodeList: View {
     let selectionTargetContentId: String?
     let favoriteStates: [String: Bool]
     let watchlistStates: [String: Bool]
+    /// Set when the list opens on request; focus then starts on the current episode.
+    var takesFocusOnAppear = false
     let onPlay: (String) -> Void
     let onFocus: (String) -> Void
     let onSetWatched: (_ contentId: String, _ played: Bool) async -> PersonalStateOutcome
@@ -57,8 +59,13 @@ struct TVEpisodeList: View {
             .defaultFocus($focusedId, entryId, priority: .userInitiated)
             .onAppear {
                 // Next turn, once the lazy rows exist, so entry always finds a mounted target.
-                guard let entryId, entryId != episodes.first?.contentId else { return }
-                DispatchQueue.main.async { proxy.scrollTo(entryId, anchor: .center) }
+                guard let entryId else { return }
+                let takesFocus = takesFocusOnAppear
+                DispatchQueue.main.async {
+                    if entryId != episodes.first?.contentId { proxy.scrollTo(entryId, anchor: .center) }
+                    // The row exists one turn after the scroll.
+                    if takesFocus { DispatchQueue.main.async { focusedId = entryId } }
+                }
             }
             .onChange(of: focusedId) { _, id in
                 if let id { onFocus(id) }
