@@ -25,16 +25,11 @@ struct TVKyroAmbientBackdrop: View {
         ZStack {
             KyroTheme.background
 
-            // Neutral charcoal. A blue-tinted gray reads as washed-out purple on a television.
-            LinearGradient(colors: [Color(hex: "#1B1B1C"), Color(hex: "#0F0F10"), KyroTheme.background],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-
-            RadialGradient(
-                colors: [KyroTheme.accent.opacity(0.07), .clear],
-                center: UnitPoint(x: 0.96, y: 1),
-                startRadius: 0,
-                endRadius: 620
-            )
+            // iPhone's Signature wash, held dark enough that artwork stays the brightest thing.
+            LinearGradient(stops: [.init(color: Color(hex: "#3B080F").opacity(0.75), location: 0),
+                                   .init(color: Color(hex: "#1B060B"), location: 0.38),
+                                   .init(color: KyroTheme.background, location: 0.85)],
+                           startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
