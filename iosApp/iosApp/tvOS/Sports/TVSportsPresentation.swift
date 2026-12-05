@@ -6,27 +6,97 @@ import Foundation
 // provider fallback, caching, stream matching and playback stay in the shared
 // `KyroSportsHubStore`, `KyroSportsStreamMatcher` and `KyroSportsPlaybackCoordinator`.
 
-/// What the Sports landing page shows: one featured event, everything else that is live, then the
-/// chosen day's schedule. An event appears once.
+/// What the Sports page shows, in order: the rotating hero, everything live, the viewer's teams,
+/// the chosen day and recent results.
 struct TVSportsPage: Equatable {
-    let featured: KyroSportsGame?
-    let live: [KyroSportsGame]
-    let day: [KyroSportsGame]
+    static let heroLimit = 8
+    static let upcomingHeroLimit = 5
+    static let resultLimit = 8
+    static let resultAge: TimeInterval = 3 * 24 * 60 * 60
 
-    /// The featured event is live whenever anything is. Otherwise it is the day's next event, then
-    /// its latest result, so the page never opens on an empty hero while the day has events.
-    static func make(live: [KyroSportsGame], schedule: [KyroSportsGame]) -> TVSportsPage {
+    var hero: [KyroSportsGame] = []
+    var live: [KyroSportsGame] = []
+    var favorites: [KyroSportsGame] = []
+    var day: [KyroSportsGame] = []
+    var results: [KyroSportsGame] = []
+
+    /// `loaded` is every event of the chosen sport the store holds, whatever its day.
+    static func make(live: [KyroSportsGame], schedule: [KyroSportsGame], loaded: [KyroSportsGame],
+                     favorites: Set<String>, isBrowsingToday: Bool, now: Date) -> TVSportsPage {
+        func follows(_ game: KyroSportsGame) -> Bool { TVSportsFavorites.includes(game, in: favorites) }
+        /// The viewer's teams first, otherwise in the given order.
+        func ranked(_ games: [KyroSportsGame]) -> [KyroSportsGame] {
+            games.filter(follows) + games.filter { !follows($0) }
+        }
+        let started = { (game: KyroSportsGame) in game.startTime ?? .distantPast }
+        let upcoming = loaded.filter { $0.status.isScheduled && started($0) > now }.sorted { started($0) < started($1) }
+        let finals = loaded.filter { $0.status.isFinal && now.timeIntervalSince(started($0)) < resultAge }
+            .sorted { started($0) > started($1) }
         let liveIDs = Set(live.map(\.id))
         let rest = schedule.filter { !liveIDs.contains($0.id) }
-        let upcoming = rest.filter { $0.status.isScheduled }
-        let other = rest.filter { !$0.status.isScheduled }
-        let featured = live.first ?? upcoming.first ?? other.first
-        return TVSportsPage(featured: featured,
-                            live: live.filter { $0.id != featured?.id },
-                            day: (upcoming + other).filter { $0.id != featured?.id })
+
+        var page = TVSportsPage()
+        // Finished events never lead the page.
+        page.hero = live.isEmpty ? Array(ranked(upcoming).prefix(upcomingHeroLimit)) : Array(ranked(live).prefix(heroLimit))
+        page.live = live.count > 1 ? ranked(live) : []
+        // One event per followed team: the one on now, the next one, or the last result.
+        var shown = Set<KyroGameID>()
+        var teams = Set<String>()
+        for game in live + upcoming + finals where follows(game) {
+            let keys = Set(TVSportsFavorites.keys(game)).intersection(favorites)
+            guard !keys.isSubset(of: teams) else { continue }
+            teams.formUnion(keys)
+            if shown.insert(game.id).inserted { page.favorites.append(game) }
+        }
+        page.day = rest.filter { $0.status.isScheduled } + rest.filter { !$0.status.isScheduled && !(isBrowsingToday && $0.status.isFinal) }
+        let dayIDs = Set(page.day.map(\.id))
+        page.results = Array(ranked(finals).filter { !dayIDs.contains($0.id) }.prefix(resultLimit))
+        return page
     }
 
-    var games: [KyroSportsGame] { (featured.map { [$0] } ?? []) + live + day }
+    var games: [KyroSportsGame] { hero + live + favorites + day + results }
+}
+
+/// The hero's position. The event on show is remembered by identity, so a refresh that reorders,
+/// adds or ends other events never swaps it.
+struct TVSportsCarousel: Equatable {
+    static let seconds: TimeInterval = 9
+
+    private(set) var current: KyroGameID?
+    private var index = 0
+
+    func position(in ids: [KyroGameID]) -> Int? {
+        if let current, let position = ids.firstIndex(of: current) { return position }
+        return ids.isEmpty ? nil : min(index, ids.count - 1)
+    }
+
+    /// After a refresh. An event that ended gives its place to the one that followed it.
+    mutating func reconcile(with ids: [KyroGameID]) {
+        index = position(in: ids) ?? 0
+        current = ids.indices.contains(index) ? ids[index] : nil
+    }
+
+    mutating func step(_ offset: Int, in ids: [KyroGameID]) {
+        guard !ids.isEmpty else { return }
+        let next = (position(in: ids) ?? 0) + offset
+        index = ((next % ids.count) + ids.count) % ids.count
+        current = ids[index]
+    }
+
+    static func rotates(count: Int, isFocused: Bool, isCovered: Bool) -> Bool {
+        count > 1 && !isFocused && !isCovered
+    }
+}
+
+/// Teams the viewer follows, by league and name, so a schedule from another provider still matches.
+enum TVSportsFavorites {
+    static let storageKey = "tv.sports.favoriteTeams.v1"
+
+    static func key(_ team: KyroSportsTeam) -> String { "\(team.league.rawValue)|\(team.fullName.lowercased())" }
+    static func keys(_ game: KyroSportsGame) -> [String] { [key(game.away.team), key(game.home.team)] }
+    static func includes(_ game: KyroSportsGame, in favorites: Set<String>) -> Bool {
+        !favorites.isEmpty && keys(game).contains(where: favorites.contains)
+    }
 }
 
 /// What replaces the day's games when there are none to show.
@@ -147,19 +217,6 @@ struct TVSportsPlaybackBanner: Equatable {
                 message: message.isEmpty ? "No matching stream is available for this event." : message,
                 isError: true, showsCancel: false, showsRetry: true)
         }
-    }
-}
-
-/// Remembers the focused event so returning from details or the player lands on the same card.
-struct TVSportsFocusMemory: Equatable {
-    private(set) var lastGameID: KyroGameID?
-
-    mutating func remember(_ id: KyroGameID) { lastGameID = id }
-
-    /// The remembered card if it is still in the list, otherwise the first.
-    func restoreTarget(visible: [KyroGameID]) -> KyroGameID? {
-        if let lastGameID, visible.contains(lastGameID) { return lastGameID }
-        return visible.first
     }
 }
 

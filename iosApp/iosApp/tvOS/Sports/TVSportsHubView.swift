@@ -22,16 +22,27 @@ struct TVSportsHubView: View {
     /// Entry skips days without events, until the viewer picks a day.
     @State private var choseDay = false
     @State private var detailGame: KyroSportsGame?
-    @State private var focusMemory = TVSportsFocusMemory()
+    @State private var shelfBeforeDetails: Focus?
     @State private var lastPlayedGame: KyroSportsGame?
+    @State private var carousel = TVSportsCarousel()
+    @State private var memo = TVSportsPageMemo()
+    /// Live hero events with a channel in the viewer's provider.
+    @State private var watchable = Set<KyroGameID>()
+    @State private var news = TVSportsNewsStore.shared
+    @State private var favorites = Set(UserDefaults.standard.stringArray(forKey: TVSportsFavorites.storageKey) ?? [])
     @FocusState private var focus: Focus?
+
+    /// An event can be on more than one shelf, so focus names both.
+    fileprivate enum Shelf: Hashable { case live, favorites, day, results }
 
     fileprivate enum Focus: Hashable {
         case category(KyroSportsCategory)
         case watch
         case details
+        case previous
+        case next
         case day(Date)
-        case game(KyroGameID)
+        case game(Shelf, KyroGameID)
         case bannerAction
         case retry
     }
@@ -39,7 +50,22 @@ struct TVSportsHubView: View {
     private let columns = [GridItem(.adaptive(minimum: TVSportsLayout.minimumCardWidth),
                                     spacing: TVSportsLayout.columnSpacing, alignment: .top)]
 
-    private var page: TVSportsPage { TVSportsPage.make(live: store.liveGames, schedule: store.scheduleGames) }
+    private var page: TVSportsPage {
+        memo.page(live: store.liveGames, schedule: store.scheduleGames, day: store.selectedDay, favorites: favorites,
+                  isBrowsingToday: isBrowsingToday, now: store.clockNow) {
+            KyroSportsDaySchedule.deduplicatedByLeagueAndProviderID(
+                store.selectedCategory.leagues.flatMap { store.loadedGames(for: $0) })
+        }
+    }
+
+    private var isBrowsingToday: Bool { store.browseCalendar.isDate(store.selectedDay, inSameDayAs: store.clockNow) }
+
+    private var heroHasFocus: Bool {
+        switch focus {
+        case .watch, .details, .previous, .next: true
+        default: false
+        }
+    }
 
     private var banner: TVSportsPlaybackBanner? {
         TVSportsPlaybackBanner.make(for: service.sportsPlayback.phase)
@@ -52,7 +78,8 @@ struct TVSportsHubView: View {
             TVKyroAmbientBackdrop()
             if let game = detailGame {
                 // The refreshed event, so the scoreboard keeps up while it is open.
-                TVSportsEventDetailView(game: page.games.first { $0.id == game.id } ?? game, service: service, close: closeDetails)
+                TVSportsEventDetailView(game: page.games.first { $0.id == game.id } ?? game, service: service, close: closeDetails,
+                                        favorites: favorites, toggleFavorite: toggleFavorite)
             } else {
                 feed
             }
@@ -65,6 +92,9 @@ struct TVSportsHubView: View {
             skipEmptyDay()
         }
         .task(id: store.selectedCategory) { await pollScores() }
+        .task(id: NewsKey(category: store.selectedCategory, isPlaying: playerIsPresented)) {
+            if !playerIsPresented { await news.load(newsLeagues) }
+        }
         .task(id: focusRequest) { claimEntryFocus() }
         .onAppear { service.prewarmSportsMatching() }
         .tvObserveFocus("Sports", value: focus)
@@ -76,6 +106,33 @@ struct TVSportsHubView: View {
         let day: Date
     }
 
+    private struct NewsKey: Hashable {
+        let category: KyroSportsCategory
+        let isPlaying: Bool
+    }
+
+    /// All Sports leads with the leagues of the teams the viewer follows.
+    private var newsLeagues: [KyroSportLeague] {
+        let leagues = store.selectedCategory.leagues
+        let followed = leagues.filter { league in favorites.contains { $0.hasPrefix("\(league.rawValue)|") } }
+        return followed + leagues.filter { !followed.contains($0) }
+    }
+
+    private struct RotationKey: Hashable {
+        let current: KyroGameID?
+        let rotates: Bool
+    }
+
+    /// Local channel matching for the hero's events, one at a time. No network and no playback.
+    private func findWatchable(_ games: [KyroSportsGame]) async {
+        var found = Set<KyroGameID>()
+        for game in games where KyroSportsPlaybackEligibility.isInProgress(game) {
+            guard let result = await service.liveNowMatches(for: game, now: .now) else { continue }
+            if !result.matches.isEmpty { found.insert(game.id) }
+        }
+        if !Task.isCancelled { watchable = found }
+    }
+
     // MARK: Feed
 
     private var feed: some View {
@@ -84,20 +141,28 @@ struct TVSportsHubView: View {
             categoryRow
             if let banner { bannerView(banner) }
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 40) {
-                    if let featured = page.featured {
-                        TVSportsHero(game: featured,
-                                     isPlaying: service.sportsPlayback.isPlaying(featured.id)) {
-                            heroActions(featured)
-                        }
-                    }
-                    if !page.live.isEmpty { section("Live now", games: page.live) }
+                VStack(alignment: .leading, spacing: 48) {
+                    hero(page)
+                    if !page.live.isEmpty { section("Live Now", shelf: .live, games: page.live) }
+                    if !page.favorites.isEmpty { section("Favorite Teams", shelf: .favorites, games: page.favorites) }
                     VStack(alignment: .leading, spacing: 22) {
+                        heading(store.selectedDay < store.browseCalendar.startOfDay(for: store.clockNow)
+                                ? "Results" : "Upcoming Games")
                         dayRow
                         if page.day.isEmpty {
                             dayNotice(hasOtherEvents: !page.games.isEmpty)
                         } else {
-                            grid(page.day)
+                            grid(page.day, shelf: .day)
+                        }
+                    }
+                    if !page.results.isEmpty { section("Recent Results", shelf: .results, games: page.results) }
+                    if !news.headlines.isEmpty {
+                        VStack(alignment: .leading, spacing: 18) {
+                            heading("Sports News")
+                            LazyVGrid(columns: columns, alignment: .leading, spacing: TVSportsLayout.columnSpacing) {
+                                ForEach(news.headlines) { TVSportsNewsCard(item: $0) }
+                            }
+                            .focusSection()
                         }
                     }
                 }
@@ -110,25 +175,70 @@ struct TVSportsHubView: View {
         // target the shell's selection hand-off claims, instead of whatever sits under the tab.
         .defaultFocus($focus, entryFocus, priority: .userInitiated)
         .focusSection()
-        .onChange(of: focus) { _, newFocus in
-            if case .game(let id) = newFocus { focusMemory.remember(id) }
+        .onChange(of: page.hero.map(\.id), initial: true) { _, ids in carousel.reconcile(with: ids) }
+        .task(id: RotationKey(current: carousel.current,
+                              rotates: TVSportsCarousel.rotates(count: page.hero.count, isFocused: heroHasFocus,
+                                                                isCovered: playerIsPresented))) {
+            guard TVSportsCarousel.rotates(count: page.hero.count, isFocused: heroHasFocus, isCovered: playerIsPresented)
+            else { return }
+            try? await Task.sleep(for: .seconds(TVSportsCarousel.seconds))
+            guard !Task.isCancelled else { return }
+            carousel.step(1, in: self.page.hero.map(\.id))
         }
-        // The featured event can leave the page while its button has focus (it ended and the next
-        // one needs no Watch button). Move to the control that is still there.
-        .onChange(of: page.featured.map(TVSportsFeed.selectionAction)) { _, action in
-            guard focus == .watch, action != .play else { return }
+        .task(id: MatchTaskKey(games: page.hero.filter(KyroSportsPlaybackEligibility.isInProgress).map(\.id),
+                               isReady: isMatchingReady)) { await findWatchable(page.hero) }
+        // Watch leaves when the event on show ends or has no channel. Focus moves to the control
+        // beside it, which is always there.
+        .onChange(of: heroGame.map(canWatch) ?? false) { _, canWatch in
+            guard focus == .watch, !canWatch else { return }
             DispatchQueue.main.async { focus = entryFocus }
         }
     }
 
-    private var entryFocus: Focus {
-        guard let featured = page.featured else { return .category(store.selectedCategory) }
-        return TVSportsFeed.selectionAction(for: featured) == .play ? .watch : .details
+    /// Events in progress, so one that has just started is matched too.
+    private struct MatchTaskKey: Hashable {
+        let games: [KyroGameID]
+        let isReady: Bool
+    }
+
+    private var isMatchingReady: Bool {
+        if case .ready = service.liveNowAvailability { return true }
+        return false
+    }
+
+    private var heroGame: KyroSportsGame? {
+        let hero = page.hero
+        return carousel.position(in: hero.map(\.id)).map { hero[$0] }
+    }
+
+    private func canWatch(_ game: KyroSportsGame) -> Bool {
+        TVSportsFeed.selectionAction(for: game) == .play && watchable.contains(game.id)
     }
 
     @ViewBuilder
-    private func heroActions(_ game: KyroSportsGame) -> some View {
-        if TVSportsFeed.selectionAction(for: game) == .play {
+    private func hero(_ page: TVSportsPage) -> some View {
+        if let game = heroGame, let position = carousel.position(in: page.hero.map(\.id)) {
+            TVSportsHero(game: game, isPlaying: service.sportsPlayback.isPlaying(game.id),
+                         position: position, count: page.hero.count) {
+                heroActions(game, count: page.hero.count)
+            }
+        }
+    }
+
+    private var entryFocus: Focus {
+        guard let heroGame else { return .category(store.selectedCategory) }
+        return canWatch(heroGame) ? .watch : .details
+    }
+
+    @ViewBuilder
+    private func heroActions(_ game: KyroSportsGame, count: Int) -> some View {
+        if count > 1 {
+            Button { carousel.step(-1, in: page.hero.map(\.id)) } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(TVKyroActionStyle())
+                .focused($focus, equals: .previous)
+                .accessibilityLabel("Previous game")
+        }
+        if canWatch(game) {
             Button { activate(game) } label: { Label("Watch Live", systemImage: "play.fill") }
                 .buttonStyle(TVKyroActionStyle(isPrimary: true))
                 .focused($focus, equals: .watch)
@@ -136,24 +246,41 @@ struct TVSportsHubView: View {
         Button("Game Details") { openDetails(game) }
             .buttonStyle(TVKyroActionStyle())
             .focused($focus, equals: .details)
-    }
-
-    private func section(_ title: String, games: [KyroSportsGame]) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(title).font(.siloHeadline).foregroundStyle(Color.siloOnSurface)
-            grid(games)
+        if count > 1 {
+            Button { carousel.step(1, in: page.hero.map(\.id)) } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(TVKyroActionStyle())
+                .focused($focus, equals: .next)
+                .accessibilityLabel("Next game")
         }
     }
 
-    private func grid(_ games: [KyroSportsGame]) -> some View {
+    private func heading(_ title: String) -> some View {
+        Text(title).font(.siloHeadline).foregroundStyle(Color.siloOnSurface)
+    }
+
+    private func section(_ title: String, shelf: Shelf, games: [KyroSportsGame]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            heading(title)
+            grid(games, shelf: shelf)
+        }
+    }
+
+    private func grid(_ games: [KyroSportsGame], shelf: Shelf) -> some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: TVSportsLayout.columnSpacing) {
             ForEach(games) { game in
-                TVSportsEventCard(game: game, isPlaying: service.sportsPlayback.isPlaying(game.id),
-                                  select: { activate(game) }, openDetails: { openDetails(game) })
-                    .focused($focus, equals: .game(game.id))
+                TVSportsEventCard(game: game, isPlaying: service.sportsPlayback.isPlaying(game.id), favorites: favorites,
+                                  select: { activate(game) }, openDetails: { openDetails(game) },
+                                  toggleFavorite: toggleFavorite)
+                    .focused($focus, equals: .game(shelf, game.id))
             }
         }
         .focusSection()
+    }
+
+    private func toggleFavorite(_ team: KyroSportsTeam) {
+        let key = TVSportsFavorites.key(team)
+        if favorites.remove(key) == nil { favorites.insert(key) }
+        UserDefaults.standard.set(favorites.sorted(), forKey: TVSportsFavorites.storageKey)
     }
 
     private var categoryRow: some View {
@@ -281,7 +408,7 @@ struct TVSportsHubView: View {
 
     private func skipEmptyDay() {
         // Only a day known to be empty is skipped. A day that failed to load stays, and says so.
-        guard !choseDay, page.featured == nil, store.scheduleCoverage == .empty, !store.isLoadingSelectedDay,
+        guard !choseDay, store.scheduleCoverage == .empty, !store.isLoadingSelectedDay,
               let next = TVSportsFeed.nextDay(after: store.selectedDay, browseDays: store.browseDays) else { return }
         store.selectDay(next)
     }
@@ -300,7 +427,8 @@ struct TVSportsHubView: View {
     }
 
     private func openDetails(_ game: KyroSportsGame) {
-        focusMemory.remember(game.id)
+        // A context menu can hold focus here, so the event itself is enough to come back to.
+        shelfBeforeDetails = focus ?? .game(.day, game.id)
         detailGame = game
     }
 
@@ -313,10 +441,19 @@ struct TVSportsHubView: View {
         TVFocusDiagnostics.record("scheduled", "Sports", "restoreAfterYield")
         Task { @MainActor in
             await Task.yield()
-            if let id = focusMemory.restoreTarget(visible: page.games.map(\.id)) {
-                TVFocusDiagnostics.value("request", "Sports", "restoreAfterYieldExecuted", Focus.game(id))
-                focus = id == page.featured?.id ? .details : .game(id)
+            // The same control, then the same event on another shelf, then the page's first control.
+            let page = page
+            let shelves: [(Shelf, [KyroSportsGame])] = [(.live, page.live), (.favorites, page.favorites),
+                                                        (.day, page.day), (.results, page.results)]
+            let cards = shelves.flatMap { shelf, games in games.map { Focus.game(shelf, $0.id) } }
+            let target: Focus = switch shelfBeforeDetails {
+            case .game(_, let id)?:
+                cards.first { $0 == shelfBeforeDetails } ?? cards.first { if case .game(_, id) = $0 { true } else { false } }
+                    ?? entryFocus
+            default: entryFocus
             }
+            TVFocusDiagnostics.value("request", "Sports", "restoreAfterYieldExecuted", target)
+            focus = target
         }
     }
 
@@ -344,6 +481,34 @@ struct TVSportsHubView: View {
     static func dayLabel(_ day: Date, calendar: Calendar, now: Date) -> String {
         if calendar.isDate(day, inSameDayAs: now) { return "Today" }
         return day.formatted(.dateTime.weekday(.abbreviated).day())
+    }
+}
+
+/// Rebuilds the page only when the store's lists, the day or the followed teams change. The body
+/// reads it several times per focus move.
+@MainActor
+private final class TVSportsPageMemo {
+    private struct Key: Equatable {
+        let live: [KyroSportsGame]
+        let schedule: [KyroSportsGame]
+        let day: Date
+        let favorites: Set<String>
+        /// Upcoming events start and results age, so nothing is kept for more than a minute.
+        let minute: Int
+    }
+    private var key: Key?
+    private var value = TVSportsPage()
+
+    func page(live: [KyroSportsGame], schedule: [KyroSportsGame], day: Date, favorites: Set<String>,
+              isBrowsingToday: Bool, now: Date, loaded: () -> [KyroSportsGame]) -> TVSportsPage {
+        let next = Key(live: live, schedule: schedule, day: day, favorites: favorites,
+                       minute: Int(now.timeIntervalSince1970 / 60))
+        if next != key {
+            value = TVSportsPage.make(live: live, schedule: schedule, loaded: loaded(), favorites: favorites,
+                                      isBrowsingToday: isBrowsingToday, now: now)
+            key = next
+        }
+        return value
     }
 }
 

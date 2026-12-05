@@ -189,6 +189,15 @@ struct ESPNEventDetailClient: Sendable {
         return ESPNEventDetailMapping.tennisDetails(articles: articles, playerIDs: playerIDs, game: game)
     }
 
+    /// A league's own headlines, as ESPN sends them. Cached for 15 minutes.
+    func leagueNewsData(for league: KyroSportLeague) async throws -> Data {
+        let request = try makeRequest(league: league, competitionKey: nil, endpoint: "news", items: [
+            URLQueryItem(name: "limit", value: "50")
+        ])
+        return try await cache.data(for: request, key: "news|\(league.rawValue)|league",
+                                    fallbackFreshness: 15 * 60, transport: transport)
+    }
+
     private func supportsDetails(for league: KyroSportLeague) -> Bool {
         switch league {
         case .nfl, .nba, .collegeFootball, .mlb, .nhl, .soccer: true

@@ -60,57 +60,75 @@ struct TVSportsTeamLogo: View {
 struct TVSportsEventCard: View {
     let game: KyroSportsGame
     let isPlaying: Bool
+    let favorites: Set<String>
     let select: () -> Void
     let openDetails: () -> Void
+    let toggleFavorite: (KyroSportsTeam) -> Void
 
     var body: some View {
         Button(action: select) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 status
                 teamRow(game.away)
                 teamRow(game.home)
+                Text(footer)
+                    .font(.system(size: 23)).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.siloSurfaceVariant, in: RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous))
+            .background {
+                let colors = TVTeamColor.pair(away: game.away.team, home: game.home.team)
+                LinearGradient(colors: [colors.away.opacity(0.5), Color.siloSurfaceVariant, colors.home.opacity(0.5)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .background(Color.siloSurfaceVariant)
+                    .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cardCornerRadius, style: .continuous))
+            }
             .overlay(alignment: .topTrailing) {
                 if isPlaying { TVKyroPlayingBadge().padding(14) }
             }
         }
-        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cornerRadius))
-        .contextMenu { Button("Event Details", systemImage: "info.circle", action: openDetails) }
+        .buttonStyle(TVKyroCardFocusStyle(cornerRadius: SiloTheme.cardCornerRadius))
+        .contextMenu {
+            Button("Game Details", systemImage: "info.circle", action: openDetails)
+            ForEach([game.away.team, game.home.team]) { team in
+                let follows = favorites.contains(TVSportsFavorites.key(team))
+                Button(follows ? "Unfollow \(team.shortName)" : "Follow \(team.shortName)",
+                       systemImage: follows ? "star.slash" : "star") { toggleFavorite(team) }
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
     }
 
     private var status: some View {
         HStack(spacing: 10) {
-            if game.status.isLive { Circle().fill(KyroTheme.live).frame(width: 13, height: 13) }
-            Text(statusText)
-                .font(.system(size: 25, weight: game.status.isLive ? .semibold : .regular))
+            if game.status.isLive { Circle().fill(KyroTheme.live).frame(width: 14, height: 14) }
+            Text(TVSportsFormat.statusText(game))
+                .font(.system(size: 25, weight: .semibold))
                 .foregroundStyle(game.status.isLive ? Color.siloOnSurface : KyroTheme.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
     }
 
-    private var statusText: String {
-        guard !game.status.isLive, let broadcast = game.broadcast, !broadcast.isEmpty else {
-            return TVSportsFormat.statusText(game)
-        }
-        return "\(TVSportsFormat.statusText(game)) · \(broadcast)"
+    /// The league, then where it is on.
+    private var footer: String {
+        [game.league.shortName, game.broadcast].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func teamRow(_ side: KyroGameTeam) -> some View {
         HStack(spacing: 16) {
-            TVSportsTeamLogo(team: side.team, size: 50)
+            TVSportsTeamLogo(team: side.team, size: 56)
             Text(side.team.shortName)
                 .font(.system(size: 29, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+            if favorites.contains(TVSportsFavorites.key(side.team)) {
+                Image(systemName: "star.fill").font(.system(size: 20)).foregroundStyle(KyroTheme.highlight)
+            }
             Spacer(minLength: 8)
             if game.hasScore, let score = side.score {
-                Text("\(score)").font(.system(size: 34, weight: .bold).monospacedDigit())
+                Text("\(score)").font(.system(size: 40, weight: .bold).monospacedDigit())
             }
         }
         .foregroundStyle(game.status.isFinal && side.isWinner == false ? KyroTheme.textSecondary : Color.siloOnSurface)
@@ -142,6 +160,8 @@ struct TVSportsEventDetailView: View {
     let game: KyroSportsGame
     @Bindable var service: LiveTVService
     let close: () -> Void
+    let favorites: Set<String>
+    let toggleFavorite: (KyroSportsTeam) -> Void
 
     @State private var details = TVSportsStores.details
     @State private var tab: TVSportsDetailTab = .overview
@@ -231,6 +251,17 @@ struct TVSportsEventDetailView: View {
 
     @ViewBuilder
     private var overview: some View {
+        HStack(spacing: 18) {
+            ForEach([game.away.team, game.home.team]) { team in
+                let follows = favorites.contains(TVSportsFavorites.key(team))
+                Button { toggleFavorite(team) } label: {
+                    Label(follows ? "Following \(team.shortName)" : "Follow \(team.shortName)",
+                          systemImage: follows ? "star.fill" : "star")
+                }
+                .buttonStyle(TVKyroChipStyle(isSelected: follows))
+            }
+        }
+        .padding(.vertical, 8)
         if game.status.isScheduled {
             row("Starts", TVSportsFormat.startTextWithZone(game))
         } else {

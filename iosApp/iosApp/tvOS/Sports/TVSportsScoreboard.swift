@@ -102,23 +102,58 @@ struct TVSportsTeamGradient: View {
     }
 }
 
-/// The featured event on the Sports page. No photograph is used because the providers supply none.
+/// The rotating event at the top of the Sports page. Only the matchup changes as it rotates; the
+/// buttons stay where they are, so focus has nothing to lose. No photograph is used because the
+/// providers supply none.
 struct TVSportsHero<Actions: View>: View {
     let game: KyroSportsGame
     let isPlaying: Bool
+    let position: Int
+    let count: Int
     @ViewBuilder let actions: Actions
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(spacing: 30) {
+        VStack(spacing: 34) {
             TVSportsMatchup(game: game)
+                // Fixed, so a rotation never moves the page below it.
+                .frame(height: 264)
+                .id(game.id)
+                .transition(.opacity)
             HStack(spacing: 24) { actions }
         }
         .padding(.horizontal, 44)
-        .padding(.vertical, 34)
+        .padding(.vertical, 36)
         .background {
-            TVSportsTeamGradient(game: game).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            TVSportsTeamGradient(game: game)
+                .id(game.id)
+                .transition(.opacity)
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.siloOutline)
+        }
+        .overlay(alignment: .topLeading) {
+            Text([game.league.displayName, game.note].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.system(size: 25, weight: .semibold)).opacity(0.85).lineLimit(1)
+                .padding(26)
         }
         .overlay(alignment: .topTrailing) { if isPlaying { TVKyroPlayingBadge().padding(24) } }
+        .overlay(alignment: .bottom) {
+            if count > 1 {
+                HStack(spacing: 10) {
+                    ForEach(0..<count, id: \.self) { index in
+                        Capsule().fill(Color.white.opacity(index == position ? 1 : 0.35))
+                            .frame(width: index == position ? 34 : 10, height: 10)
+                    }
+                }
+                .padding(.bottom, 14)
+                .accessibilityElement()
+                .accessibilityLabel("Game \(position + 1) of \(count)")
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: game.id)
         .focusSection()
     }
 }
