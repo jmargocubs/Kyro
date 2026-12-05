@@ -30,8 +30,7 @@ struct TVLiveTVPairingView: View {
                     onManage: { service.clearFinishedImport(); dismiss() })
             } else {
                 content
-                    .padding(.horizontal, 120)
-                    .padding(.vertical, 70)
+                    .padding(.horizontal, 20)
             }
         }
         .onExitCommand {
@@ -67,50 +66,49 @@ struct TVLiveTVPairingView: View {
     // MARK: Pairing
 
     private var pairing: some View {
-        HStack(alignment: .top, spacing: 90) {
-            VStack(spacing: 18) {
+        HStack(alignment: .center, spacing: 100) {
+            VStack(spacing: 26) {
                 if let link = receiver.link, let image = Self.qrImage(for: link.url.absoluteString) {
                     Image(uiImage: image)
                         .interpolation(.none)
                         .resizable()
-                        .frame(width: 400, height: 400)
-                        .padding(22)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .frame(width: 480, height: 480)
+                        .padding(30)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
                         .accessibilityLabel("Pairing QR code")
                 } else {
-                    ProgressView().frame(width: 444, height: 444)
+                    ProgressView().controlSize(.large).frame(width: 540, height: 540)
                 }
-                Text("Scan with your iPhone camera")
-                    .font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
-            }
-
-            VStack(alignment: .leading, spacing: 26) {
-                TVKyroWordmarkView(width: 170)
-                Text("Set up with iPhone").font(.system(size: 56, weight: .bold))
-                VStack(alignment: .leading, spacing: 10) {
-                    step("1", "Open Kyro on your iPhone and go to Live TV.")
-                    step("2", "Choose a provider, then Send to Apple TV.")
-                    step("3", "Scan this code, or enter the code below.")
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Pairing code").font(.system(size: 23, weight: .bold)).foregroundStyle(Color.siloSecondaryText)
-                    Text(receiver.displayCode)
-                        .font(.system(size: 64, weight: .heavy))
-                        .foregroundStyle(.white)
-                        .accessibilityLabel("Pairing code \(receiver.displayCode.map(String.init).joined(separator: " "))")
-                }
-                Text(statusLine).font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Color.siloOnSurface)
-                Text("Expires in \(Self.clock(receiver.remaining))")
-                    .font(.system(size: 23).monospacedDigit()).foregroundStyle(Color.siloSecondaryText)
+                Text("Scan with your iPhone camera").font(.system(size: 29, weight: .semibold))
+                Text("New code in \(Self.clock(receiver.remaining))")
+                    .font(.system(size: 25).monospacedDigit()).foregroundStyle(KyroTheme.textSecondary)
                     .accessibilityLabel("Code expires in \(Int(receiver.remaining / 60)) minutes")
-                Text("Your credentials are sent encrypted and are never shown in the code.")
-                    .font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
-                HStack(spacing: 24) {
-                    Button("Cancel") { receiver.cancel() }.buttonStyle(TVKyroChipStyle()).focused($focus, equals: .cancel)
-                    Button("New Code") { receiver.start() }.buttonStyle(TVKyroChipStyle()).focused($focus, equals: .retry)
-                }
             }
+            .padding(44)
+            .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 40, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 34) {
+                Text("Set Up with iPhone").font(.system(size: 64, weight: .bold))
+                VStack(alignment: .leading, spacing: 22) {
+                    step("1", "Open Kyro X on your iPhone and go to Live TV.")
+                    step("2", "Choose a provider, then Send to Apple TV.")
+                    step("3", "Scan the code, or type this one:")
+                }
+                Text(receiver.displayCode)
+                    .font(.system(size: 78, weight: .heavy).monospacedDigit())
+                    .padding(.horizontal, 34).padding(.vertical, 14)
+                    .background(Color.siloSurfaceVariant, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .accessibilityLabel("Pairing code \(receiver.displayCode.map(String.init).joined(separator: " "))")
+                Label(statusLine, systemImage: "iphone.radiowaves.left.and.right")
+                    .font(.system(size: 29, weight: .semibold)).foregroundStyle(KyroTheme.accentInk)
+                HStack(spacing: 20) {
+                    Button("Cancel") { receiver.cancel() }.buttonStyle(TVKyroActionStyle()).focused($focus, equals: .cancel)
+                    Button("New Code") { receiver.start() }.buttonStyle(TVKyroActionStyle()).focused($focus, equals: .retry)
+                }
+                Label("Sign-in details are sent encrypted and are never in the code.", systemImage: "lock.fill")
+                    .font(.system(size: 25)).foregroundStyle(KyroTheme.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { focus = .cancel }
     }
@@ -125,8 +123,8 @@ struct TVLiveTVPairingView: View {
 
     private func step(_ number: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(number).font(.system(size: 24, weight: .heavy)).foregroundStyle(KyroTheme.accentInk)
-            Text(text).font(.system(size: 26)).foregroundStyle(Color.siloOnSurface)
+            Text(number).font(.system(size: 28, weight: .heavy)).foregroundStyle(KyroTheme.accentInk)
+            Text(text).font(.system(size: 30)).foregroundStyle(Color.siloOnSurface)
         }
     }
 

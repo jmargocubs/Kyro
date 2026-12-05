@@ -82,6 +82,19 @@ enum TVLiveTVCategoryOrder {
     }
 }
 
+/// Play/Pause jumps through a long list: to the top, or from the top row to the bottom. Two quick
+/// presses of Up or Down are how people scroll, so those cannot mean "jump".
+enum TVLiveTVListJump {
+    /// Lists this long are worth a shortcut.
+    static let minimumCount = 24
+
+    static func target(from focused: String?, in ids: [String], columns: Int) -> String? {
+        guard ids.count >= minimumCount else { return nil }
+        let isAtTop = focused.map(ids.prefix(max(columns, 1)).contains) ?? false
+        return isAtTop ? ids.last : ids.first
+    }
+}
+
 /// A selected category is a child of Categories, not a disguised All Channels tab.
 struct TVLiveTVBrowseNavigation: Equatable {
     var section: TVLiveTVSection = .channels
@@ -593,37 +606,71 @@ struct TVLiveTVRootView: View {
         }
     }
 
+    /// The hint, and the shortcut it describes, appear only on lists long enough to need them.
+    @ViewBuilder
+    private func jumpHint(count: Int, noun: String) -> some View {
+        if count >= TVLiveTVListJump.minimumCount {
+            Label("\(count.formatted()) \(noun). Press Play/Pause to jump to the top or bottom.", systemImage: "playpause.fill")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(KyroTheme.textSecondary)
+        }
+    }
+
+    /// Scrolls first, because focus can only reach a card that is loaded, then moves focus there.
+    private func jump(in ids: [String], columns: Int, proxy: ScrollViewProxy, focus target: @escaping (String) -> FocusTarget) {
+        let current: String? = switch focusedControl {
+        case .category(let id), .channel(let id): id
+        default: nil
+        }
+        guard current != nil, let id = TVLiveTVListJump.target(from: current, in: ids, columns: columns) else { return }
+        proxy.scrollTo(id, anchor: id == ids.first ? .top : .bottom)
+        Task { @MainActor in
+            for _ in 0..<8 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !isTopMenuFocused, focusedControl != target(id) else { return }
+                focusedControl = target(id)
+            }
+        }
+    }
+
     private var categoryGrid: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVGrid(columns: categoryColumns, alignment: .leading, spacing: TVLiveTVPageLayout.rowSpacing) {
-                    categoryButton("All Channels", count: allChannelsCount, category: nil)
-                    ForEach(visibleCategories, id: \.self) { category in
-                        categoryButton(category, count: categoryCounts[category, default: 0], category: category)
+            VStack(alignment: .leading, spacing: 10) {
+                jumpHint(count: visibleCategories.count, noun: "categories")
+                ScrollView {
+                    LazyVGrid(columns: categoryColumns, alignment: .leading, spacing: TVLiveTVPageLayout.rowSpacing) {
+                        categoryButton("All Channels", count: allChannelsCount, category: nil)
+                        ForEach(visibleCategories, id: \.self) { category in
+                            categoryButton(category, count: categoryCounts[category, default: 0], category: category)
+                        }
                     }
+                    .scrollTargetLayout()
                 }
-                .scrollTargetLayout()
-            }
-            // Build 98 clipped this scroll view 98 pt above the screen edge with the last row cut
-            // off. It now runs to the edges and its margins rest the last row inside the safe area.
-            .tvEdgeToEdgeScroll(horizontalBleed: TVScreenLayout.pageHorizontalInset)
-            .scrollPosition(id: Binding(
-                get: { navigation.scrollAnchor },
-                set: { navigation.scrollAnchor = $0 }
-            ))
-            .onAppear {
-                let visible = visibleCategories
-                let allID = TVLiveTVBrowseFocusPlanner.allChannelsCardID
-                let anchor = navigation.scrollAnchor.flatMap { $0 == allID || visible.contains($0) ? $0 : nil }
-                    ?? pendingCategoryRestore.flatMap { visible.contains($0) ? $0 : nil }
-                if let anchor { proxy.scrollTo(anchor, anchor: .top) }
-                // Back from a category's channels removed the focused card; return to the
-                // category it came from. Showing the grid any other way leaves focus alone.
-                if let target = TVLiveTVBrowseFocusPlanner.categoryGridRestoration(
-                    pending: pendingCategoryRestore, visible: visible) {
-                    claimFocusAfterTeardown(.target(target))
+                // Build 98 clipped this scroll view 98 pt above the screen edge with the last row cut
+                // off. It now runs to the edges and its margins rest the last row inside the safe area.
+                .tvEdgeToEdgeScroll(horizontalBleed: TVScreenLayout.pageHorizontalInset)
+                .scrollPosition(id: Binding(
+                    get: { navigation.scrollAnchor },
+                    set: { navigation.scrollAnchor = $0 }
+                ))
+                .onAppear {
+                    let visible = visibleCategories
+                    let allID = TVLiveTVBrowseFocusPlanner.allChannelsCardID
+                    let anchor = navigation.scrollAnchor.flatMap { $0 == allID || visible.contains($0) ? $0 : nil }
+                        ?? pendingCategoryRestore.flatMap { visible.contains($0) ? $0 : nil }
+                    if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+                    // Back from a category's channels removed the focused card; return to the
+                    // category it came from. Showing the grid any other way leaves focus alone.
+                    if let target = TVLiveTVBrowseFocusPlanner.categoryGridRestoration(
+                        pending: pendingCategoryRestore, visible: visible) {
+                        claimFocusAfterTeardown(.target(target))
+                    }
+                    pendingCategoryRestore = nil
                 }
-                pendingCategoryRestore = nil
+                .onPlayPauseCommand {
+                    jump(in: [TVLiveTVBrowseFocusPlanner.allChannelsCardID] + visibleCategories,
+                         columns: TVLiveTVPageLayout.pageColumnCount, proxy: proxy) { .category($0) }
+                }
             }
         }
     }
@@ -697,6 +744,8 @@ struct TVLiveTVRootView: View {
                     .lineLimit(2)
             }
 
+            if navigation.selectedCategory != nil { jumpHint(count: matches.count, noun: "channels") }
+
             // The loading page keeps one position in this stack from the moment the category opens
             // until focus has left it, so the engine never sees the focused view replaced (see
             // `channelEntryHoldsAnchor`). Once results land it is invisible and the grid shows.
@@ -708,26 +757,32 @@ struct TVLiveTVRootView: View {
                                    ? "Hold Select on a channel to add it to Favorites."
                                    : "Try a different search or category.")
                 } else if !showsChannelLoading {
-                    ScrollView {
-                        LazyVGrid(columns: channelColumns, alignment: .leading, spacing: TVLiveTVPageLayout.channelRowSpacing) {
-                            ForEach(matches) { channel in
-                                TVLiveTVChannelCard(
-                                    channel: channel,
-                                    target: .channel(channel.id),
-                                    program: service.programPair(for: channel),
-                                    isFavorite: service.isFavorite(channel),
-                                    isPlaying: service.playerSession.activeChannelID == channel.id,
-                                    focus: $focusedControl,
-                                    play: { service.choose(channel, from: .list) },
-                                    toggleFavorite: { service.toggleFavorite(channel) },
-                                    hide: { hideChannel(channel) },
-                                    showInformation: { infoChannel = channel }
-                                )
-                                .onAppear { channelCardMounted(channel.id) }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVGrid(columns: channelColumns, alignment: .leading, spacing: TVLiveTVPageLayout.channelRowSpacing) {
+                                ForEach(matches) { channel in
+                                    TVLiveTVChannelCard(
+                                        channel: channel,
+                                        target: .channel(channel.id),
+                                        program: service.programPair(for: channel),
+                                        isFavorite: service.isFavorite(channel),
+                                        isPlaying: service.playerSession.activeChannelID == channel.id,
+                                        focus: $focusedControl,
+                                        play: { service.choose(channel, from: .list) },
+                                        toggleFavorite: { service.toggleFavorite(channel) },
+                                        hide: { hideChannel(channel) },
+                                        showInformation: { infoChannel = channel }
+                                    )
+                                    .onAppear { channelCardMounted(channel.id) }
+                                    .id(channel.id)
+                                }
                             }
                         }
+                        .tvEdgeToEdgeScroll(horizontalBleed: TVScreenLayout.pageHorizontalInset)
+                        .onPlayPauseCommand {
+                            jump(in: matches.map(\.id), columns: TVLiveTVPageLayout.pageColumnCount, proxy: proxy) { .channel($0) }
+                        }
                     }
-                    .tvEdgeToEdgeScroll(horizontalBleed: TVScreenLayout.pageHorizontalInset)
                 }
                 if showsChannelLoading || channelEntryHoldsAnchor {
                     statusPage(symbol: "line.3.horizontal.decrease.circle", title: "Loading channels",

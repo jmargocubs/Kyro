@@ -85,6 +85,8 @@ struct TVProviderSetupView: View {
                     .contentTransition(.opacity)
                     .padding(.top, 8)
                 if didFail {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 72)).foregroundStyle(KyroTheme.accentInk).padding(.top, 40)
                     Text(progress.message ?? "The provider could not be loaded.")
                         .font(.system(size: 29))
                         .foregroundStyle(KyroTheme.textSecondary)
@@ -134,7 +136,8 @@ struct TVProviderSetupView: View {
 
     private var channelCount: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(progress.count.accepted > 0 ? progress.count.accepted.formatted() : "—")
+            // Space is held from the start, so nothing moves when the first count arrives.
+            Text(progress.count.accepted.formatted())
                 .font(.system(size: 150, weight: .heavy).monospacedDigit())
                 .contentTransition(reduceMotion ? .identity : .numericText(value: Double(progress.count.accepted)))
                 .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: progress.count.accepted)
@@ -142,6 +145,7 @@ struct TVProviderSetupView: View {
                 .font(.system(size: 34, weight: .semibold))
                 .foregroundStyle(KyroTheme.textSecondary)
         }
+        .opacity(progress.count.accepted > 0 ? 1 : 0)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(progress.count.accepted.formatted()) channels")
     }

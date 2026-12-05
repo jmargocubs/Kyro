@@ -23,6 +23,10 @@ enum TVLiveTVPageLayout {
     static let categoryCardPadding: CGFloat = 20
     static var categoryCardHeight: CGFloat { categoryCardContentHeight + 2 * categoryCardPadding }
 
+    /// Columns on a full-width page.
+    static let pageColumnCount = columnCount(width: TVScreenLayout.referenceScreen.width
+                                             - 2 * TVScreenLayout.pageHorizontalInset)
+
     static func columnCount(width: CGFloat) -> Int {
         TVScreenLayout.adaptiveColumnCount(width: width, minimum: minimumCardWidth, spacing: columnSpacing)
     }

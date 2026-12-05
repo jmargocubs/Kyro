@@ -25,15 +25,17 @@ struct TVLiveTVProviderManagementView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 34) {
-                header
+        HStack(alignment: .top, spacing: 70) {
+            sidebar.frame(width: 480)
+            ScrollView {
                 providerList
+                    .padding(.horizontal, TVScreenLayout.focusRoom)
+                    .padding(.top, TVScreenLayout.focusRoom)
+                    .padding(.bottom, TVScreenLayout.overscan.bottom + TVScreenLayout.focusRoom)
             }
-            // The cover already sits inside the side safe area; keep only room for the rows' lift.
-            .padding(.horizontal, TVScreenLayout.focusRoom)
+            .ignoresSafeArea(edges: .bottom)
         }
-        .tvEdgeToEdgeScroll(topRoom: TVScreenLayout.sectionSpacing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .disabled(onboardingProgress != nil)
         .background(TVKyroAmbientBackdrop())
         .overlay {
@@ -54,7 +56,7 @@ struct TVLiveTVProviderManagementView: View {
                 focus = target
             }
         }
-        .sheet(isPresented: $showsAddProvider, onDismiss: {
+        .fullScreenCover(isPresented: $showsAddProvider, onDismiss: {
             if phoneSetupAfterAddSheet {
                 phoneSetupAfterAddSheet = false
                 showsPhoneSetup = true
@@ -103,33 +105,44 @@ struct TVLiveTVProviderManagementView: View {
         }
     }
 
-    /// The screen's own Back control, directly above the list, so Up from the rows always finds it.
-    private var header: some View {
-        HStack(spacing: 24) {
+    /// What this page is for and everything that is not about one provider.
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 18) {
             Button { dismiss() } label: { Label("Live TV", systemImage: "chevron.left") }
                 .buttonStyle(TVKyroChipStyle())
                 .focused($focus, equals: .back)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Providers").font(.system(size: 46, weight: .bold))
-                Text(refreshStatus)
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(KyroTheme.textSecondary)
-                    .lineLimit(1)
-                    .frame(height: 30, alignment: .leading)
-                    .accessibilityIdentifier("providers.refreshStatus")
-            }
-            .frame(width: 640, alignment: .leading)
-            Spacer()
+                .padding(.bottom, 22)
+            Text("Providers").font(.system(size: 60, weight: .bold))
+            Text(service.providers.isEmpty ? "Connect an M3U playlist or Xtream Codes account to watch Live TV."
+                 : "Choose what Live TV plays, or keep a provider up to date.")
+                .font(.system(size: 27)).foregroundStyle(KyroTheme.textSecondary)
+                .padding(.bottom, 22)
             Button { showsPhoneSetup = true } label: {
-                Label("Set up with iPhone", systemImage: "iphone.and.arrow.forward")
+                Label("Set Up with iPhone", systemImage: "iphone.and.arrow.forward").font(.system(size: 28, weight: .semibold))
             }
-            .buttonStyle(TVKyroChipStyle(isSelected: service.providers.isEmpty))
+            .buttonStyle(TVKyroRowStyle(isSelected: service.providers.isEmpty))
             .focused($focus, equals: .phoneSetup)
-            Button { showsAddProvider = true } label: { Label("Add Provider", systemImage: "plus") }
-                .buttonStyle(TVKyroChipStyle())
-                .focused($focus, equals: .addProvider)
-                .accessibilityIdentifier("providers.add")
+            Button { showsAddProvider = true } label: {
+                Label("Add Provider", systemImage: "plus").font(.system(size: 28, weight: .semibold))
+            }
+            .buttonStyle(TVKyroRowStyle())
+            .focused($focus, equals: .addProvider)
+            .accessibilityIdentifier("providers.add")
+            if !service.providers.isEmpty {
+                Button { showsHiddenManagement = true } label: {
+                    Label("Hidden Channels", systemImage: "eye.slash").font(.system(size: 28, weight: .semibold))
+                }
+                .buttonStyle(TVKyroRowStyle())
+                .focused($focus, equals: .hiddenManagement)
+            }
+            Text(refreshStatus)
+                .font(.system(size: 25, weight: .medium))
+                .foregroundStyle(KyroTheme.textSecondary)
+                .lineLimit(4)
+                .padding(.top, 20)
+                .accessibilityIdentifier("providers.refreshStatus")
         }
+        .padding(.top, TVScreenLayout.focusRoom)
         .focusSection()
     }
 
@@ -146,80 +159,84 @@ struct TVLiveTVProviderManagementView: View {
 
     @ViewBuilder
     private var providerList: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 34) {
             if service.providers.isEmpty {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Add your Live TV provider").font(.system(size: 38, weight: .bold))
-                    Text("Send one from the Kyro app on your iPhone, or type it in here.")
-                        .font(.system(size: 28))
-                        .foregroundStyle(KyroTheme.textSecondary)
+                VStack(spacing: 22) {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 90, weight: .medium)).foregroundStyle(KyroTheme.accentInk)
+                    Text("No provider yet").font(.system(size: 44, weight: .bold))
+                    Text("The quickest way is to send one from Kyro X on your iPhone. You can also type it in here.")
+                        .font(.system(size: 28)).foregroundStyle(KyroTheme.textSecondary)
+                        .multilineTextAlignment(.center).frame(maxWidth: 760)
                 }
-                .padding(.vertical, 60)
+                .frame(maxWidth: .infinity, minHeight: 640)
+                .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
             } else {
-                ForEach(service.providers) { provider in
-                    providerRow(provider)
-                }
-                Button("Hidden Channels and Categories", systemImage: "eye.slash") {
-                    showsHiddenManagement = true
-                }
-                .buttonStyle(TVKyroChipStyle())
-                .focused($focus, equals: .hiddenManagement)
-                .padding(.top, 16)
+                ForEach(service.providers) { provider in providerCard(provider) }
             }
         }
         .focusSection()
     }
 
-    private func providerRow(_ provider: LiveTVProvider) -> some View {
+    private func providerCard(_ provider: LiveTVProvider) -> some View {
         let isSelected = service.selectedProviderID == provider.id
-        return HStack(spacing: 18) {
+        let isRefreshing = refresher.isRunning(providerID: provider.id)
+        return VStack(alignment: .leading, spacing: 22) {
             Button {
                 service.selectProvider(provider.id)
                 Task { await service.prepareSelectedProvider() }
             } label: {
-                HStack(spacing: 22) {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 34))
-                        .foregroundStyle(isSelected ? .white : KyroTheme.textSecondary)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(provider.name).font(.system(size: 32, weight: .semibold))
-                        Text(TVProviderSummary.line(for: provider))
-                            .font(.system(size: 25))
-                            .foregroundStyle(KyroTheme.textSecondary)
+                HStack(spacing: 30) {
+                    Image(systemName: provider.kind == .xtream ? "server.rack" : "list.and.film")
+                        .font(.system(size: 42, weight: .medium))
+                        .frame(width: 100, height: 100)
+                        .background(KyroTheme.accent.opacity(0.85), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .foregroundStyle(.white)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(provider.name).font(.system(size: 38, weight: .bold))
+                        Text(TVProviderSummary.line(for: provider)).font(.system(size: 26)).opacity(0.75)
                     }
                     .lineLimit(1)
-                    Spacer()
+                    Spacer(minLength: 20)
+                    Label(isSelected ? "Watching" : "Use", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 27, weight: .semibold))
                 }
-                .padding(.horizontal, 28)
-                .frame(minHeight: 124)
-                .background(Color.siloSurfaceVariant, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            .buttonStyle(TVKyroCardFocusStyle(cornerRadius: 16))
+            .buttonStyle(TVKyroRowStyle(minHeight: 140))
             .focused($focus, equals: .provider(provider.id))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-            Button {
-                localError = refresher.refresh(providerID: provider.id, service: service)
-                    ? nil : "Another refresh is running. Try again when it finishes."
-            } label: {
-                Label(refresher.isRunning(providerID: provider.id) ? "Refreshing" : "Refresh",
-                      systemImage: "arrow.clockwise")
+            // Measured only while records are being counted; nothing else has a known total.
+            if isRefreshing, let progress = service.importProgress, progress.providerID == provider.id,
+               progress.stage == .importing, let fraction = progress.count.fraction {
+                TVKyroProgressLine(value: fraction, height: 8)
             }
-            .buttonStyle(TVKyroChipStyle())
-            .frame(width: 230)
-            .focused($focus, equals: .refresh(provider.id))
-            .accessibilityIdentifier("providers.refresh")
 
-            Button(role: .destructive) { providerToRemove = provider } label: {
-                Label("Remove", systemImage: "trash")
+            HStack(spacing: 18) {
+                Button {
+                    localError = refresher.refresh(providerID: provider.id, service: service)
+                        ? nil : "Another refresh is running. Try again when it finishes."
+                } label: {
+                    Label(isRefreshing ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(TVKyroChipStyle())
+                .focused($focus, equals: .refresh(provider.id))
+                .accessibilityIdentifier("providers.refresh")
+
+                Button(role: .destructive) { providerToRemove = provider } label: { Label("Remove", systemImage: "trash") }
+                    .buttonStyle(TVKyroChipStyle(isDestructive: true))
+                    .focused($focus, equals: .remove(provider.id))
             }
-            .buttonStyle(TVKyroChipStyle(isDestructive: true))
-            .focused($focus, equals: .remove(provider.id))
+        }
+        .padding(28)
+        .background(Color.siloSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay {
+            if isSelected { RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(KyroTheme.selectedBorder, lineWidth: 2) }
         }
     }
 }
 
-private enum TVAddProviderFocus: Hashable { case type, cancel, save, phone }
+private enum TVAddProviderFocus: Hashable { case kind(LiveTVProviderKind), cancel, save, phone }
 
 /// The typed provider form, shown only on request, so the Providers page leads with what is
 /// already connected.
@@ -240,74 +257,91 @@ struct TVAddProviderSheet: View {
     @FocusState private var focus: TVAddProviderFocus?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                HStack(spacing: 24) {
-                    Text("Add Provider").font(.system(size: 46, weight: .bold))
-                    Spacer()
-                    Button { onPhoneSetup() } label: {
-                        Label("Set up with iPhone", systemImage: "iphone.and.arrow.forward")
-                    }
-                    .buttonStyle(TVKyroChipStyle())
-                    .focused($focus, equals: .phone)
-                    Button("Cancel", action: onCancel)
-                        .buttonStyle(TVKyroChipStyle())
-                        .focused($focus, equals: .cancel)
-                        .accessibilityIdentifier("providers.add.cancel")
+        HStack(alignment: .top, spacing: 80) {
+            VStack(alignment: .leading, spacing: 18) {
+                TVKyroWordmarkView(width: 170).padding(.bottom, 20)
+                Text("Add Provider").font(.system(size: 60, weight: .bold))
+                Text("What did your provider give you?")
+                    .font(.system(size: 27)).foregroundStyle(KyroTheme.textSecondary)
+                    .padding(.bottom, 14)
+                kindButton(.m3u, title: "M3U Playlist", detail: "One link to a playlist")
+                kindButton(.xtream, title: "Xtream Codes", detail: "A server, username and password")
+                Spacer(minLength: 20)
+                Button { onPhoneSetup() } label: {
+                    Label("Use iPhone Instead", systemImage: "iphone.and.arrow.forward").font(.system(size: 28, weight: .semibold))
                 }
-                .focusSection()
-                form
-                if let localError {
-                    Label(localError, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(KyroTheme.accentInk).font(.system(size: 25, weight: .medium))
-                }
+                .buttonStyle(TVKyroRowStyle())
+                .focused($focus, equals: .phone)
+                Button("Cancel", action: onCancel)
+                    .font(.system(size: 28, weight: .semibold))
+                    .buttonStyle(TVKyroRowStyle())
+                    .focused($focus, equals: .cancel)
+                    .accessibilityIdentifier("providers.add.cancel")
             }
-            .padding(.horizontal, TVScreenLayout.focusRoom)
+            .frame(width: 540)
+            .focusSection()
+            ScrollView {
+                form.padding(.horizontal, TVScreenLayout.focusRoom)
+                    .padding(.vertical, TVScreenLayout.focusRoom)
+            }
         }
-        .tvEdgeToEdgeScroll(topRoom: TVScreenLayout.sectionSpacing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(TVKyroAmbientBackdrop())
-        .onAppear { focus = .type }
+        .onAppear { focus = .kind(kind) }
         .onExitCommand(perform: onCancel)
         .accessibilityIdentifier("providers.add.sheet")
     }
 
+    private func kindButton(_ option: LiveTVProviderKind, title: String, detail: String) -> some View {
+        Button { kind = option } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 30, weight: .semibold))
+                    Text(detail).font(.system(size: 24)).opacity(0.75)
+                }
+                Spacer(minLength: 10)
+                if kind == option { Image(systemName: "checkmark").font(.system(size: 28, weight: .bold)) }
+            }
+        }
+        .buttonStyle(TVKyroRowStyle(minHeight: 108, isSelected: kind == option))
+        .focused($focus, equals: .kind(option))
+        .accessibilityAddTraits(kind == option ? .isSelected : [])
+        .accessibilityIdentifier("liveTV.providerType.\(option.rawValue)")
+    }
+
     private var form: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Picker("Provider Type", selection: $kind) {
-                Text("M3U Playlist").tag(LiveTVProviderKind.m3u)
-                Text("Xtream Codes").tag(LiveTVProviderKind.xtream)
-            }
-            .pickerStyle(.segmented)
-            .font(.system(size: 30, weight: .semibold))
-            .frame(minHeight: 76)
-            .focused($focus, equals: .type)
-            .accessibilityIdentifier("liveTV.providerType")
-
-            TextField("Provider name", text: $name)
-                .modifier(TVLiveTVProviderFieldStyle())
+        VStack(alignment: .leading, spacing: 26) {
+            field("Name") { TextField("My Provider", text: $name) }
             if kind == .m3u {
-                TextField("M3U playlist URL", text: $playlistURL)
-                    .modifier(TVLiveTVProviderFieldStyle())
-                TextField("XMLTV guide URL (optional)", text: $xmltvURL)
-                    .modifier(TVLiveTVProviderFieldStyle())
+                field("Playlist address") { TextField("https://…", text: $playlistURL).keyboardType(.URL) }
+                field("TV guide address (optional)") { TextField("https://…", text: $xmltvURL).keyboardType(.URL) }
             } else {
-                TextField("Server URL", text: $serverURL)
-                    .modifier(TVLiveTVProviderFieldStyle())
-                TextField("Username", text: $username)
-                    .modifier(TVLiveTVProviderFieldStyle())
-                SecureField("Password", text: $password)
-                    .modifier(TVLiveTVProviderFieldStyle())
+                field("Server address") { TextField("https://…", text: $serverURL).keyboardType(.URL) }
+                field("Username") { TextField("Username", text: $username) }
+                field("Password") { SecureField("Password", text: $password) }
             }
-
-            Text("Your sign-in details stay in this Apple TV’s keychain.")
-                .font(.system(size: 25))
-                .foregroundStyle(KyroTheme.textSecondary)
+            if let localError {
+                Label(localError, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(KyroTheme.accentInk).font(.system(size: 27, weight: .medium))
+            }
             Button("Add Provider", action: saveProvider)
                 .buttonStyle(TVKyroActionStyle(isPrimary: true))
                 .disabled(!canSave || isSubmitting)
                 .focused($focus, equals: .save)
+                .padding(.top, 10)
+            Label("Your sign-in details stay in this Apple TV’s keychain.", systemImage: "lock.fill")
+                .font(.system(size: 25))
+                .foregroundStyle(KyroTheme.textSecondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .focusSection()
+    }
+
+    private func field(_ label: String, @ViewBuilder input: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(label).font(.system(size: 26, weight: .semibold)).foregroundStyle(KyroTheme.textSecondary)
+            input().modifier(TVLiveTVProviderFieldStyle()).accessibilityLabel(label)
+        }
     }
 
     private var canSave: Bool {

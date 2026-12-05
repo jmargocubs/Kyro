@@ -139,7 +139,7 @@ struct TVLiveTVChannelFace: View {
     var logoSize = CGSize(width: 200, height: 104)
 
     var body: some View {
-        LinearGradient(colors: [Color(hex: "#29292B"), Color(hex: "#161617")],
+        LinearGradient(colors: [Color.siloSurfaceElevated, Color.siloSurface],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
