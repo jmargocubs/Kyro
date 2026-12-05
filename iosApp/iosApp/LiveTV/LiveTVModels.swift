@@ -189,8 +189,8 @@ struct LiveTVChannel: Hashable, Identifiable, Sendable {
     let logoURL: URL?
     let category: String
     var streamID: Int? = nil
-    /// The provider's advertised catch-up, set at import. Nil for a channel restored from cache,
-    /// which is not playable until the playlist is downloaded again.
+    /// The provider's advertised catch-up, set at import. Nil for an M3U channel
+    /// restored from cache, which is not playable until the playlist is downloaded again.
     var archive: LiveTVArchiveSupport? = nil
 }
 
@@ -806,6 +806,14 @@ final class LiveTVPlaybackController {
     /// An archive failed before its first frame. Returning true means the session started another
     /// address for it.
     @ObservationIgnored var onArchiveStartFailure: ((LiveTVArchiveRequest, LiveTVPlaybackFailure) -> Bool)?
+    /// A start failed before its first frame. Returning true repeats it, over another transport.
+    @ObservationIgnored var onStartFailure: ((LiveTVPlaybackFailure, String?) -> Bool)?
+    /// How many times a playing live channel that stops may be tuned again without the viewer.
+    /// Zero shows the failure at once.
+    @ObservationIgnored var automaticRestartBudget = 0
+    static let automaticRestartSpacingSeconds: Double = 30
+    @ObservationIgnored private(set) var automaticRestarts = 0
+    @ObservationIgnored private var lastAutomaticRestartAt: Double?
     @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private(set) var activeURL: URL?
     @ObservationIgnored private(set) var hasStartedPlayback = false
@@ -840,12 +848,28 @@ final class LiveTVPlaybackController {
     func play(channelID: String, url: URL, archive: LiveTVArchiveRequest? = nil) {
         // The same channel live and from its archive are different streams.
         guard activeChannelID != channelID || activeArchive != archive || !holdsAudio else { return }
+        resetAutomaticRestarts()
         start(channelID: channelID, url: url, archive: archive)
     }
 
     func retry() {
         guard state == .failed, let channelID = activeChannelID, let url = activeURL else { return }
+        resetAutomaticRestarts()
         start(channelID: channelID, url: url, archive: activeArchive)
+    }
+
+    /// Reloads the channel playing now so changed playback options take effect. Nothing else may
+    /// restart a healthy stream.
+    func reloadForNewOptions() {
+        guard holdsAudio, let channelID = activeChannelID, let url = activeURL, activeArchive == nil else { return }
+        start(channelID: channelID, url: url)
+    }
+
+    /// The engine's connection dropped before any data. Its own retries would repeat the same
+    /// request for about 15 seconds, so a start that has another way to try takes it now.
+    func connectionDroppedBeforeData(generation: Int) {
+        guard generation == self.generation, state == .connecting, !hasStartedPlayback else { return }
+        fail(.network, detail: "connectionDropped")
     }
 
     /// The same archive request at another address (the panel's other URL form).
@@ -1098,13 +1122,41 @@ final class LiveTVPlaybackController {
     }
 
     private func fail(_ failure: LiveTVPlaybackFailure, detail: String?) {
-        KyroLifecycleJournal.record("livetv", "session_failed", "\(failure)")
+        KyroLifecycleJournal.record("livetv", "session_failed", "\(failure) detail=\(detail ?? "none")")
+        if !hasStartedPlayback, let activeChannelID, let activeURL, onStartFailure?(failure, detail) == true {
+            start(channelID: activeChannelID, url: activeURL, archive: activeArchive)
+            return
+        }
+        if restartsAutomatically(after: failure), let activeChannelID, let activeURL {
+            automaticRestarts += 1
+            lastAutomaticRestartAt = scheduler.now
+            KyroLifecycleJournal.record("livetv", "automatic_restart", "\(automaticRestarts) after=\(failure)")
+            start(channelID: activeChannelID, url: activeURL)
+            return
+        }
         if let activeArchive, !hasStartedPlayback, onArchiveStartFailure?(activeArchive, failure) == true { return }
         invalidateCurrentStream()
         output?.clear(final: false)
         state = .failed
         errorMessage = failure.message
         failureDetail = detail
+    }
+
+    /// A live channel that was playing and stopped for a reason a fresh connection can cure. Never
+    /// over the viewer's pause, and not after the engine's own renewals have all been spent.
+    private func restartsAutomatically(after failure: LiveTVPlaybackFailure) -> Bool {
+        guard hasStartedPlayback, activeArchive == nil, state == .playing || state == .buffering,
+              automaticRestarts < automaticRestartBudget else { return false }
+        if let last = lastAutomaticRestartAt, scheduler.now - last < Self.automaticRestartSpacingSeconds { return false }
+        switch failure {
+        case .streamEnded, .stalled, .audioUnavailable, .network, .timeout: return true
+        default: return false
+        }
+    }
+
+    private func resetAutomaticRestarts() {
+        automaticRestarts = 0
+        lastAutomaticRestartAt = nil
     }
 
     private func invalidateCurrentStream() {
@@ -1156,6 +1208,14 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
     @ObservationIgnored private var audioSessionClaim: AetherAudioSessionOwnership.Claim?
     @ObservationIgnored private var startupTrace: LiveTVStartupTrace?
     @ObservationIgnored private var playingReadyGeneration: Int?
+    /// Chooses how a stream's bytes reach the player. Nil plays every address as given.
+    @ObservationIgnored var transport: (any LiveTVTransportRouting)? {
+        didSet {
+            controller.onStartFailure = { [weak self] failure, detail in
+                self?.transport?.takesOtherTransport(after: failure, detail: detail) ?? false
+            }
+        }
+    }
     /// Fired only after the controller accepts a playing transition for its current generation.
     @ObservationIgnored var onPlayingReady: ((String, Int) -> Void)?
 
@@ -1186,6 +1246,7 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
             return
         }
         self.startupTrace = startupTrace
+        transport?.tuneBegan()
         controller.play(channelID: channel.id, url: channel.streamURL)
     }
 
@@ -1199,6 +1260,7 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
             controller.refuse(channelID: channel.id, url: url, failure: .otherVideoActive)
             return
         }
+        transport?.tuneBegan()
         controller.play(channelID: channel.id, url: url, archive: request)
     }
 
@@ -1218,6 +1280,7 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
             controller.refuse(channelID: channelID, url: url, failure: .otherVideoActive)
             return
         }
+        transport?.tuneBegan()
         controller.retry()
     }
 
@@ -1254,19 +1317,24 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         loadTask = Task { @MainActor [weak self] in
             // Rapid channel changes queue several of these; only the newest may reach the engine.
             guard !Task.isCancelled, self?.controller.generation == generation else { return }
+            var address = url
+            if let self, let transport = self.transport, let channelID = self.controller.activeChannelID {
+                address = await transport.address(for: url, route: route, channelID: channelID)
+                guard !Task.isCancelled, self.controller.generation == generation else { return }
+            }
             do {
-                try await engine.load(url, route: route)
+                try await engine.load(address, route: route)
                 self?.controller.loadReturned(generation: generation)
             } catch is CancellationError {
                 // A newer load or a stop superseded this one; the successor owns the session.
             } catch let error as LiveTVEngineLoadError {
-                self?.controller.loadFailed(error, generation: generation)
-                self?.startupTrace?.record("playback_failed")
-                self?.startupTrace = nil
+                guard let self, self.controller.generation == generation else { return }
+                self.controller.loadFailed(error, generation: generation)
+                self.finishFailedTrace()
             } catch {
-                self?.controller.loadFailed(LiveTVEngineLoadError(failure: .unknown, detail: nil), generation: generation)
-                self?.startupTrace?.record("playback_failed")
-                self?.startupTrace = nil
+                guard let self, self.controller.generation == generation else { return }
+                self.controller.loadFailed(LiveTVEngineLoadError(failure: .unknown, detail: nil), generation: generation)
+                self.finishFailedTrace()
             }
         }
     }
@@ -1289,7 +1357,28 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         engine.stop(final: final, releaseAudioSession: release)
     }
 
+    /// The engine's log reports a dropped connection well before the engine gives up on it. Waits
+    /// briefly, so a status the provider did send is reported as that status instead.
+    func connectionDroppedBeforeData() {
+        guard controller.state == .connecting, transport?.canTakeOtherTransport == true else { return }
+        let generation = controller.generation
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            self?.controller.connectionDroppedBeforeData(generation: generation)
+        }
+    }
+
+    /// Reloads the live channel so changed playback options take effect.
+    func reloadForNewOptions() { controller.reloadForNewOptions() }
+
     // MARK: Private
+
+    /// A start that moved to another transport has not failed yet.
+    private func finishFailedTrace() {
+        guard controller.state == .failed else { return }
+        startupTrace?.record("playback_failed", detail: controller.failureDetail)
+        startupTrace = nil
+    }
 
     private func resolveEngine() -> (any LiveTVEngineDriving)? {
         if let engine { return engine }
@@ -1304,13 +1393,11 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
                     if let channelID = controller.activeChannelID,
                        self?.playingReadyGeneration != generation {
                         self?.playingReadyGeneration = generation
+                        self?.transport?.playbackStarted(channelID: channelID)
                         self?.onPlayingReady?(channelID, generation)
                     }
                 }
-                if controller.state == .failed {
-                    self?.startupTrace?.record("playback_failed")
-                    self?.startupTrace = nil
-                }
+                self?.finishFailedTrace()
             }
         }
         created.onLiveSourceReset = { [weak self] in

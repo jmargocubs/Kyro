@@ -8,6 +8,10 @@ struct LiveTVChannelSnapshot: Codable, Equatable, Sendable {
         let guideID: String?
         let name: String
         let category: String
+        /// Xtream only: the provider's public channel number and its catch-up window. Neither is a
+        /// credential, and with the account from the Keychain they make a cached channel playable.
+        var streamID: Int? = nil
+        var archiveDays: Int? = nil
     }
     let version: Int
     let providerID: UUID
@@ -20,7 +24,8 @@ struct LiveTVChannelSnapshot: Codable, Equatable, Sendable {
         self.providerID = providerID
         self.savedAt = savedAt
         self.channels = Self.safeEntries(providerID: providerID, entries: channels.map {
-            Entry(id: $0.id, guideID: $0.guideID, name: $0.name, category: $0.category)
+            Entry(id: $0.id, guideID: $0.guideID, name: $0.name, category: $0.category, streamID: $0.streamID,
+                  archiveDays: $0.archive?.source == .xtream ? $0.archive?.days : nil)
         }, secrets: secrets)
     }
 
@@ -53,11 +58,15 @@ struct LiveTVChannelSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    func materialize() -> [LiveTVChannel] {
-        channels.map { entry in
-            // Cached rows are browseable, not playable. Never retain a stream address on disk.
+    /// No stream address is ever stored. `address` builds one in memory for an Xtream channel from
+    /// the account in the Keychain; a channel without one is browseable, not playable.
+    func materialize(address: (Int) -> URL? = { _ in nil }) -> [LiveTVChannel] {
+        let blank = URL(string: "about:blank")!
+        return channels.map { entry in
             LiveTVChannel(id: entry.id, guideID: entry.guideID, name: entry.name,
-                          streamURL: URL(string: "about:blank")!, logoURL: nil, category: entry.category)
+                          streamURL: entry.streamID.flatMap(address) ?? blank, logoURL: nil, category: entry.category,
+                          streamID: entry.streamID,
+                          archive: entry.archiveDays.flatMap { .xtream(archive: 1, durationDays: $0) })
         }
     }
 }
@@ -141,9 +150,10 @@ actor LiveTVChannelSnapshotStore {
         return safeSnapshot
     }
 
-    func loadCatalog(providerID: UUID, secrets: LiveTVSnapshotSecrets = LiveTVSnapshotSecrets()) -> LiveTVCachedCatalog? {
+    func loadCatalog(providerID: UUID, secrets: LiveTVSnapshotSecrets = LiveTVSnapshotSecrets(),
+                     address: @Sendable (Int) -> URL? = { _ in nil }) -> LiveTVCachedCatalog? {
         guard let snapshot = load(providerID: providerID, secrets: secrets), !snapshot.channels.isEmpty else { return nil }
-        let channels = snapshot.materialize()
+        let channels = snapshot.materialize(address: address)
         return LiveTVCachedCatalog(channels: channels, categories: LiveTVChannel.orderedCategories(of: channels))
     }
 

@@ -12,8 +12,9 @@ import UIKit
 /// names). Never stream or channel names, URLs, server names, account or profile data. `record`
 /// also strips anything after 160 characters and every line break.
 ///
-/// Storage: `Library/Application Support/Diagnostics/kyro-lifecycle.log`, one line per event,
-/// rotated to `kyro-lifecycle.1.log` at 192 KB, so at most ~384 KB. Copy it from Live TV Settings ›
+/// Storage: `Library/Application Support/Diagnostics/kyro-lifecycle.log` (`Library/Caches/Diagnostics`
+/// on Apple TV, whose hardware refuses writes to Application Support), one line per event, rotated to
+/// `kyro-lifecycle.1.log` at 192 KB, so at most ~384 KB. Copy it from Live TV Settings ›
 /// Diagnostics, or read it over USB from the app's data container (`devicectl device copy from
 /// --domain-type appDataContainer --domain-identifier com.cubbiestream.kyro`).
 enum KyroLifecycleJournal {
@@ -30,8 +31,13 @@ enum KyroLifecycleJournal {
     nonisolated(unsafe) static var directory: URL? = {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
               !ProcessInfo.processInfo.processName.hasPrefix("xctest") else { return nil }
+        #if os(tvOS)
+        let base = FileManager.SearchPathDirectory.cachesDirectory
+        #else
+        let base = FileManager.SearchPathDirectory.applicationSupportDirectory
+        #endif
         return FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .urls(for: base, in: .userDomainMask).first?
             .appendingPathComponent("Diagnostics", isDirectory: true)
     }()
 

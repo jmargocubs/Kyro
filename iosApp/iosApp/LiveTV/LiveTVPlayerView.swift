@@ -21,11 +21,17 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
     private var runtimeID: UUID?
     private var runtimeGeneration = 0
     private var runtimeRoute = "unknown"
+    private var bufferIsLow = false
+    private var producerRestarts = 0
 
     init() throws {
         engine = try AetherEngine()
         engine.logTag = "livetv"
+        #if os(tvOS)
+        engine.videoGravity = TVLivePlaybackOptions.load().scaling.gravity
+        #else
         engine.videoGravity = .resizeAspect
+        #endif
         // `playbackPhase` tracks motion, unlike `state`, which turns `.playing` as soon as the
         // engine calls play() on a live join that may not move for seconds.
         engine.$playbackPhase
@@ -47,6 +53,9 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
             // seeks land only inside what is held, and anything else is requested again.
             options = LoadOptions(isLive: false, sequentialOrigin: true, declaredDurationSeconds: duration)
         }
+        #if os(tvOS)
+        TVLivePlaybackOptions.load().apply(to: &options)
+        #endif
         do {
             _ = try await engine.load(url: url, options: options)
         } catch is CancellationError {
@@ -102,10 +111,10 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
         case .error: .failed(Self.failure(engine.errorInfo), detail: Self.detail(engine.errorInfo))
         }
         if case .playing = phase {
-            if runtimeSession == nil { beginRuntimeDiagnostics() }
-            else { captureRuntimeSnapshot() }
+            if runtimeSession == nil { beginRuntimeDiagnostics(phase) }
+            else { captureRuntimeSnapshot(phase) }
         } else if runtimeSession != nil {
-            captureRuntimeSnapshot()
+            captureRuntimeSnapshot(phase)
             switch phase {
             case .ended: finishRuntimeDiagnostics(phase: "ended")
             case .error: finishRuntimeDiagnostics(phase: "error")
@@ -127,20 +136,43 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
         }
     }
 
-    private func beginRuntimeDiagnostics() {
+    private func beginRuntimeDiagnostics(_ phase: PlaybackPhase) {
         guard let runtimeID else { return }
         let now = ProcessInfo.processInfo.systemUptime
         runtimeSession = RuntimeAudioDiagnosticSession(sessionID: runtimeID, generation: runtimeGeneration,
-            route: runtimeRoute, startedAt: now, initial: runtimeSnapshot())
+            route: runtimeRoute, startedAt: now, initial: runtimeSnapshot(phase))
         persistRuntime()
         engine.$audioDelivery.sink { [weak self] _ in self?.captureRuntimeSnapshot() }.store(in: &runtimeCancellables)
         engine.$activeAudioDecoder.sink { [weak self] _ in self?.captureRuntimeSnapshot() }.store(in: &runtimeCancellables)
         engine.$audioTracks.sink { [weak self] _ in self?.captureRuntimeSnapshot() }.store(in: &runtimeCancellables)
         engine.$activeAudioTrackIndex.sink { [weak self] _ in self?.captureRuntimeSnapshot() }.store(in: &runtimeCancellables)
+        // A dropout without a phase change leaves its trace here: a drained buffer or a restarted
+        // producer. Sampled once a second by the engine; only changes are written.
+        bufferIsLow = false
+        producerRestarts = 0
+        engine.diagnostics.$liveTelemetry.sink { [weak self] sample in self?.observe(sample) }.store(in: &runtimeCancellables)
     }
 
-    private func runtimeSnapshot() -> RuntimeAudioDiagnosticSession.Snapshot {
-        let phase: String = switch engine.playbackPhase {
+    private func observe(_ sample: LiveTelemetry?) {
+        guard let sample, case .playing = engine.playbackPhase else { return }
+        if let buffer = sample.forwardBufferSeconds {
+            if !bufferIsLow, buffer < 0.75 {
+                bufferIsLow = true
+                recordSystemAudioEvent("buffer_low_ms", value: String(Int(max(0, buffer) * 1000)))
+            } else if bufferIsLow, buffer > 2 {
+                bufferIsLow = false
+                recordSystemAudioEvent("buffer_recovered", value: String(Int(buffer)))
+            }
+        }
+        if sample.producerRestartCount > producerRestarts {
+            producerRestarts = sample.producerRestartCount
+            recordSystemAudioEvent("producer_restart", value: String(producerRestarts))
+        }
+    }
+
+    /// `phase` is the one being published: the engine announces a change before it stores it.
+    private func runtimeSnapshot(_ published: PlaybackPhase?) -> RuntimeAudioDiagnosticSession.Snapshot {
+        let phase: String = switch published ?? engine.playbackPhase {
         case .idle: "idle"
         case .loading: "loading"
         case .playing: "playing"
@@ -164,9 +196,9 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
         return normalized.isEmpty ? nil : String(normalized.prefix(80))
     }
 
-    private func captureRuntimeSnapshot() {
+    private func captureRuntimeSnapshot(_ phase: PlaybackPhase? = nil) {
         guard var runtimeSession else { return }
-        guard runtimeSession.observe(runtimeSnapshot(), now: ProcessInfo.processInfo.systemUptime) else { return }
+        guard runtimeSession.observe(runtimeSnapshot(phase), now: ProcessInfo.processInfo.systemUptime) else { return }
         self.runtimeSession = runtimeSession
         persistRuntime()
     }
@@ -272,6 +304,13 @@ extension LiveTVPlayerSession {
         )
         #if os(iOS)
         reference.session = session
+        #elseif os(tvOS)
+        session.transport = LiveTVTransportRouter()
+        session.controller.automaticRestartBudget = 2
+        NotificationCenter.default.addObserver(forName: LiveTVConnectionWatch.droppedBeforeData, object: nil,
+                                               queue: .main) { [weak session] _ in
+            MainActor.assumeIsolated { session?.connectionDroppedBeforeData() }
+        }
         #endif
         return session
     }
@@ -1014,7 +1053,7 @@ private struct LiveTVTrackRow: View {
     }
 }
 
-private enum LiveTVTrackLabel {
+enum LiveTVTrackLabel {
     static func audio(_ track: TrackInfo) -> String {
         let candidates: [String?] = [track.name, track.language, track.isAtmos ? "Atmos" : nil,
                                      track.isAtmos ? nil : TrackLabels.audioLayout(

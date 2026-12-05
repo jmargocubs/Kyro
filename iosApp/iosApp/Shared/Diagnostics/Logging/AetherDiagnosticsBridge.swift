@@ -38,6 +38,9 @@ enum AetherDiagnosticsBridge {
         sink: @escaping (DiagnosticsVerbosity, DiagnosticsLogLevel, () -> String) -> Void
     ) -> (String) -> Void {
         { line in
+            #if os(tvOS)
+            LiveTVConnectionWatch.inspect(line)
+            #endif
             let verbosity = verbosity(for: line)
             sink(verbosity, level(for: line, verbosity: verbosity), { sanitizedLine(line) })
         }

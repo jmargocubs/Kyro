@@ -108,7 +108,7 @@ struct LiveTVProgrammeTimeline: Equatable, Sendable {
     /// because they carry `has_archive`). Overlapping or zero-length listings are dropped rather
     /// than shown out of order.
     static func make(guide: [EPGProgram], archive: [XtreamArchiveListing], support: LiveTVArchiveSupport?,
-                     panelZoneKnown: Bool, now: Date) -> Self {
+                     panelZoneKnown: Bool, now: Date, limit: Int = maximumEntries) -> Self {
         var byStart: [Int64: (program: EPGProgram, hasArchive: Bool?)] = [:]
         for program in guide where program.end > program.start {
             byStart[Self.key(program.start)] = (program, nil)
@@ -139,10 +139,10 @@ struct LiveTVProgrammeTimeline: Equatable, Sendable {
                                  phase: phase, availability: availability))
         }
         // Keep the programmes nearest now when a long archive would exceed the bound.
-        if entries.count > maximumEntries {
+        if entries.count > limit {
             let anchor = entries.firstIndex { $0.phase != .past } ?? entries.count
-            let upcoming = min(entries.count - anchor, maximumEntries / 4)
-            let past = maximumEntries - upcoming
+            let upcoming = min(entries.count - anchor, limit / 4)
+            let past = limit - upcoming
             entries = Array(entries[max(0, anchor - past)..<min(entries.count, anchor + upcoming)])
         }
         return Self(entries: entries)

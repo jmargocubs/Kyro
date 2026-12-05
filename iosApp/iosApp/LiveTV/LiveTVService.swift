@@ -113,6 +113,9 @@ final class LiveTVService {
     @ObservationIgnored private var upNextGeneration = 0
     /// Providers whose channels came from a playlist download in this process, so they can play.
     @ObservationIgnored private var liveCatalogs = Set<UUID>()
+    /// Catalogs whose channels can play: downloaded this session, or restored with addresses rebuilt
+    /// from the saved Xtream account. Only a download counts as fresh.
+    @ObservationIgnored private var playableCatalogs = Set<UUID>()
     @ObservationIgnored private var automaticRefreshAttempts: [UUID: Date] = [:]
     /// The one Live TV player session for the process, created on first playback. Views read it
     /// from here so a SwiftUI redraw never allocates a player or registers an audio claim.
@@ -277,12 +280,14 @@ final class LiveTVService {
         let secrets = snapshotSecrets(providerID: providerID)
         let epgSource = loadSourceConfiguration(providerID: providerID).flatMap(Self.epgFeedSource)
         if channelCatalogs[providerID] == nil,
-           let cached = await channelSnapshotStore.loadCatalog(providerID: providerID, secrets: secrets),
+           let cached = await channelSnapshotStore.loadCatalog(providerID: providerID, secrets: secrets,
+                                                               address: cachedStreamAddress(providerID: providerID)),
            // A download may have finished, or the provider been removed, while the file was read.
            channelCatalogs[providerID] == nil, providers.contains(where: { $0.id == providerID }) {
             channelCatalogs[providerID] = cached.channels
             categoryCatalogs[providerID] = cached.categories
             pruneRecentHistory(for: providerID, validChannels: cached.channels)
+            if cached.channels.contains(where: { isPlayable($0) }) { playableCatalogs.insert(providerID) }
             channelCatalogRevision &+= 1
             if selectedProviderID == providerID { scheduleHomePreviewRebuild() }
         }
@@ -380,6 +385,7 @@ final class LiveTVService {
         if importProgress?.providerID == id { importProgress = nil }
         cacheRestores.removeValue(forKey: id)?.cancel()
         liveCatalogs.remove(id)
+        playableCatalogs.remove(id)
         automaticRefreshAttempts[id] = nil
         providers.removeAll { $0.id == id }
         channelCatalogs[id] = nil
@@ -529,6 +535,7 @@ final class LiveTVService {
         channelCatalogRevision &+= 1
         if selectedProviderID == providerID { scheduleHomePreviewRebuild() }
         liveCatalogs.insert(providerID)
+        playableCatalogs.insert(providerID)
         if selectedProviderID == providerID {
             catalogNotice = loaded.hitChannelLimit
                 ? LiveTVCatalogNotice.channelLimitReached(limit: Self.maximumChannels)
@@ -1029,7 +1036,7 @@ final class LiveTVService {
     /// Cached rows are browseable, not playable. A tap needs this session's downloaded catalog,
     /// so wait for a due refresh, but only until the channels are in (never for the guide).
     private func awaitPlayableCatalog(_ providerID: UUID) async {
-        guard !liveCatalogs.contains(providerID) else { return }
+        guard !playableCatalogs.contains(providerID) else { return }
         let token = UUID()
         sportsPrepare = (token, false)
         Task { [weak self] in
@@ -1038,7 +1045,7 @@ final class LiveTVService {
         }
         let deadline = Date().addingTimeInterval(Self.sportsCatalogWaitSeconds)
         // The refresh publishes channels before it downloads the guide; stop waiting then.
-        while !liveCatalogs.contains(providerID), Date() < deadline, !Task.isCancelled,
+        while !playableCatalogs.contains(providerID), Date() < deadline, !Task.isCancelled,
               sportsPrepare?.token == token, sportsPrepare?.finished == false {
             try? await Task.sleep(for: .milliseconds(150))
         }
@@ -1053,7 +1060,7 @@ final class LiveTVService {
         sportsIndexValue = nil
         sportsGuideKeyCache = nil
         let catalog = channelCatalogs[providerID] ?? []
-        let isLive = liveCatalogs.contains(providerID) && providers.contains(where: { $0.id == providerID })
+        let isLive = playableCatalogs.contains(providerID) && providers.contains(where: { $0.id == providerID })
         let task = Task.detached(priority: .userInitiated) { () -> KyroSportsChannelIndex? in
             // A downloaded catalog holds only web stream URLs; a cached one holds none.
             let playable = isLive ? catalog.filter { ["http", "https"].contains($0.streamURL.scheme?.lowercased() ?? "") } : []
@@ -1083,7 +1090,7 @@ final class LiveTVService {
     /// playable catalog is loaded, or when the provider, catalog or guide changed while building.
     /// No download, no playback.
     func sportsMatchReport(for game: KyroSportsGame, now: Date = .now) async -> KyroSportsMatchReport? {
-        guard let providerID = selectedProviderID, liveCatalogs.contains(providerID),
+        guard let providerID = selectedProviderID, playableCatalogs.contains(providerID),
               let index = await sportsChannelIndex(for: providerID), !Task.isCancelled else { return nil }
         let generation = guideGenerations.generation(for: providerID)
         let guide = guideIndexes[providerID]
@@ -1238,7 +1245,9 @@ final class LiveTVService {
     }
 
     private func rejectCachedPlayback() {
-        if selectedProviderID != nil { errorMessage = "Refresh the playlist to play this channel." }
+        if selectedProviderID != nil { errorMessage = playlistRefresh == nil
+            ? "This channel isn’t available right now. Refresh the provider, then try again."
+            : "Channels are still updating. Try again in a moment." }
     }
 
     func toggleFavorite(_ channel: LiveTVChannel) {
@@ -1600,6 +1609,20 @@ final class LiveTVService {
         return try? JSONDecoder().decode(LiveTVSourceConfiguration.self, from: data)
     }
 
+    /// Addresses for cached Xtream channels, so they play at launch instead of after the whole
+    /// playlist has downloaded again. Built in memory; the snapshot holds no address or credential.
+    private func cachedStreamAddress(providerID: UUID) -> @Sendable (Int) -> URL? {
+        guard let source = loadSourceConfiguration(providerID: providerID), source.kind == .xtream,
+              let server = source.serverURL, let username = source.username, let password = source.password else {
+            return { _ in nil }
+        }
+        let formats = providers.first { $0.id == providerID }?.allowedOutputFormats ?? []
+        return { streamID in
+            try? XtreamURLBuilder.streamURL(server: server, username: username, password: password,
+                                            streamID: streamID, extension: nil, allowedOutputFormats: formats)
+        }
+    }
+
     private static func epgFeedSource(_ source: LiveTVSourceConfiguration) -> EPGFeedSource? {
         switch source.kind {
         case .m3u:
@@ -1761,7 +1784,7 @@ extension LiveTVService: KyroSportsLiveNowSource {
         }
         // Cached rows are not playable; wait for this session's download (Sports Hub prewarm
         // runs the due-only refresh). Live Now itself never starts one.
-        guard liveCatalogs.contains(providerID) else {
+        guard playableCatalogs.contains(providerID) else {
             return isLoading || playlistRefresh != nil || isPrewarmingSports ? .catalogLoading : .catalogUnavailable
         }
         return .ready(KyroSportsLiveNowRevision(providerID: providerID, catalogRevision: channelCatalogRevision,
