@@ -117,7 +117,7 @@ final class KyroTVMarqueeTests: XCTestCase {
 
     func testReplayActionsReturnToLive() {
         func actions(isReplay: Bool) -> [TVLivePlayerAction] {
-            TVLivePlayerAction.available(state: .playing, canRetry: false, isFavorite: false, hasOptions: true,
+            TVLivePlayerAction.available(state: .playing, canRetry: false, isFavorite: false, hasPicture: true,
                                          isReplay: isReplay, canStartOver: true, hasCatchUp: true)
         }
         XCTAssertTrue(actions(isReplay: true).contains(.returnToLive))
@@ -138,12 +138,60 @@ final class KyroTVMarqueeTests: XCTestCase {
     }
 
     func testPlayerOffersOnlyWorkingActions() {
-        let failed = TVLivePlayerAction.available(state: .failed, canRetry: true, isFavorite: true, hasOptions: false)
+        let failed = TVLivePlayerAction.available(state: .failed, canRetry: true, isFavorite: true, hasPicture: false)
         XCTAssertEqual(failed.first, .retry)
         XCTAssertTrue(failed.contains(.unfavorite))
-        XCTAssertFalse(failed.contains(.options))
-        XCTAssertFalse(TVLivePlayerAction.available(state: .playing, canRetry: true, isFavorite: false, hasOptions: true)
+        XCTAssertTrue(failed.contains(.options), "stream details help most when a channel fails")
+        XCTAssertFalse(TVLivePlayerAction.available(state: .playing, canRetry: true, isFavorite: false, hasPicture: true)
             .contains(.retry))
+    }
+
+    func testEarlierProgramsListOneChannelsHistoryNewestFirst() {
+        let hour: TimeInterval = 3600
+        func program(_ title: String, hoursAgo: Double) -> EPGProgram {
+            EPGProgram(channelID: "1", start: noon.addingTimeInterval(-hoursAgo * hour),
+                       end: noon.addingTimeInterval((1 - hoursAgo) * hour), title: title)
+        }
+        let channel = LiveTVChannel(id: "1", guideID: "1", name: "News", streamURL: URL(string: "https://tv.example/1.ts")!,
+                                    logoURL: nil, category: "News", streamID: 1,
+                                    archive: LiveTVArchiveSupport(source: .xtream, days: 2))
+        let guide = [program("Too old", hoursAgo: 60), program("Yesterday", hoursAgo: 26), program("Earlier", hoursAgo: 2),
+                     program("Now", hoursAgo: 0.5), program("Later", hoursAgo: -2)]
+        let days = TVArchiveHistory.days(channel: channel, guide: guide, archive: [], panelZoneKnown: true, now: noon)
+        XCTAssertEqual(days.flatMap(\.entries).map(\.title), ["Now", "Earlier", "Yesterday"])
+        XCTAssertGreaterThanOrEqual(days.count, 2, "each day has its own page")
+        let noClock = TVArchiveHistory.days(channel: channel, guide: guide, archive: [], panelZoneKnown: false, now: noon)
+        XCTAssertFalse(noClock.flatMap(\.entries).contains(where: \.isPlayable), "never marked replayable without a panel clock")
+    }
+
+    func testPlayPauseJumpsToTheTopThenTheBottom() {
+        let ids = (0..<60).map(String.init)
+        XCTAssertEqual(TVLiveTVListJump.target(from: "30", in: ids, columns: 5), "0")
+        XCTAssertEqual(TVLiveTVListJump.target(from: "3", in: ids, columns: 5), "59")
+        XCTAssertEqual(TVLiveTVListJump.target(from: "59", in: ids, columns: 5), "0")
+        XCTAssertNil(TVLiveTVListJump.target(from: "0", in: Array(ids.prefix(10)), columns: 5), "short lists need no shortcut")
+    }
+
+    func testPlaybackOptionsPersistAndDefaultToFast() {
+        let defaults = UserDefaults(suiteName: #function)!
+        defaults.removePersistentDomain(forName: #function)
+        XCTAssertEqual(TVLivePlaybackOptions.load(from: defaults), TVLivePlaybackOptions())
+        let saved = TVLivePlaybackOptions(buffering: .steady, decoder: .software, scaling: .fill)
+        saved.save(to: defaults)
+        XCTAssertEqual(TVLivePlaybackOptions.load(from: defaults), saved)
+    }
+
+    func testCachedXtreamChannelsPlayWithoutStoringAnAddress() throws {
+        let provider = UUID()
+        let channel = LiveTVChannel(id: "\(provider.uuidString):\(String(repeating: "a", count: 64))", guideID: nil, name: "News",
+                                    streamURL: URL(string: "https://panel.example/live/user/secret/7.ts")!,
+                                    logoURL: nil, category: "News", streamID: 7)
+        let snapshot = LiveTVChannelSnapshot(providerID: provider, channels: [channel])
+        let stored = String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
+        XCTAssertFalse(stored.contains("secret") || stored.contains("panel.example"))
+        XCTAssertEqual(snapshot.materialize().first?.streamURL.scheme, "about")
+        let rebuilt = snapshot.materialize { URL(string: "https://panel.example/live/user/secret/\($0).ts") }
+        XCTAssertEqual(rebuilt.first?.streamURL, channel.streamURL)
     }
 
     // MARK: Provider setup

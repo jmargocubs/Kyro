@@ -457,7 +457,7 @@ final class LiveTVChannelSnapshotTests: XCTestCase {
         // Cached rows carry no stream address, so they cannot open the player.
         service.choose(news, from: .list)
         XCTAssertNil(service.presentation.channel(for: .list))
-        XCTAssertEqual(service.errorMessage, "Refresh the playlist to play this channel.")
+        XCTAssertEqual(service.errorMessage, "This channel isn’t available right now. Refresh the provider, then try again.")
 
         // Returning to Live TV straight after a failure does not retry the download.
         await service.prepareSelectedProvider()

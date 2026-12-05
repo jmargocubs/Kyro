@@ -16,9 +16,10 @@ final class KyroTVSportsTests: XCTestCase {
     }
 
     private func game(_ rawID: String, status: KyroGameStatus, league: KyroSportLeague = .nba,
-                      home: Int? = 100, away: Int? = 98, tbd: Bool = false) -> KyroSportsGame {
+                      home: Int? = 100, away: Int? = 98, tbd: Bool = false,
+                      team: String = "Celtics") -> KyroSportsGame {
         let awayTeam = KyroSportsTeam(id: "a\(rawID)", league: league, abbreviation: "NYK", nickname: "Knicks", location: "New York")
-        let homeTeam = KyroSportsTeam(id: "h\(rawID)", league: league, abbreviation: "BOS", nickname: "Celtics", location: "Boston")
+        let homeTeam = KyroSportsTeam(id: "h\(rawID)", league: league, abbreviation: "BOS", nickname: team, location: "Boston")
         return KyroSportsGame(id: KyroGameID(provider: "espn", league: league, rawID: rawID), league: league,
                               startTime: now, status: status,
                               home: KyroGameTeam(team: homeTeam, score: home),
@@ -37,25 +38,51 @@ final class KyroTVSportsTests: XCTestCase {
 
     // MARK: Feeds and data mapping
 
-    func testPageFeaturesALiveEventAndShowsEveryEventOnce() {
-        let live = game("1", status: .live)
-        let secondLive = game("6", status: .live)
-        let scheduled = game("2", status: .scheduled, home: nil, away: nil)
-        let postponed = game("3", status: .postponed, home: nil, away: nil)
-        let final = game("4", status: .final)
-        let page = TVSportsPage.make(live: [live, secondLive], schedule: [live, final, scheduled, postponed])
-        XCTAssertEqual(page.featured?.id, live.id)
-        XCTAssertEqual(page.live.map(\.id), [secondLive.id])
-        XCTAssertEqual(page.day.map(\.id), [scheduled.id, final.id, postponed.id])
-        XCTAssertEqual(Set(page.games.map(\.id)).count, page.games.count)
+    private func page(live: [KyroSportsGame], schedule: [KyroSportsGame], loaded: [KyroSportsGame]? = nil,
+                      favorites: Set<String> = []) -> TVSportsPage {
+        TVSportsPage.make(live: live, schedule: schedule, loaded: loaded ?? schedule, favorites: favorites,
+                          isBrowsingToday: true, now: now.addingTimeInterval(-60))
     }
 
-    func testPageWithoutLiveEventsFeaturesTheNextThenTheLatestResult() {
+    func testHeroShowsLiveEventsWithFollowedTeamsFirst() {
+        let live = game("1", status: .live)
+        let second = game("6", status: .live, team: "Lakers")
         let scheduled = game("2", status: .scheduled, home: nil, away: nil)
         let final = game("4", status: .final)
-        XCTAssertEqual(TVSportsPage.make(live: [], schedule: [final, scheduled]).featured?.id, scheduled.id)
-        XCTAssertEqual(TVSportsPage.make(live: [], schedule: [final]).featured?.id, final.id)
-        XCTAssertNil(TVSportsPage.make(live: [], schedule: []).featured)
+        let followed = Set([TVSportsFavorites.key(second.home.team)])
+        let result = page(live: [live, second], schedule: [live, second, final, scheduled], favorites: followed)
+        XCTAssertEqual(result.hero.map(\.id), [second.id, live.id])
+        XCTAssertEqual(result.favorites.map(\.id), [second.id])
+        XCTAssertEqual(result.day.map(\.id), [scheduled.id])
+        XCTAssertEqual(result.results.map(\.id), [final.id])
+    }
+
+    func testHeroNeverShowsAFinishedEvent() {
+        let scheduled = game("2", status: .scheduled, home: nil, away: nil)
+        let final = game("4", status: .final)
+        XCTAssertEqual(page(live: [], schedule: [final, scheduled]).hero.map(\.id), [scheduled.id])
+        XCTAssertTrue(page(live: [], schedule: [final]).hero.isEmpty)
+    }
+
+    func testCarouselKeepsItsEventAcrossRefreshes() {
+        let ids = ["1", "2", "3", "4"].map { game($0, status: .live).id }
+        var carousel = TVSportsCarousel()
+        carousel.reconcile(with: ids)
+        carousel.step(1, in: ids)
+        XCTAssertEqual(carousel.current, ids[1])
+        // A refresh that reorders the events leaves the one on show alone.
+        carousel.reconcile(with: [ids[3], ids[2], ids[1], ids[0]])
+        XCTAssertEqual(carousel.current, ids[1])
+        // When it ends, the event that took its place is next.
+        carousel.reconcile(with: [ids[3], ids[2], ids[0]])
+        XCTAssertEqual(carousel.current, ids[0])
+        carousel.step(1, in: [ids[3], ids[2], ids[0]])
+        XCTAssertEqual(carousel.current, ids[3], "wraps around")
+        carousel.reconcile(with: [])
+        XCTAssertNil(carousel.current)
+        XCTAssertFalse(TVSportsCarousel.rotates(count: 3, isFocused: true, isCovered: false))
+        XCTAssertFalse(TVSportsCarousel.rotates(count: 1, isFocused: false, isCovered: false))
+        XCTAssertTrue(TVSportsCarousel.rotates(count: 3, isFocused: false, isCovered: false))
     }
 
     func testEmptyDaysAdvanceThroughTheBrowsableDaysOnly() {
@@ -113,19 +140,6 @@ final class KyroTVSportsTests: XCTestCase {
         XCTAssertEqual(unavailable?.isError, true)
         XCTAssertEqual(unavailable?.message, "No matching stream is available for this event.")
         XCTAssertEqual(TVSportsPlaybackBanner.make(for: .exhausted(g, result))?.showsRetry, true)
-    }
-
-    // MARK: Focus restoration
-
-    func testFocusReturnsToTheSameCardOrFallsBackToTheFirst() {
-        let ids = (1...4).map { game("\($0)", status: .live).id }
-        var memory = TVSportsFocusMemory()
-        XCTAssertEqual(memory.restoreTarget(visible: ids), ids.first)
-        memory.remember(ids[2])
-        XCTAssertEqual(memory.restoreTarget(visible: ids), ids[2])
-        // The remembered event left the list (for example it finished), so focus lands on the first card.
-        XCTAssertEqual(memory.restoreTarget(visible: [ids[0], ids[1]]), ids[0])
-        XCTAssertNil(memory.restoreTarget(visible: []))
     }
 
     // MARK: Refresh policy

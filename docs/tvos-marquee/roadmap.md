@@ -1,6 +1,6 @@
 # Kyro X tvOS "Marquee"
 
-Branch `kyro/tvos-marquee`, from stable Build 104 (`f66d9e92`). Experimental 1 is the redesign. **Experimental 2** adds series layouts and catch-up, removes IPTV movies and series, and fixes what the first Apple TV test found.
+Branch `kyro/tvos-marquee`, from stable Build 104 (`f66d9e92`). Experimental 1 is the redesign. Experimental 2 adds series layouts and catch-up, removes IPTV movies and series, and fixes what the first Apple TV test found. **Experimental 3** makes live playback recover on its own, and redesigns the live player, catch-up, Sports Hub and provider screens.
 
 ## Design sources
 
@@ -9,7 +9,7 @@ Branch `kyro/tvos-marquee`, from stable Build 104 (`f66d9e92`). Experimental 1 i
 | Home, movie browsing, movie details, Live TV landing page | Direction A |
 | Sports scoreboards, team colors, statistics, series split screen | Direction B |
 | Channel surfing and guide over the playing channel | Direction C |
-| Wordmark, dark surfaces, red accents | Kyro X |
+| Wordmark, crimson accents, dark burgundy surfaces | Kyro X for iPhone (Crimson Noir) |
 
 ## Rules
 

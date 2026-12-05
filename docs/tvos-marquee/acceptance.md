@@ -1,11 +1,11 @@
-# Marquee Experimental 2: Apple TV acceptance checklist
+# Marquee Experimental 3: Apple TV acceptance checklist
 
-Start with Series, Live player, Catch-up, Sports and Provider setup, which changed the most. Run on a physical Apple TV. Note the screen and the last button pressed for anything that fails.
+Start with Playback reliability, Live player, Catch-up and Sports, which changed the most. Run on a physical Apple TV. Note the screen and the last button pressed for anything that fails.
 
 ## Install and isolation
 - [ ] "Kyro X Marquee" installs beside Kyro X TV and Kyro X Rooms. All three open.
 - [ ] Stable Kyro X TV keeps its sign-in, providers, settings and Top Shelf.
-- [ ] Updating over Experimental 1 keeps the sign-in, providers, favorites, history and hidden channels.
+- [ ] Updating over Experimental 2 keeps the sign-in, providers, favorites, history and hidden channels.
 - [ ] Signing in or out of one app does not affect the others.
 - [ ] A Top Shelf tile opens Marquee, not the stable app. Play on a tile starts that title.
 
@@ -52,43 +52,60 @@ Run these once for each choice in Settings → Appearance → Series Detail Layo
 - [ ] All Channels, Categories, Favorites, TV Guide, Providers and Search work with the full playlist.
 - [ ] Hidden channels and categories stay hidden everywhere.
 
+## Playback reliability
+- [ ] Open the app and select an Xtream channel within 20 seconds: it plays. It does not ask for a refresh.
+- [ ] Select the channels that used to fail with "liveSourceUnavailable". Note any that still fail, with the Last error line in Player Settings.
+- [ ] Watch three channels for 20 minutes each. Note the time of every sound or picture dropout.
+- [ ] Repeat a channel that drops out with Player Settings → Steady Playback, then with Decoding → Compatibility. Note which helps.
+- [ ] Unplug the network for 20 seconds while watching: the channel comes back, or says why it did not.
+- [ ] Repeat with the VPN on.
+
+## Category lists
+- [ ] In Categories, and inside a large category, Play/Pause jumps to the top. From the top row it jumps to the bottom.
+- [ ] Quick presses of Up and Down scroll and never jump.
+
 ## Live player
-- [ ] Select shows the controls at the bottom of the screen, inside the picture's safe area.
-- [ ] The controls show the logo, channel, program, what is next and progress, and hide by themselves.
-- [ ] Up or Down opens the guide while the channel keeps playing.
-- [ ] Moving through the guide never changes the channel. Select does.
-- [ ] Back closes the guide or the controls first, then stops the channel.
+- [ ] Select shows round icon controls at the bottom. Only the selected one is named, and nothing is cut off in live or replay.
+- [ ] Live shows a thin red line between clock times. A replay shows a white line with a handle and the time left.
+- [ ] Player Settings is solid and readable. Audio, Subtitles, Picture, Playback and Stream Information are separate.
+- [ ] Fit, Fill and Stretch change the picture at once and survive a restart.
+- [ ] Changing Playback options restarts the channel. Back from settings returns to the playing channel.
+- [ ] Up or Down opens Channels while the channel keeps playing. Moving never changes the channel. Select does.
+- [ ] Back closes Channels, settings or the controls first, then stops the channel.
 - [ ] Change channel 10 times quickly: no black picture, no doubled sound, no provider connection error.
-- [ ] Pause, favorite, audio and subtitles work. An unavailable channel offers Try Again.
+- [ ] An unavailable channel explains itself in plain words and offers Try Again.
 
 ## Catch-up
-This has never been played from a real provider. Use an Xtream Codes channel that has catch-up.
-- [ ] Earlier Programs, or Left from what is on now, shows past programs. Nothing plays until you press Select.
-- [ ] The chosen program plays from its start, with the right title and time, marked REPLAY.
-- [ ] Left and Right skip. Several quick presses land in one jump.
-- [ ] Start Over restarts the program on now. Return to Live goes back to the channel.
-- [ ] Programs older than the provider keeps are not offered, or say why they cannot play.
-- [ ] A channel without catch-up, and an M3U playlist, offer none of this.
+Use an Xtream Codes channel that has catch-up.
+- [ ] Earlier Programs shows only the channel you are watching, with a list of days. It is not the Channels guide.
+- [ ] Each program shows its time, length, description and Replay or Not available. Selecting one plays it.
+- [ ] Choose a day several days back. The list starts at the top of that day.
+- [ ] Back closes the list and the channel keeps playing. Return to Live works from a replay.
+- [ ] Left and Right skip during a replay. Several quick presses land in one jump.
+- [ ] Start Over restarts the program on now. A channel without catch-up offers none of this.
 
 ## Sports
-- [ ] Move through several days. A day with games never reads as empty; a failed day offers Try Again.
-- [ ] College football shows games on days outside this week.
-- [ ] Event times match your Central time. Games without a set time say TBD on the right day.
-- [ ] An upcoming game shows season figures and leaders where they exist.
-- [ ] A live or finished game shows Team Stats, Player Stats and News.
-- [ ] Repeat with the VPN on and off. Note any difference.
-- [ ] Scoreboards use readable team colors, and scores match the broadcast.
-- [ ] Watch Live opens the right game. Other channels are listed in Game Details.
+- [ ] With several games live, the top game changes about every 9 seconds while focus is elsewhere. It stops while focus is on it.
+- [ ] The arrows change the game. A score update never changes the game on show or moves focus.
+- [ ] Watch Live appears only for games your provider carries, and opens the right game.
+- [ ] With nothing live, upcoming games show. A finished game never stays at the top.
+- [ ] Hold Select on a game and follow a team: its game leads the page and Favorite Teams appears.
+- [ ] The order is top game, Live Now, Favorite Teams, Upcoming Games, Recent Results, Sports News.
+- [ ] Every league filter applies to the whole page. Days, times, statistics and news are right.
+- [ ] Back from Game Details returns to the card you opened.
+- [ ] Repeat with the VPN on and off.
 
 ## Search and Settings
 - [ ] Search finds movies, series, people and channels. The filters work.
 - [ ] Every Settings page opens, and Left always returns to its category.
 
 ## Provider setup
+- [ ] Providers, Add Provider and Set Up with iPhone fill the screen, and nothing is clipped.
+- [ ] Choose M3U, then Xtream Codes: the labeled fields change. Back or Cancel saves nothing.
 - [ ] Send a provider from the iPhone. The steps, channel count and Ready to Watch are right.
-- [ ] The guide step finishes only when the guide is there. Watch Now works before that.
+- [ ] Watch Now works before the guide step finishes.
 - [ ] Cancel during the import, then Try Again. A wrong password gives a clear message.
-- [ ] Refreshing a provider does not interrupt browsing.
+- [ ] Refresh and Remove act on the right provider. Refreshing does not interrupt browsing.
 
 ## Performance
 - [ ] Live TV, Search and the guide stay responsive with more than 26,000 channels.
