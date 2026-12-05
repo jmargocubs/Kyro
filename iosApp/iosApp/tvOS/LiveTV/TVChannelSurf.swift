@@ -126,7 +126,7 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         case .guide: "Channels"
         case .favorite: "Add to Favorites"
         case .unfavorite: "Remove Favorite"
-        case .options: "Audio and Subtitles"
+        case .options: "Player Settings"
         }
     }
 
@@ -140,16 +140,24 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         case .returnToLive: "dot.radiowaves.left.and.right"
         case .startOver: "backward.end.fill"
         case .earlier: "clock.arrow.circlepath"
-        case .guide: "list.bullet"
+        case .guide: "rectangle.grid.1x2"
         case .favorite: "star"
         case .unfavorite: "star.fill"
-        case .options: "captions.bubble"
+        case .options: "slider.horizontal.3"
+        }
+    }
+
+    /// Acts on what is playing, as opposed to opening something else.
+    var isTransport: Bool {
+        switch self {
+        case .retry, .pause, .resume, .skipBack, .skipForward, .returnToLive, .startOver: true
+        case .earlier, .guide, .favorite, .unfavorite, .options: false
         }
     }
 
     /// Only actions that work right now. `isReplay` is whether the archive, not the live stream, is
     /// on screen; `canStartOver` and `hasCatchUp` come from the channel's own provider.
-    static func available(state: LiveTVPlaybackState, canRetry: Bool, isFavorite: Bool, hasOptions: Bool,
+    static func available(state: LiveTVPlaybackState, canRetry: Bool, isFavorite: Bool, hasPicture: Bool,
                           isReplay: Bool = false, canStartOver: Bool = false,
                           hasCatchUp: Bool = false) -> [TVLivePlayerAction] {
         var actions: [TVLivePlayerAction] = []
@@ -160,7 +168,7 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         case nil: break
         }
         if isReplay {
-            if hasOptions { actions += [.skipBack, .skipForward] }
+            if hasPicture { actions += [.skipBack, .skipForward] }
             actions.append(.returnToLive)
         } else if canStartOver {
             actions.append(.startOver)
@@ -168,7 +176,8 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         if hasCatchUp { actions.append(.earlier) }
         actions.append(.guide)
         if !isReplay { actions.append(isFavorite ? .unfavorite : .favorite) }
-        if hasOptions { actions.append(.options) }
+        // Decoding and stream details are most useful when a channel fails.
+        actions.append(.options)
         return actions
     }
 }

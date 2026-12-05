@@ -5,9 +5,9 @@ import SwiftUI
 /// The Apple TV live player. One full-screen control owns the remote for the whole time a channel
 /// plays, and the overlays are drawn from state, so focus cannot be lost while they come and go.
 ///
-/// Up or Down opens the channel guide over the picture, and Left from the program on now reaches
-/// earlier ones where the provider keeps them. Moving only reads guide data; the stream changes
-/// when Select is pressed. Back closes an open overlay first, then the player.
+/// Up or Down opens the channel guide over the picture. Moving only reads guide data; the stream
+/// changes when Select is pressed. Back closes an open overlay first, then the player. Player
+/// settings and one channel's earlier programs are covers with focus of their own.
 struct TVLivePlayerView: View {
     let channels: [LiveTVChannel]
     let session: LiveTVPlayerSession
@@ -21,7 +21,7 @@ struct TVLivePlayerView: View {
     @State private var surf: TVChannelSurf?
     @State private var replays = TVReplayListings()
     @State private var action: TVLivePlayerAction = .guide
-    @State private var isShowingOptions = false
+    @State private var panel: Panel?
     /// Where a run of skips will land. The replay moves once, after the remote rests.
     @State private var pendingSeek: TimeInterval?
     /// Why the last replay request could not start.
@@ -35,6 +35,11 @@ struct TVLivePlayerView: View {
         self.channels = channels
         self.session = session
         self.service = service
+    }
+
+    private enum Panel: String, Identifiable {
+        case settings, earlier
+        var id: String { rawValue }
     }
 
     private var isReplay: Bool { session.activeArchive != nil }
@@ -70,7 +75,7 @@ struct TVLivePlayerView: View {
             guard layer == .banner || layer == .controls else { return }
             try? await Task.sleep(for: .seconds(layer == .banner ? 5 : 8))
             // A failed or paused channel keeps its controls; there is nothing to hide them from.
-            guard !Task.isCancelled, session.state == .playing, !isShowingOptions,
+            guard !Task.isCancelled, session.state == .playing, panel == nil,
                   layer == .banner || layer == .controls else { return }
             layer = .none
             notice = nil
@@ -105,15 +110,38 @@ struct TVLivePlayerView: View {
             if layer != .guide { show(.banner) }
         }
         .onDisappear {
+            // A panel covers the player without closing it.
+            if panel != nil, case .presented = service.presentation.phase { return }
             guard let presentedEpoch,
                   service.presentation.shouldStopWhenPlayerDisappears(presentedAt: presentedEpoch) else { return }
             session.stop()
         }
-        .sheet(isPresented: $isShowingOptions, onDismiss: { interaction += 1 }) {
-            if let aether = (session.engine as? AetherLiveTVEngine)?.engine {
-                LiveTVBasicControlsSheet(engine: aether)
+        .fullScreenCover(item: $panel, onDismiss: panelClosed) { panel in
+            switch panel {
+            case .settings: settings.presentationBackground(.clear)
+            case .earlier:
+                TVArchiveBrowser(channel: channel, service: service, isReplay: isReplay,
+                                 onPlay: { playReplay($0, on: channel) }, onReturnToLive: { service.returnToLive() })
+                    .presentationBackground(.clear)
             }
         }
+    }
+
+    @ViewBuilder
+    private var settings: some View {
+        if let aether = (session.engine as? AetherLiveTVEngine)?.engine {
+            TVLivePlayerSettings(channelName: channel.name, engine: aether, failureDetail: session.failureDetail,
+                                 isReplay: isReplay, onReload: applyPlaybackOptions)
+        }
+    }
+
+    private func applyPlaybackOptions() {
+        if session.state == .failed { session.retry() } else { session.reloadForNewOptions() }
+    }
+
+    private func panelClosed() {
+        ownsRemote = true
+        interaction += 1
     }
 
     // MARK: Remote
@@ -247,18 +275,19 @@ struct TVLivePlayerView: View {
     }
 
     private func playReplay(_ program: EPGProgram, on selected: LiveTVChannel) {
-        let entry = replayRules(for: selected).entry(for: program, now: .now)
-        guard entry.isPlayable else {
-            notice = entry.availability.reason
-            return
-        }
+        notice = playReplay(replayRules(for: selected).entry(for: program, now: .now), on: selected)
+    }
+
+    /// Why the program could not start, or nil once it has.
+    private func playReplay(_ entry: LiveTVProgrammeTimeline.Entry, on selected: LiveTVChannel) -> String? {
+        guard entry.isPlayable else { return entry.availability.reason ?? "This program can’t be replayed." }
         guard service.playFromArchive(entry, on: selected) else {
-            notice = "Your provider isn’t answering replay requests right now."
-            return
+            return "Your provider isn’t answering replay requests right now."
         }
         channel = selected
         notice = nil
         show(.banner)
+        return nil
     }
 
     /// Several presses become one move, so the provider gets one request.
@@ -278,7 +307,7 @@ struct TVLivePlayerView: View {
         let hasPicture = session.state == .playing || session.state == .paused || session.state == .buffering
         return TVLivePlayerAction.available(
             state: session.state, canRetry: session.canRetry, isFavorite: service.isFavorite(channel),
-            hasOptions: hasPicture, isReplay: isReplay, canStartOver: startOverProgram != nil,
+            hasPicture: hasPicture, isReplay: isReplay, canStartOver: startOverProgram != nil,
             hasCatchUp: replayRules(for: channel).isOffered)
     }
 
@@ -302,17 +331,12 @@ struct TVLivePlayerView: View {
         case .skipForward: skip(TVLivePlayerAction.skipForwardSeconds)
         case .returnToLive: service.returnToLive()
         case .startOver: if let program = startOverProgram { playReplay(program, on: channel) }
-        case .earlier:
-            openGuide()
-            if var next = surf {
-                moveEarlier(&next)
-                surf = next
-            }
+        case .earlier: panel = .earlier
         case .guide: openGuide()
         case .favorite, .unfavorite:
             service.toggleFavorite(channel)
             self.action = service.isFavorite(channel) ? .unfavorite : .favorite
-        case .options: isShowingOptions = true
+        case .options: if session.engine is AetherLiveTVEngine { panel = .settings }
         }
     }
 
@@ -349,13 +373,13 @@ struct TVLivePlayerView: View {
     /// banner and is centered on the picture.
     private var overlays: some View {
         ZStack(alignment: .bottom) {
-            status.frame(maxWidth: .infinity, maxHeight: .infinity)
+            status.opacity(layer == .guide ? 0 : 1).frame(maxWidth: .infinity, maxHeight: .infinity)
             switch layer {
             case .none:
                 EmptyView()
             case .banner, .controls:
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    TVLivePlayerBanner(channel: channel, program: service.programPair(for: channel),
+                    TVLivePlayerChrome(channel: channel, program: service.programPair(for: channel),
                                        archive: session.activeArchive, position: replayPosition(at: context.date),
                                        pendingSeek: pendingSeek, notice: notice,
                                        actions: layer == .controls ? actions : [], selected: action)
@@ -363,7 +387,7 @@ struct TVLivePlayerView: View {
                 .transition(.opacity)
             case .guide:
                 if let surf {
-                    TVChannelSurfOverlay(surf: surf, channels: channels, playingID: channel.id,
+                    TVChannelGuideOverlay(surf: surf, channels: channels, playingID: channel.id,
                                          isReplaying: isReplay, notice: notice, service: service,
                                          listings: listings(at:), rules: replayRules(for:),
                                          isLoadingReplays: { replays.loading.contains($0) })
@@ -381,23 +405,11 @@ struct TVLivePlayerView: View {
             ProgressView().controlSize(.large).tint(.white)
                 .accessibilityLabel(session.state == .connecting ? "Connecting" : "Buffering")
         case .failed:
-            VStack(spacing: 14) {
-                Text(session.activeArchive.map { "\($0.programmeTitle) can’t be replayed" }
-                     ?? "\(channel.name) isn’t playing")
-                    .font(.siloHeadline)
-                    .multilineTextAlignment(.center)
-                Text(isReplay ? "The provider lists this program, but its recording didn’t start."
-                     : session.errorMessage ?? LiveTVPlaybackFailure.unknown.message)
-                    .font(.siloBody).foregroundStyle(KyroTheme.textSecondary)
-                    .multilineTextAlignment(.center)
-                if let detail = session.failureDetail {
-                    Text(detail).font(.system(size: 23)).foregroundStyle(KyroTheme.textSecondary)
-                }
-            }
-            .frame(maxWidth: 900)
-            .padding(44)
-            .background(Color.siloSurface.opacity(0.94), in: RoundedRectangle(cornerRadius: 20))
-            .padding(.bottom, 260)
+            TVLivePlayerFailureCard(
+                title: session.activeArchive.map { "\($0.programmeTitle) can’t be replayed" }
+                    ?? "\(channel.name) isn’t playing",
+                message: isReplay ? "The provider lists this program, but its recording didn’t start."
+                    : session.errorMessage ?? LiveTVPlaybackFailure.unknown.message)
         case .playing, .paused, .stopped:
             EmptyView()
         }
@@ -424,282 +436,5 @@ private struct TVReplayListings {
 /// Draws nothing: the overlays show what the remote is on.
 private struct TVLivePlayerSurfaceStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label }
-}
-
-// MARK: - Banner and controls
-
-private struct TVLivePlayerBanner: View {
-    let channel: LiveTVChannel
-    let program: LiveTVProgramPair
-    /// The replay on screen, or nil while live.
-    let archive: LiveTVArchiveRequest?
-    let position: LiveTVPlaybackPosition?
-    let pendingSeek: TimeInterval?
-    let notice: String?
-    let actions: [TVLivePlayerAction]
-    let selected: TVLivePlayerAction
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 30) {
-            HStack(alignment: .bottom, spacing: 36) {
-                LiveTVChannelLogo(channel: channel, size: CGSize(width: 190, height: 106), placeholderStyle: .clear)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 16) {
-                        TVLiveOrReplayBadge(archive: archive)
-                        Text(channel.name).lineLimit(1)
-                    }
-                    .font(.system(size: 25, weight: .semibold))
-                    Text(archive?.programmeTitle ?? program.current?.title ?? channel.name)
-                        .font(.system(size: 48, weight: .bold)).lineLimit(1)
-                    Text(detail)
-                        .font(.system(size: 25)).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            progress
-            if !actions.isEmpty {
-                HStack(spacing: 16) {
-                    ForEach(actions) { action in
-                        let isSelected = action == selected
-                        Label(action.title, systemImage: action.symbol)
-                            .font(.system(size: 26, weight: .semibold))
-                            .lineLimit(1)
-                            .foregroundStyle(isSelected ? TVKyroFocus.focusedInk : .white)
-                            .padding(.horizontal, 26)
-                            .frame(height: 68)
-                            .background(isSelected ? Color.white : Color.white.opacity(0.14), in: Capsule())
-                            .scaleEffect(isSelected ? 1.05 : 1)
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-        }
-        .padding(.horizontal, TVScreenLayout.overscan.leading)
-        .padding(.bottom, TVScreenLayout.overscan.bottom)
-        .padding(.top, 160)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(stops: [.init(color: .clear, location: 0),
-                                           .init(color: .black.opacity(0.62), location: 0.45),
-                                           .init(color: .black.opacity(0.88), location: 1)],
-                                   startPoint: .top, endPoint: .bottom))
-        .accessibilityHidden(true)
-    }
-
-    private var detail: String {
-        if let notice { return notice }
-        if let archive {
-            let day = Calendar.current.isDateInToday(archive.programmeStart) ? ""
-                : archive.programmeStart.formatted(.dateTime.weekday(.wide)) + " "
-            let aired = "Aired \(day)\(archive.programmeStart.formatted(date: .omitted, time: .shortened))"
-            return [aired, position?.behindLiveText].compactMap(\.self).joined(separator: " · ")
-        }
-        if let next = program.next {
-            return "Next at \(next.startsAt.formatted(date: .omitted, time: .shortened)): \(next.title)"
-        }
-        return program.current == nil ? "No program information" : channel.category
-    }
-
-    /// A replay's bar is the viewer's place in the program. The live bar is how far the broadcast has
-    /// got, so it shows clock times and cannot be moved.
-    @ViewBuilder
-    private var progress: some View {
-        if let position, position.programmeDuration > 0 {
-            let offset = pendingSeek ?? position.programmeOffset
-            HStack(spacing: 22) {
-                Text(LiveTVNowPlayingInfo.clock(offset))
-                TVKyroProgressLine(value: min(1, max(0, offset / position.programmeDuration)),
-                                   height: pendingSeek == nil ? 8 : 14)
-                Text(LiveTVNowPlayingInfo.clock(position.programmeDuration))
-            }
-            .font(.system(size: 25, weight: .medium).monospacedDigit())
-        } else if archive == nil, let current = program.current {
-            HStack(spacing: 22) {
-                Text(current.startsAt, style: .time)
-                TVKyroProgressLine(value: current.progress())
-                Text(current.endsAt, style: .time)
-            }
-            .font(.system(size: 25, weight: .medium))
-        }
-    }
-}
-
-/// LIVE in red, or what kind of replay is on. Words, so it never relies on color.
-private struct TVLiveOrReplayBadge: View {
-    let archive: LiveTVArchiveRequest?
-
-    var body: some View {
-        Text(archive.map { $0.kind == .startOver ? "START OVER" : "REPLAY" } ?? "LIVE")
-            .font(.system(size: 23, weight: .heavy))
-            .foregroundStyle(archive == nil ? Color.white : TVKyroFocus.focusedInk)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
-            .background(archive == nil ? KyroTheme.live : .white, in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-// MARK: - Channel guide
-
-private struct TVChannelSurfOverlay: View {
-    let surf: TVChannelSurf
-    let channels: [LiveTVChannel]
-    let playingID: String
-    let isReplaying: Bool
-    let notice: String?
-    let service: LiveTVService
-    let listings: (Int) -> [EPGProgram]
-    let rules: (LiveTVChannel) -> TVReplayRules
-    let isLoadingReplays: (String) -> Bool
-
-    private static let nameWidth: CGFloat = 380
-    private static let rowHeight: CGFloat = 92
-    private static let gap: CGFloat = 8
-    private static let inset: CGFloat = 80
-
-    var body: some View {
-        GeometryReader { proxy in
-            let span = proxy.size.width - 2 * Self.inset - Self.nameWidth
-            VStack(alignment: .leading, spacing: Self.gap) {
-                Spacer(minLength: 0)
-                timeHeader(span: span)
-                ForEach(surf.rows, id: \.self) { row in
-                    channelRow(row, span: span).frame(height: Self.rowHeight)
-                }
-                Text(hint)
-                    .font(.system(size: 25)).foregroundStyle(KyroTheme.textSecondary)
-                    .padding(.top, 10)
-            }
-            .padding(.horizontal, Self.inset)
-            .padding(.bottom, 52)
-            .background(
-                LinearGradient(stops: [.init(color: .clear, location: 0.1), .init(color: .black.opacity(0.88), location: 0.42),
-                                       .init(color: .black.opacity(0.96), location: 1)],
-                               startPoint: .top, endPoint: .bottom))
-        }
-        .accessibilityHidden(true)
-        // Guide data for the rows on screen, once the remote rests. This reads listings only; it
-        // never opens a stream.
-        .task(id: surf.row) {
-            try? await Task.sleep(for: .milliseconds(350))
-            for row in surf.rows where !Task.isCancelled {
-                await service.refreshShortEPG(for: channels[row])
-            }
-        }
-    }
-
-    private var hint: String {
-        if let notice { return notice }
-        guard channels.indices.contains(surf.row) else { return "" }
-        let selected = channels[surf.row]
-        if surf.isInPast, let program = surf.selected(in: listings(surf.row)) {
-            let availability = rules(selected).availability(program, now: surf.openedAt)
-            return availability.isPlayable ? "Press Select to replay \(program.title)." : availability.reason ?? ""
-        }
-        if isLoadingReplays(selected.id) { return "Looking for earlier programs on \(selected.name)" }
-        if selected.id == playingID {
-            return isReplaying ? "Press Select to return to live." : "You are watching \(selected.name). Press Back to close."
-        }
-        return "Press Select to watch \(selected.name)."
-    }
-
-    private var isNowVisible: Bool { surf.openedAt >= surf.windowStart && surf.openedAt < surf.windowEnd }
-
-    private func x(_ date: Date, span: CGFloat) -> CGFloat {
-        span * min(max(date.timeIntervalSince(surf.windowStart) / TVChannelSurf.window, 0), 1)
-    }
-
-    private func timeHeader(span: CGFloat) -> some View {
-        ZStack(alignment: .leading) {
-            // Days back, the clock times alone would be ambiguous.
-            if !Calendar.current.isDate(surf.windowStart, inSameDayAs: surf.openedAt) {
-                Text(surf.windowStart.formatted(.dateTime.weekday(.wide).month().day()))
-                    .font(.system(size: 25, weight: .bold))
-                    .frame(width: Self.nameWidth, alignment: .leading)
-            }
-            ForEach(0..<5, id: \.self) { slot in
-                let date = surf.windowStart.addingTimeInterval(Double(slot) * 30 * 60)
-                Text(date, style: .time)
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(KyroTheme.textSecondary)
-                    .offset(x: Self.nameWidth + x(date, span: span))
-            }
-            if isNowVisible {
-                Text(surf.openedAt, style: .time)
-                    .font(.system(size: 23, weight: .bold))
-                    .padding(.horizontal, 14).padding(.vertical, 5)
-                    .background(KyroTheme.accent, in: Capsule())
-                    .offset(x: Self.nameWidth + max(0, x(surf.openedAt, span: span) - 40))
-            }
-        }
-        .frame(height: 42, alignment: .leading)
-    }
-
-    private func channelRow(_ row: Int, span: CGFloat) -> some View {
-        let channel = channels[row]
-        let isSelectedRow = row == surf.row
-        return HStack(spacing: 0) {
-            HStack(spacing: 16) {
-                LiveTVChannelLogo(channel: channel, size: CGSize(width: 84, height: 56), placeholderStyle: .clear)
-                Text(channel.name)
-                    .font(.system(size: 27, weight: isSelectedRow ? .bold : .medium))
-                    .foregroundStyle(isSelectedRow ? .white : KyroTheme.textSecondary)
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            .padding(.trailing, 14)
-            .frame(width: Self.nameWidth)
-            programs(row: row, channel: channel, span: span)
-        }
-    }
-
-    private func programs(row: Int, channel: LiveTVChannel, span: CGFloat) -> some View {
-        let visible = listings(row).filter { $0.end > surf.windowStart && $0.start < surf.windowEnd }
-        let selected = row == surf.row ? surf.selected(in: visible) : nil
-        return ZStack(alignment: .leading) {
-            if visible.isEmpty {
-                cell(title: service.isGuideChannelLoading(channel) ? "Loading guide" : "No guide information",
-                     detail: channel.id == playingID ? "Watching" : nil,
-                     isSelected: row == surf.row, width: span)
-            }
-            ForEach(visible, id: \.id) { program in
-                let start = x(program.start, span: span)
-                cell(title: program.title, detail: detail(program, channel: channel),
-                     isSelected: program.id == selected?.id,
-                     width: max(4, x(program.end, span: span) - start - Self.gap))
-                    .offset(x: start)
-            }
-            if isNowVisible {
-                Rectangle().fill(KyroTheme.accent).frame(width: 3)
-                    .offset(x: x(surf.openedAt, span: span))
-            }
-        }
-        .frame(width: span, height: Self.rowHeight, alignment: .leading)
-        .clipped()
-    }
-
-    private func detail(_ program: EPGProgram, channel: LiveTVChannel) -> String {
-        if program.start > surf.openedAt {
-            return "Starts \(program.start.formatted(date: .omitted, time: .shortened))"
-        }
-        if program.end <= surf.openedAt {
-            return rules(channel).availability(program, now: surf.openedAt).isPlayable ? "Replay" : "Not available"
-        }
-        let until = "Until \(program.end.formatted(date: .omitted, time: .shortened))"
-        return channel.id == playingID && !isReplaying ? "\(until) · watching" : until
-    }
-
-    private func cell(title: String, detail: String?, isSelected: Bool, width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 27, weight: .semibold)).lineLimit(1)
-            if let detail {
-                Text(detail).font(.system(size: 23)).opacity(0.75).lineLimit(1)
-            }
-        }
-        .foregroundStyle(isSelected ? TVKyroFocus.focusedInk : .white)
-        .padding(.horizontal, 18)
-        .frame(width: width, height: Self.rowHeight, alignment: .leading)
-        .background(isSelected ? Color.white : Color.white.opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .clipped()
-    }
 }
 #endif
