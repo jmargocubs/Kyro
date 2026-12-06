@@ -59,6 +59,8 @@ final class KyroTVMarqueeTests: XCTestCase {
         XCTAssertTrue(TVMyStuffDestination.sections(showsRequests: true, showsAudiobooks: true).contains(.audiobooks))
         XCTAssertTrue(TVRootDestination.calendar.belongsToMyStuff)
         XCTAssertFalse(TVRootDestination.liveTV.belongsToMyStuff)
+        XCTAssertTrue(none.contains(.letterboxd))
+        XCTAssertEqual(TVMyStuffDestination.letterboxd.title, "Letterboxd")
     }
 
     // MARK: Channel overlay

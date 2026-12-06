@@ -30,10 +30,17 @@ final class KyroTVSportsTests: XCTestCase {
     // MARK: Navigation
 
     func testSportsIsATopLevelRootAfterLiveTV() {
-        XCTAssertEqual(TVPrimaryMenuProjection.roots(for: [], libraries: []), [.home, .liveTV, .sports])
+        XCTAssertEqual(TVPrimaryMenuProjection.roots(for: [], libraries: []), [.home, .liveTV, .sports, .radio])
         XCTAssertEqual(TVRootDestination.sports.title, "Sports")
         XCTAssertNotEqual(TVRootDestination.sports, TVRootDestination.liveTV)
         XCTAssertNotEqual(TVRootDestination.sports.hashValue, TVRootDestination.liveTV.hashValue)
+    }
+
+    func testRadioIsATopLevelRootAfterSports() {
+        XCTAssertEqual(TVRootDestination.radio.title, "Radio")
+        XCTAssertFalse(TVRootDestination.radio.belongsToMyStuff)
+        let all: [TVRootDestination] = [.home, .liveTV, .sports, .radio, .recommendations, .calendar, .requests, .myStuff]
+        XCTAssertEqual(Set(all.map(\.hashValue)).count, all.count)
     }
 
     // MARK: Feeds and data mapping

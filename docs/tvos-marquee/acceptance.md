@@ -1,6 +1,6 @@
-# Marquee Experimental 3: Apple TV acceptance checklist
+# Marquee Experimental 3 + 4: Apple TV acceptance checklist
 
-Start with Playback reliability, Live player, Catch-up and Sports, which changed the most. Run on a physical Apple TV. Note the screen and the last button pressed for anything that fails.
+Start with Radio, Letterboxd and Playback reliability, which changed the most. Run on a physical Apple TV. Note the screen and the last button pressed for anything that fails.
 
 ## Install and isolation
 - [ ] "Kyro X Marquee" installs beside Kyro X TV and Kyro X Rooms. All three open.
@@ -21,9 +21,11 @@ Start with Playback reliability, Live player, Catch-up and Sports, which changed
 - [ ] The hero follows the focused card. Home does not open on a fixed banner.
 - [ ] Live Now shows your recent and favorite channels. Nothing plays until you select one.
 - [ ] Select a live channel, then Back: focus returns to its card.
+- [ ] Radio shows the playing station, then favorites and recent stations. Focusing one changes the hero; nothing plays until you select it.
+- [ ] Friends on Letterboxd appears only after Letterboxd is set up. Turning either Home row off in Manage hides it.
 
 ## My Stuff
-- [ ] Watchlist, Favorites, Collections, History, For You and Calendar open real content or a clear empty message.
+- [ ] Watchlist, Favorites, Collections, History, Letterboxd, For You and Calendar open real content or a clear empty message.
 - [ ] No audiobook entry without an audiobook library. Back from each page returns to My Stuff.
 
 ## Movies
@@ -111,3 +113,29 @@ Use an Xtream Codes channel that has catch-up.
 - [ ] Live TV, Search and the guide stay responsive with more than 26,000 channels.
 - [ ] Home and a large movie library scroll without hitches.
 - [ ] Play for 30 minutes, then browse: the app stays responsive.
+
+## Radio
+- [ ] Radio is the tab after Sports. Up from any Radio page reaches the top menu.
+- [ ] Internet Radio: Popular, search, genre, country and language load. A station plays within a few seconds.
+- [ ] Add a custom M3U source by its https address and by a plain http address. Both list stations, and a plain-http station plays.
+- [ ] A plain-http HLS station says it can't play here instead of spinning.
+- [ ] IPTV music: SiriusXM, Music Choice and other music collections appear for each provider. Turning a provider off in Manage hides it.
+- [ ] Search finds favorites, sources, IPTV music and internet stations. A 7,000-station source scrolls and filters without stalls.
+- [ ] Favorite a station from Now Playing: it appears in Favorites on Radio and Home. Live TV favorites that are music appear too.
+- [ ] Now Playing shows the station, the song only when the stream or the station's service reports one, and the programme when the guide has one. There is no visualizer.
+- [ ] Previous and Next move through the list the station was started from. Sleep pauses Radio at the chosen time.
+- [ ] Back closes Now Playing and Radio keeps playing. The waveform on the Radio tab shows it; selecting the playing station reopens Now Playing.
+- [ ] Start a Live TV channel, a movie, an episode and an audiobook while Radio plays: Radio stops each time. Start Radio during an audiobook: the audiobook pauses.
+- [ ] Press the TV button to leave the app while Radio plays: Radio pauses. Back in the app it shows Paused and plays on Play.
+- [ ] Statistics: listening time, streaks, the 12-week calendar and rankings grow after 15 minutes of listening, and say "On this Apple TV only".
+- [ ] Reset Statistics asks first, then empties the page.
+- [ ] Note the time of any Radio sound dropout, with the source and station. The dropout cause is not fixed.
+
+## Letterboxd
+- [ ] My Stuff → Letterboxd → Manage: turn it on, add two public usernames and your own. A misspelled name shows "No public feed".
+- [ ] Activity shows posters, ratings and reviews, newest first. A review with spoilers stays hidden until you reveal it.
+- [ ] Selecting a film says whether it is in your library. Open in Kyro opens the right movie. A film not in the library offers Request Options only when Requests is on.
+- [ ] Movies → Friends lists films your friends logged, with how many and their average rating.
+- [ ] A movie your friends rated shows Friends on Letterboxd on its details page.
+- [ ] Switch Silo profile: the other profile has its own Letterboxd usernames.
+- [ ] Nothing asks for a Letterboxd password, and nothing is posted to Letterboxd.

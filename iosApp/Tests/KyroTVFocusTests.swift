@@ -16,7 +16,7 @@ final class KyroTVFocusTests: XCTestCase {
     }
 
     func testSingleLibraryDropdownWalksEveryVisibleOptionWithoutEscaping() {
-        let pills = TVLibraryPill.allCases
+        let pills = TVLibraryPill.pills(for: .series)
         let ids = [7]
         let recommended = TVCascadeSelection.section(7, .recommended)
         let collections = TVCascadeSelection.section(7, .collections)
@@ -28,9 +28,20 @@ final class KyroTVFocusTests: XCTestCase {
         XCTAssertEqual(TVCascadeFocusPlanner.move(from: recommended, direction: .up, libraryIDs: ids, pills: pills, singleLibrary: true), .close)
     }
 
+    func testOnlyMoviesOfferFriends() {
+        XCTAssertEqual(TVLibraryPill.pills(for: .movies).last, .friends)
+        for type in [TVLibraryTabType.series, .music, .audiobooks] {
+            XCTAssertFalse(TVLibraryPill.pills(for: type).contains(.friends))
+        }
+        let ids = [7]
+        let pills = TVLibraryPill.pills(for: .movies)
+        XCTAssertEqual(TVCascadeFocusPlanner.move(from: .section(7, .browse), direction: .down, libraryIDs: ids, pills: pills, singleLibrary: true), .select(.section(7, .friends)))
+        XCTAssertEqual(TVCascadeFocusPlanner.move(from: .section(7, .friends), direction: .down, libraryIDs: ids, pills: pills, singleLibrary: true), .content)
+    }
+
     func testCascadeDirectionalMovesNeverJumpSideways() {
         let ids = [7, 9]
-        let pills = TVLibraryPill.allCases
+        let pills = TVLibraryPill.pills(for: .movies)
         XCTAssertEqual(TVCascadeFocusPlanner.move(from: .library(7), direction: .right, libraryIDs: ids, pills: pills, singleLibrary: false), .select(.section(7, .recommended)))
         XCTAssertEqual(TVCascadeFocusPlanner.move(from: .section(7, .recommended), direction: .down, libraryIDs: ids, pills: pills, singleLibrary: false), .select(.section(7, .collections)))
         XCTAssertEqual(TVCascadeFocusPlanner.move(from: .section(7, .collections), direction: .left, libraryIDs: ids, pills: pills, singleLibrary: false), .select(.library(7)))
