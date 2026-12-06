@@ -186,6 +186,18 @@ final class KyroRadioXMLTV: NSObject, XMLParserDelegate {
 actor KyroRadioCustomFeedLoader {
     struct Snapshot: Codable, Sendable { var stations: [KyroRadioStation]; var programmes: [String: [KyroRadioProgramme]]; var date: Date; var warning: String? }
     private func fetch(_ url: URL, limit: Int) async throws -> Data {
+        var url = url
+        #if os(tvOS)
+        // Apple TV: App Transport Security refuses plain HTTP, so a plain-HTTP feed is read through
+        // the loopback relay Live TV uses. HTTPS feeds are fetched directly.
+        var relayed: URL?
+        if LiveTVTransportPolicy.requiresRelay(url) {
+            let address = try await LiveTVStreamRelay.shared.url(for: url)
+            relayed = address
+            url = address
+        }
+        defer { if let relayed { LiveTVStreamRelay.shared.release(relayed) } }
+        #endif
         var request = URLRequest(url: url); request.timeoutInterval = 30
         let (file, response) = try await URLSession.shared.download(for: request)
         defer { try? FileManager.default.removeItem(at: file) }

@@ -1049,6 +1049,12 @@ final class LiveTVPlaybackController {
     // MARK: Private
 
     private func start(channelID: String, url: URL, archive: LiveTVArchiveRequest? = nil) {
+        #if os(tvOS)
+        // Marquee Experimental 4: Live TV and Radio never play together. Radio starting stops
+        // this stream; this stream starting stops Radio.
+        KyroPlaybackExclusivity.shared.register(self, source: .liveTV) { [weak self] in self?.stop() }
+        KyroPlaybackExclusivity.shared.begin(self, source: .liveTV)
+        #endif
         invalidateCurrentStream()
         activeChannelID = channelID
         activeArchive = archive

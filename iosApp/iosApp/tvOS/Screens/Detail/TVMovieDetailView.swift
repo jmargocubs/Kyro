@@ -103,6 +103,10 @@ struct TVMovieDetailView: View {
                             if let cast = detail.cast, !cast.isEmpty {
                                 castSection(cast: cast)
                             }
+                            // Friends' Letterboxd ratings and reviews of this film, when any.
+                            if let tmdbID = detail.tmdbId.flatMap(Int.init) {
+                                TVLetterboxdMovieOpinions(tmdbID: tmdbID)
+                            }
                             trailersSection
                             detailsSection
                         }

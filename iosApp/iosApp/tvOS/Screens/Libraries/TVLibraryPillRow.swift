@@ -14,12 +14,21 @@ enum TVLibraryPill: String, Hashable, CaseIterable {
     case collections
     /// The full library, browsable as an A–Z grid.
     case browse
+    /// Movies only (Marquee Experimental 4): films friends logged on Letterboxd.
+    case friends
+
+    /// The sections a library type offers, in menu order. Every type has Recommended, Collections
+    /// and Browse; Movies adds Friends.
+    static func pills(for type: TVLibraryTabType) -> [TVLibraryPill] {
+        type == .movies ? [.recommended, .collections, .browse, .friends] : [.recommended, .collections, .browse]
+    }
 
     var title: String {
         switch self {
         case .recommended: return "Recommended"
         case .collections: return "Collections"
         case .browse: return "Browse"
+        case .friends: return "Friends"
         }
     }
 
@@ -29,6 +38,7 @@ enum TVLibraryPill: String, Hashable, CaseIterable {
         case .recommended: return "sparkles"
         case .collections: return "square.stack.3d.up"
         case .browse: return "square.grid.2x2"
+        case .friends: return "person.2"
         }
     }
 

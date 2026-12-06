@@ -4,11 +4,14 @@ import SwiftUI
 /// Where My Stuff can take the viewer.
 enum TVMyStuffDestination: Hashable {
     case watchlist, favorites, collections, history, forYou, calendar, requests, audiobooks
+    /// Friends' public Letterboxd activity (Marquee Experimental 4). Always offered: it is also where
+    /// Letterboxd is set up.
+    case letterboxd
     case item(String)
 
     /// The sections offered, in order. Destinations the profile cannot use are left out.
     static func sections(showsRequests: Bool, showsAudiobooks: Bool) -> [TVMyStuffDestination] {
-        [.watchlist, .favorites, .collections, .history, .forYou, .calendar]
+        [.watchlist, .favorites, .collections, .history, .letterboxd, .forYou, .calendar]
             + (showsRequests ? [.requests] : [])
             + (showsAudiobooks ? [.audiobooks] : [])
     }
@@ -23,6 +26,7 @@ enum TVMyStuffDestination: Hashable {
         case .calendar: "Calendar"
         case .requests: "Requests"
         case .audiobooks: "Audiobooks"
+        case .letterboxd: "Letterboxd"
         case .item: ""
         }
     }

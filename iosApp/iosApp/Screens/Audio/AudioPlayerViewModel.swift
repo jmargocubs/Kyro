@@ -113,6 +113,10 @@ final class AudioPlayerViewModel {
         sleepTimer.configure { [weak self] in
             self?.pause()
         }
+        #if os(tvOS)
+        // Marquee Experimental 4: Radio starting pauses the audiobook.
+        KyroPlaybackExclusivity.shared.register(self, source: .audiobook) { [weak self] in self?.pause() }
+        #endif
     }
 
     func start(
@@ -122,6 +126,9 @@ final class AudioPlayerViewModel {
         libraryId: Int? = nil,
         preview: AudioPlaybackPreview? = nil
     ) async {
+        #if os(tvOS)
+        KyroPlaybackExclusivity.shared.begin(self, source: .audiobook)
+        #endif
         startGeneration += 1
         let generation = startGeneration
         isLoading = true
@@ -178,6 +185,9 @@ final class AudioPlayerViewModel {
 
     func play() {
         guard context != nil else { return }
+        #if os(tvOS)
+        KyroPlaybackExclusivity.shared.begin(self, source: .audiobook)
+        #endif
         // Resuming is media starting again: a running speed test stops.
         BandwidthProbeScheduler.shared.playbackStarting()
         engine.setRate(playbackRate, shouldResume: true)

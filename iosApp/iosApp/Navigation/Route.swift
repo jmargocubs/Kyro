@@ -90,6 +90,26 @@ enum Route: Hashable {
 
     /// Every series this device auto-downloads, reached from the Downloads tab.
     case autoDownloads
+
+    /// Kyro X Marquee (Apple TV): Radio and Letterboxd pages. Only tvOS pushes these.
+    case kyroTV(KyroTVPage)
+}
+
+/// Kyro X Marquee pages pushed on the Apple TV stack. Plain values, because `Route` is shared by
+/// every platform and the Radio types are compiled only for tvOS.
+enum KyroTVPage: Hashable {
+    /// A Radio source by key: `internet`, `custom:<uuid>` or `iptv:<collection>`.
+    case radioSource(String)
+    case radioGenre(String)
+    case radioSearch
+    case radioLibrary
+    case radioStatistics
+    case radioManage
+    /// Letterboxd activity from everyone followed.
+    case letterboxd
+    /// One followed member's activity.
+    case letterboxdMember(String)
+    case letterboxdManage
 }
 
 /// Card metadata that lets tvOS paint a branded detail frame before the

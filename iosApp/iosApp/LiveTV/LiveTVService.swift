@@ -1851,3 +1851,42 @@ extension LiveTVService {
                                                 request: request, zone: zone, format: format)
     }
 }
+
+#if os(tvOS)
+// MARK: - Radio (Marquee Experimental 4)
+
+/// What Radio reads from Live TV. Radio organises the music channels already in the catalog;
+/// it never imports a second copy, and never keeps a stream address after playback ends.
+extension LiveTVService {
+    /// One provider's channels, restoring the cached catalog first when it isn't in memory yet.
+    /// The array is shared with Live TV (copy on write), so handing it to an indexer costs nothing.
+    func radioCatalog(providerID: UUID) async -> [LiveTVChannel]? {
+        if channelCatalogs[providerID] == nil { await restoreCachedState(for: providerID) }
+        return channelCatalogs[providerID]
+    }
+
+    /// The channel by its catalog ID, when its provider's catalog is in memory.
+    func radioChannel(id: String) -> LiveTVChannel? {
+        guard let providerID = UUID(uuidString: String(id.prefix(36))) else { return nil }
+        return channelCatalogs[providerID]?.first { $0.id == id }
+    }
+
+    /// True when the channel can be played now: a configured provider and a web stream address.
+    /// A cached M3U channel whose playlist has not been downloaded again is not.
+    func radioChannelIsPlayable(_ channel: LiveTVChannel) -> Bool { isPlayable(channel) }
+
+    /// Whether the provider is Xtream and which output formats it allows (for the HLS fallback).
+    func radioStreamOptions(providerID: UUID) -> (isXtream: Bool, formats: [String]) {
+        let provider = providers.first { $0.id == providerID }
+        return (provider?.kind == .xtream, provider?.allowedOutputFormats ?? [])
+    }
+
+    /// Live TV's favorite store is the one source of truth for IPTV music favorites, so a heart
+    /// in Radio and a star in Live TV never disagree.
+    func toggleRadioFavorite(channelID: String) {
+        if !favoriteChannelIDs.insert(channelID).inserted { favoriteChannelIDs.remove(channelID) }
+        defaults.set(favoriteChannelIDs.sorted(), forKey: Self.favoritesKey)
+        if UUID(uuidString: String(channelID.prefix(36))) == selectedProviderID { scheduleHomePreviewRebuild() }
+    }
+}
+#endif

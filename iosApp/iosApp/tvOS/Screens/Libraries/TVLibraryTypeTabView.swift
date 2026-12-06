@@ -111,6 +111,14 @@ struct TVLibraryTypeTabView: View {
                 focusRequest: focusRequest,
                 isTopMenuFocused: isTopMenuFocused
             )
+        case .friends:
+            // Always has buttons (All Activity, Manage), so it owns its focus.
+            ScrollView(.vertical, showsIndicators: false) {
+                TVLetterboxdFriendsContent(focusRequest: focusRequest, isTopMenuFocused: isTopMenuFocused)
+                    .padding(.top, SiloTheme.Skyline.libraryContentTopInset)
+                    .padding(.bottom, 80)
+            }
+            .scrollClipDisabled()
         }
     }
 

@@ -1252,6 +1252,9 @@ private extension Route {
             return "offlineDownloadDetail"
         case .autoDownloads:
             return "autoDownloads"
+        case .kyroTV:
+            // Page kind only: never a member name or station.
+            return "kyroTV"
         }
     }
 }

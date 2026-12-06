@@ -73,6 +73,8 @@ struct TVMainTabView: View {
     }()
     @State private var showSignOutConfirm = false
     @State private var librariesStaleSinceBackground = false
+    /// Radio's player, for its full-screen Now Playing cover. Only `isShowingNowPlaying` is read here.
+    @State private var radioPlayer = KyroRadioPlayer.shared
     @State private var registry = ServerRegistry.shared
     /// Local, per-profile legacy Audiobooks opt-in. It only seeds the app
     /// default menu (`resolvedPrimaryMenuItems()` reads the observed
@@ -243,6 +245,22 @@ struct TVMainTabView: View {
         )) {
             AudioFullPlayerView()
         }
+        // Radio's Now Playing. Back closes it; the station keeps playing.
+        .fullScreenCover(isPresented: Binding(
+            get: { radioPlayer.isShowingNowPlaying && router.presentedPlayer == nil },
+            set: { radioPlayer.isShowingNowPlaying = $0 }
+        )) {
+            TVRadioNowPlayingView()
+        }
+        // A movie or episode starting stops Radio (Marquee Experimental 4 exclusivity).
+        .onChange(of: router.presentedPlayer?.id) { _, id in
+            guard id != nil else { return }
+            KyroPlaybackExclusivity.shared.begin(TVVideoPlaybackToken.shared, source: .video)
+        }
+        // Letterboxd choices belong to the signed-in Silo profile on this Apple TV.
+        .onChange(of: currentProfile?.id, initial: true) { _, _ in
+            LetterboxdSocialStore.shared.selectScope(.currentTV)
+        }
         // A phone's Play on TV can arrive under the startup splash; the
         // player waits for it to lift instead of covering it.
         .fullScreenCover(item: Binding(
@@ -351,7 +369,11 @@ struct TVMainTabView: View {
             // Returning from a suspension can leave the Bonjour listener dead
             // (its state handler nils it out); restart so phones can still
             // find this TV. No-op when the listener is healthy.
-            if newPhase == .background { librariesStaleSinceBackground = true }
+            if newPhase == .background {
+                librariesStaleSinceBackground = true
+                // tvOS has no background audio for Radio: pause it and say so on return.
+                KyroRadioPlayer.shared.appWillLeave()
+            }
             guard newPhase == .active else { return }
             controlReceiver.start(router: router)
             // Libraries refresh only on a real return from background, not on
@@ -376,6 +398,7 @@ struct TVMainTabView: View {
             && !isStartupSplashVisible
             && router.presentedPlayer == nil
             && !audioStore.isShowingFullPlayer
+            && !radioPlayer.isShowingNowPlaying
             && !showSignOutConfirm
             && controlReceiver.standbyState == nil
     }
@@ -487,6 +510,12 @@ struct TVMainTabView: View {
             TVSportsHubView(
                 service: .shared,
                 focusRequest: contentFocusRequest,
+                isTopMenuFocused: menuOwnsFocus
+            )
+        case .radio:
+            TVRadioView(
+                focusRequest: contentFocusRequest,
+                returnFocusRequest: detailReturnFocusRequest,
                 isTopMenuFocused: menuOwnsFocus
             )
         case .recommendations:
@@ -618,7 +647,7 @@ struct TVMainTabView: View {
             switch root {
             case .libraryType, .libraryShortcut, .recommendations:
                 return .root(root)
-            case .home, .liveTV, .sports, .calendar, .requests, .myStuff:
+            case .home, .liveTV, .sports, .radio, .calendar, .requests, .myStuff:
                 return nil
             }
         }
@@ -764,7 +793,7 @@ struct TVMainTabView: View {
                 )
             case .recommendations:
                 forYouPanel(panel: panel, isEligible: isEligible)
-            case .home, .liveTV, .sports, .calendar, .requests, .myStuff:
+            case .home, .liveTV, .sports, .radio, .calendar, .requests, .myStuff:
                 EmptyView()
             }
         case .profile:
@@ -1102,6 +1131,7 @@ struct TVMainTabView: View {
         case .collections: router.navigate(to: .collections)
         case .history: router.navigate(to: .history)
         case .item(let contentId): router.navigate(to: .itemDetail(contentId: contentId))
+        case .letterboxd: router.navigate(to: .kyroTV(.letterboxd))
         }
     }
 
@@ -1463,6 +1493,8 @@ struct TVMainTabView: View {
             )
         case .itemDetail(let contentId, let tvSeed, let libraryId, let context):
             ItemDetailView(contentId: contentId, libraryId: libraryId, tvSeed: tvSeed, resumeContext: context)
+        case .kyroTV(let page):
+            TVRadioRoutePage(page: page)
         case .personDetail(let personId):
             PersonDetailView(personId: personId)
         case .player(let contentId, let startFromBeginning, let resumePosition, let prefersLastUsedVersion, let libraryId):

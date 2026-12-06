@@ -134,8 +134,8 @@ struct TVCascadeSelector: View {
     private typealias Focus = TVCascadeSelection
 
     /// Every library type offers Recommended (the landing default),
-    /// Collections, and Browse (§3).
-    private var pills: [TVLibraryPill] { TVLibraryPill.allCases }
+    /// Collections, and Browse (§3); Movies adds Friends.
+    private var pills: [TVLibraryPill] { TVLibraryPill.pills(for: type) }
 
     /// A single-library tab skips the library list and shows just that
     /// library's sections (§5.3 single-level panel).

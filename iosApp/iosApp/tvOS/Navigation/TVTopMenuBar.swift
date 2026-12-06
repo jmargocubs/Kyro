@@ -84,6 +84,8 @@ enum TVRootDestination: Hashable {
     case liveTV
     /// Phase 3: Kyro's native Sports Hub.
     case sports
+    /// Marquee Experimental 4: Internet Radio, custom sources and IPTV music.
+    case radio
     case recommendations
     case libraryType(TVLibraryTabType)
     case libraryShortcut(libraryId: Int, label: String)
@@ -104,7 +106,7 @@ enum TVRootDestination: Hashable {
 
     static func == (lhs: TVRootDestination, rhs: TVRootDestination) -> Bool {
         switch (lhs, rhs) {
-        case (.home, .home), (.liveTV, .liveTV), (.sports, .sports), (.recommendations, .recommendations), (.calendar, .calendar),
+        case (.home, .home), (.liveTV, .liveTV), (.sports, .sports), (.radio, .radio), (.recommendations, .recommendations), (.calendar, .calendar),
              (.requests, .requests), (.myStuff, .myStuff):
             return true
         case (.libraryType(let lhsType), .libraryType(let rhsType)):
@@ -138,6 +140,8 @@ enum TVRootDestination: Hashable {
             hasher.combine(7)
         case .myStuff:
             hasher.combine(8)
+        case .radio:
+            hasher.combine(9)
         }
     }
 
@@ -146,6 +150,7 @@ enum TVRootDestination: Hashable {
         case .home: return "Home"
         case .liveTV: return "Live TV"
         case .sports: return "Sports"
+        case .radio: return "Radio"
         case .recommendations: return "For You"
         case .libraryType(let type): return type.title
         case .libraryShortcut(_, let label): return label
@@ -518,7 +523,13 @@ struct TVTopMenuBar: View {
         return Button {
             selectRootFromMenu(root)
         } label: {
-            Text(root.title)
+            HStack(spacing: 10) {
+                Text(root.title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                // Radio playing anywhere: a small waveform on its tab, the way back to the player.
+                if root == .radio { TVRadioTabGlyph() }
+            }
                 .font(.system(size: SiloTheme.Skyline.tabLabelSize, weight: .semibold))
                 .foregroundStyle(tabForeground(isSelected: isSelected, isFocused: isFocused))
                 .lineLimit(1)
@@ -561,7 +572,7 @@ struct TVTopMenuBar: View {
         #if DEBUG
         .background(TVFocusDebugTabFramePublisher(isSelected: selectedRoot == root))
         #endif
-        .accessibilityLabel("\(root.title), tab, \(index + 1) of \(count)")
+        .accessibilityLabel("\(root.title)\(root == .radio && KyroRadioPlayer.shared.isActive ? ", playing" : ""), tab, \(index + 1) of \(count)")
         .accessibilityHint(rootPanelHint(for: root))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -574,7 +585,7 @@ struct TVTopMenuBar: View {
             return TVLibraryMenuRootKind.directShortcut.hasSectionCascade ? .root(root) : nil
         case .recommendations:
             return .root(root)
-        case .home, .liveTV, .sports, .calendar, .requests, .myStuff:
+        case .home, .liveTV, .sports, .radio, .calendar, .requests, .myStuff:
             return nil
         }
     }
@@ -587,7 +598,7 @@ struct TVTopMenuBar: View {
             return "Rest to choose a section"
         case .recommendations:
             return "Rest to choose Watchlist, Favorites, or Recommendations"
-        case .home, .liveTV, .sports, .calendar, .requests, .myStuff:
+        case .home, .liveTV, .sports, .radio, .calendar, .requests, .myStuff:
             return ""
         }
     }

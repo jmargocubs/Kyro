@@ -24,8 +24,10 @@ struct TVSkylineSectionFeed: View {
     /// Whether the top menu currently holds focus. A late content load must
     /// not steal focus while the user is up in the menu.
     var isTopMenuFocused: Bool = false
-    /// Home only: a row of the viewer's live channels under the first row.
+    /// Home only: the viewer's Live Now, Radio and Letterboxd rows under the first row.
     var showsLiveRow: Bool = false
+    /// Home's own Kyro rows (Live Now, Radio, Friends on Letterboxd) hold the marquee through row refreshes.
+    private static let kyroRowIDs: Set<String> = [TVHomeLiveRow.rowID, TVHomeRadioRow.rowID, TVHomeLetterboxdRow.rowID]
     /// Open a content item (detail).
     let onItemTap: (_ destinationContentId: String, _ item: SectionItem) -> Void
     /// Optional Home-only action. Library feeds leave this nil.
@@ -114,7 +116,7 @@ struct TVSkylineSectionFeed: View {
                   let section = sections.first(where: { $0.id == source.section.id }),
                   let item = section.items.first(where: { $0.contentId == source.item.contentId }) else {
                 // A live channel holds the marquee; refreshed rows must not replace it.
-                if marqueeModel.content?.rowId == TVHomeLiveRow.rowID { return }
+                if let row = marqueeModel.content?.rowId, Self.kyroRowIDs.contains(row) { return }
                 marqueeSource = nil
                 marqueeModel.clearSelection()
                 seedMarqueeFromFirstItem()
@@ -170,6 +172,23 @@ struct TVSkylineSectionFeed: View {
                             }
                             .fixedSize(horizontal: false, vertical: true)
                             .id(TVHomeLiveRow.rowID)
+                            TVHomeRadioRow { station in
+                                focusRestorationOwnerSectionId = nil
+                                marqueeSource = nil
+                                let player = KyroRadioPlayer.shared
+                                let isPlaying = player.station?.id == station.id && player.hasSession
+                                marqueeModel.preview(TVMarqueeContent(station: station, isPlaying: isPlaying,
+                                                                      track: isPlaying ? player.track : nil))
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .id(TVHomeRadioRow.rowID)
+                            TVHomeLetterboxdRow { activity in
+                                focusRestorationOwnerSectionId = nil
+                                marqueeSource = nil
+                                marqueeModel.preview(TVMarqueeContent(letterboxd: activity))
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .id(TVHomeLetterboxdRow.rowID)
                         }
                     }
                 }
