@@ -169,6 +169,10 @@ targets:
           - "Playback/KyroSportsInlinePlayer.swift"
           - "Playback/KyroSportsOtherStreamsSheet.swift"
           - "Playback/KyroSportsStreamRow.swift"
+      # Marquee Experimental 4: the iPhone's Radio and Letterboxd data layers, gated
+      # `#if os(tvOS) || KYRO_STANDALONE_TESTS`. The tvOS screens live under iosApp/tvOS.
+      - path: iosApp/Kyro/Radio
+      - path: iosApp/Kyro/Social
       - path: Resources
         buildPhase: resources
       # Silo's own license and App Store permission, shown under Settings >
