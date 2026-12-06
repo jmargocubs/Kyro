@@ -17,6 +17,20 @@ extension LetterboxdScope {
     }
 }
 
+// MARK: - Attribution
+
+/// Letterboxd's three-dot mark and name, at the top of the Letterboxd pages.
+struct TVLetterboxdAttribution: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image("LetterboxdLinkDots").resizable().scaledToFit().frame(height: 26)
+            Text("Letterboxd").font(.system(size: 23, weight: .semibold)).foregroundStyle(KyroTheme.textSecondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Letterboxd")
+    }
+}
+
 // MARK: - Poster
 
 struct TVLetterboxdPoster: View {
@@ -105,6 +119,7 @@ struct TVLetterboxdPage: View {
     var body: some View {
         TVRadioPushedPage(focusName: "Letterboxd") {
             VStack(alignment: .leading, spacing: 28) {
+                TVLetterboxdAttribution()
                 TVRadioPageHeader(title: member.map { "@\($0)" } ?? "Friends on Letterboxd",
                                   subtitle: "From public Letterboxd activity feeds. Nothing is posted from Kyro.")
                 controls
@@ -342,7 +357,8 @@ struct TVLetterboxdManagePage: View {
     var body: some View {
         TVRadioPushedPage(focusName: "LetterboxdManage") {
             VStack(alignment: .leading, spacing: 40) {
-                TVRadioPageHeader(title: "Letterboxd",
+                TVLetterboxdAttribution()
+                TVRadioPageHeader(title: "Following on Letterboxd",
                                   subtitle: "Kyro reads public Letterboxd activity feeds for the usernames you add. There is no sign-in, nothing is posted, and the usernames stay on this Apple TV for this profile.")
                 if store.scope.isTransient {
                     TVRadioStatus(symbol: "person.crop.circle.badge.exclamationmark", title: "Sign in to a Silo profile first",
