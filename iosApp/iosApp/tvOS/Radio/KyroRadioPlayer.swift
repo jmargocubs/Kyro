@@ -192,8 +192,8 @@ final class KyroRadioPlayer {
         let before = machine.state
         let effects = transition(&machine)
         status.publish(machine)
-        for effect in effects { perform(effect) }
         if machine.isActive, !before.isActive { KyroPlaybackExclusivity.shared.begin(self, source: .radio) }
+        for effect in effects { perform(effect) }
         if machine.state != before {
             logger.info("radio state \(String(describing: self.machine.state), privacy: .public)")
         }
@@ -282,13 +282,6 @@ final class KyroRadioPlayer {
         playingURL = url
         journal("start", generation: generation)
         guard let source = station?.iptv else { return }
-        let liveTV = LiveTVService.shared
-        // Many providers allow one connection: stop Live TV on the same provider before connecting.
-        if !liveTV.sportsPlaybackIsActive,
-           liveTV.playerSession.activeChannelID?.hasPrefix(source.providerID.uuidString + ":") == true {
-            liveTV.playerSession.stop()
-            KyroLifecycleJournal.record("radio", "live_tv_handoff", "live_tv_stopped=1")
-        }
         activateAudioSession()
         let engine = iptvEngine ?? makeIPTVEngine()
         armStartupTimeout(generation: generation)
@@ -335,6 +328,9 @@ final class KyroRadioPlayer {
         case .failed:
             journal("engine_failed", generation: generation)
             apply { $0.playerFailed(generation: generation) }
+        case .providerUnavailable(let message):
+            transportNote = message
+            apply { $0.providerUnavailable(generation: generation) }
         case .inactive:
             setActivityPlaying(false)
             stopXMPlaylistIfNeeded()
@@ -429,12 +425,17 @@ final class KyroRadioPlayer {
         player.play()
     }
 
-    private func armStartupTimeout(generation: Int) {
+    private func armStartupTimeout(generation: Int, allowsCompatibility: Bool = true) {
         startupTimeout?.cancel()
         startupTimeout = Task { [weak self] in
             try? await Task.sleep(nanoseconds: Self.startupTimeoutSeconds * 1_000_000_000)
             guard !Task.isCancelled, let self, generation == self.machine.generation,
                   self.machine.state != .playing else { return }
+            if allowsCompatibility, self.station?.iptv != nil,
+               self.iptvEngine?.retryCompatibility(generation: generation) == true {
+                self.armStartupTimeout(generation: generation, allowsCompatibility: false)
+                return
+            }
             self.journal("startup_timeout", generation: generation)
             self.apply { $0.playerFailed(generation: generation) }
         }

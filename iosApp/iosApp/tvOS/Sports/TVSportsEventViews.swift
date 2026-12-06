@@ -78,10 +78,14 @@ struct TVSportsEventCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 let colors = TVTeamColor.pair(away: game.away.team, home: game.home.team)
-                LinearGradient(colors: [colors.away.opacity(0.5), Color.siloSurfaceVariant, colors.home.opacity(0.5)],
+                LinearGradient(colors: [colors.away.opacity(0.42), Color.siloSurfaceVariant, colors.home.opacity(0.34)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                     .background(Color.siloSurfaceVariant)
                     .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cardCornerRadius, style: .continuous))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: SiloTheme.cardCornerRadius)
+                    .strokeBorder(game.status.isLive ? KyroTheme.live.opacity(0.40) : .white.opacity(0.12))
             }
             .overlay(alignment: .topTrailing) {
                 if isPlaying { TVKyroPlayingBadge().padding(14) }
@@ -102,7 +106,13 @@ struct TVSportsEventCard: View {
 
     private var status: some View {
         HStack(spacing: 10) {
-            if game.status.isLive { Circle().fill(KyroTheme.live).frame(width: 14, height: 14) }
+            if game.status.isLive {
+                Label("LIVE", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(KyroTheme.live.opacity(0.70), in: Capsule())
+                    .accessibilityHidden(true)
+            }
             Text(TVSportsFormat.statusText(game))
                 .font(.system(size: 25, weight: .semibold))
                 .foregroundStyle(game.status.isLive ? Color.siloOnSurface : KyroTheme.textSecondary)

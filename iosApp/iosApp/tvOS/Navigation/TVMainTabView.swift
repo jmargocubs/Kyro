@@ -249,7 +249,11 @@ struct TVMainTabView: View {
         .fullScreenCover(isPresented: Binding(
             get: { radioPlayer.isShowingNowPlaying && router.presentedPlayer == nil },
             set: { radioPlayer.isShowingNowPlaying = $0 }
-        )) {
+        ), onDismiss: {
+            if selectedRoot == .radio, router.path.isEmpty, router.presentedPlayer == nil {
+                detailReturnFocusRequest += 1
+            }
+        }) {
             TVRadioNowPlayingView()
         }
         // A movie or episode starting stops Radio (Marquee Experimental 4 exclusivity).
@@ -371,10 +375,12 @@ struct TVMainTabView: View {
             // find this TV. No-op when the listener is healthy.
             if newPhase == .background {
                 librariesStaleSinceBackground = true
+                LiveTVService.shared.tvSceneDidEnterBackground()
                 // tvOS has no background audio for Radio: pause it and say so on return.
                 KyroRadioPlayer.shared.appWillLeave()
             }
             guard newPhase == .active else { return }
+            LiveTVService.shared.tvSceneDidBecomeActive()
             controlReceiver.start(router: router)
             // Libraries refresh only on a real return from background, not on
             // an `.inactive` blip such as the TV button's Control Center.

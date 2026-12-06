@@ -123,6 +123,25 @@ struct KyroSportsStreamMatchResult: Equatable, Sendable {
 /// - High confidence needs both participants, a matchup structure or two
 ///   strong names, a start within 30 minutes, and a fresh guide.
 enum KyroSportsStreamMatcher {
+    #if os(tvOS)
+    /// Preserve weaker discovery leads for manual selection, but do not use them for a smart tune.
+    static func hasStrictTVEventIdentity(_ match: KyroSportsStreamMatch, game: KyroSportsGame, now: Date) -> Bool {
+        guard match.isAutoPlayEligible, !game.isStartTimeTBD, let start = game.startTime else { return false }
+        switch match.source {
+        case .guide:
+            return !match.isStale && match.program?.isAiring(at: now) == true
+        case .channelName:
+            let context = MatchContext(game: game)
+            let name = analyze(match.channel.name, context: context)
+            let category = analyze(match.channel.category, context: context)
+            return name.bothSides && name.strongSides == 2 && (name.mentionsLeague || category.mentionsLeague)
+                && TVSmartStreamSelection.namesKickoff(match.channel.name, at: start)
+        case .manual, .broadcaster:
+            return false
+        }
+    }
+    #endif
+
     static let maximumMatches = 10
     /// Streams tried automatically for one tap before the discovery screen takes over.
     static let maximumAutoPlayCandidates = 3

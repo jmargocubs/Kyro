@@ -90,6 +90,13 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
 
     func pause() { engine.pause() }
 
+    #if os(tvOS)
+    var measuredSourceHeight: Int? {
+        let height = Int(engine.sourceVideoHeight)
+        return height > 0 ? height : nil
+    }
+    #endif
+
     func stop(final: Bool, releaseAudioSession: Bool) {
         finishRuntimeDiagnostics(phase: "stopped")
         // Silo's ownership rule: release only when no other Silo engine holds audio. Across

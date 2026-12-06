@@ -161,6 +161,14 @@ struct KyroRadioPlaybackMachine: Equatable, Sendable {
         return [.load(candidate: candidate, generation: generation)]
     }
 
+    /// A provider rejected the request or asked us to slow down. Don't retry until a new user action.
+    mutating func providerUnavailable(generation: Int) -> [Effect] {
+        guard generation == self.generation, state.isActive else { return [] }
+        self.generation += 1
+        state = .failed(.streamFailed)
+        return [.stopPlayer]
+    }
+
     /// A call or another app took audio.
     mutating func interruptionBegan() -> [Effect] {
         guard state.isActive else { return [] }

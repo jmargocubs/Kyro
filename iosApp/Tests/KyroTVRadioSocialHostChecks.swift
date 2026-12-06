@@ -12,7 +12,7 @@ struct KyroTVRadioSocialHostChecks {
         if condition() { passed += 1 } else { failures += 1; print("FAIL line \(line): \(message)") }
     }
 
-    static func main() throws {
+    @MainActor static func main() async throws {
         transport()
         artwork()
         sourceForm()
@@ -22,8 +22,150 @@ struct KyroTVRadioSocialHostChecks {
         homeRadioOrder()
         try letterboxdFeed()
         letterboxdText()
+        await letterboxdFeedback()
+        smartStreams()
+        foregroundIntent()
+        radioProviderRefusal()
+        sportsFallback()
         print("\(passed) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
+    }
+
+    @MainActor
+    static func sportsFallback() {
+        let scheduler = HostSportsScheduler()
+        let driver = HostSportsDriver()
+        let coordinator = KyroSportsPlaybackCoordinator(scheduler: scheduler)
+        coordinator.driver = driver
+        let game = KyroSportsGame(id: "fixture")
+        let candidates = ["a", "b", "c"].map { KyroSportsStreamMatch(channel: .init(id: $0, name: $0)) }
+        let result = KyroSportsStreamMatchResult(matches: candidates, autoPlayCandidates: candidates)
+        func tap() {
+            coordinator.start(result, for: game, token: coordinator.beginSearching(game), allowsAutomaticPlayback: true)
+        }
+        tap()
+        check(driver.starts == ["a"], "only one candidate starts at a time")
+        scheduler.now += KyroSportsPlaybackCoordinator.attemptTimeoutSeconds
+        scheduler.pending[0]()
+        check(driver.timedOut == ["a"] && driver.starts == ["a", "b"], "first deadline falls back exactly once")
+        coordinator.cancel()
+        scheduler.pending[1]()
+        driver.sportsPlaybackState = .playing
+        coordinator.sessionDidChange()
+        check(driver.starts == ["a", "b"] && driver.stops == 1 && coordinator.phase == .idle,
+              "cancel drops both a stale deadline and late playback")
+        tap()
+        coordinator.playChosen(candidates[2], game: game, result: result)
+        scheduler.pending[2]()
+        driver.sportsPlaybackState = .failed
+        coordinator.sessionDidChange()
+        check(driver.starts == ["a", "b", "a", "c"], "manual choice supersedes the automatic queue without fallback")
+        tap()
+        driver.sportsPlaybackFailureIsTerminal = true
+        driver.sportsPlaybackState = .failed
+        coordinator.sessionDidChange()
+        check(driver.starts == ["a", "b", "a", "c", "a"], "terminal provider failure cannot cascade through feeds")
+    }
+
+    static func smartStreams() {
+        typealias Selection = TVSmartStreamSelection
+        let providerID = UUID()
+        let otherProvider = UUID()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func feed(_ name: String, id: String, path: String? = nil, stream: Int? = nil,
+                  provider: UUID? = nil, favorite: Bool = false) -> Selection.Feed {
+            .init(id: "\((provider ?? providerID).uuidString):\(id)", url: URL(string: "https://example.test/\(path ?? id)")!,
+                  streamID: stream, name: name, favorite: favorite)
+        }
+        let first = feed("Sports HD", id: "a", stream: 12)
+        let second = feed("Sports Backup", id: "b")
+        let aliasURL = feed("Duplicate link", id: "c", path: "a")
+        let aliasID = feed("Duplicate stream", id: "d", stream: 12)
+        let foreign = feed("Another provider", id: "e", provider: otherProvider, favorite: true)
+        func rank(_ candidates: [Selection.Feed], _ samples: [String: [Selection.Sample]] = [:],
+                  excluding: Selection.Feed? = nil) -> [String] {
+            Selection.rank(candidates, excluding: excluding, provider: providerID, history: samples, now: now).map(\.id)
+        }
+        check(rank([first, aliasURL, aliasID, second, foreign]) == [first.id, second.id], "cold-start order, deduplication and provider isolation")
+        check(rank([first, aliasURL, aliasID, second], excluding: first) == [second.id], "exclude playing feed and aliases")
+        let timeout = Selection.Sample(date: now, started: false)
+        let starts = Selection.Sample(date: now, started: true, secondsToStart: 2, stable: true, height: 1080)
+        let stalls = Selection.Sample(date: now, started: true, secondsToStart: 11, stable: false, height: 1080)
+        check(rank([first, second], [first.id: [timeout], second.id: [starts]]) == [second.id, first.id], "measured start beats recent failure")
+        check(rank([first, second], [first.id: [stalls], second.id: [starts]]) == [second.id, first.id], "clean fast start beats a measured stall")
+        let old = Selection.Sample(date: now.addingTimeInterval(-40 * 86_400), started: false)
+        check(rank([first, second], [first.id: [old]]) == [first.id, second.id], "stale failure has no influence")
+        check(rank([first, second], [first.id: [old, starts, starts]]) == [first.id, second.id], "a feed recovers through natural successes")
+        check(Selection.quality(name: "Advertised 4K", measuredHeight: 720) == .measured(720), "measured dimensions override an advert")
+        check(Selection.quality(name: "Advertised 4K", measuredHeight: nil) == .advertised(2160), "advertised dimensions are labeled")
+        check(Selection.quality(name: "Sports HD", measuredHeight: nil) == .unknown, "HD does not invent a resolution")
+        check(Selection.defaultAlternateLimit == 5 && Selection.expandedAlternateLimit == 10, "alternate limit choices")
+        func same(_ lhs: String, _ rhs: String, subtitle: String? = nil, otherSubtitle: String? = nil,
+                  key: Bool = false, shift: TimeInterval = 0) -> Bool {
+            Selection.sameProgramme(title: lhs, subtitle: subtitle, episode: nil, summary: nil,
+                                    otherTitle: rhs, otherSubtitle: otherSubtitle, otherEpisode: nil, otherSummary: nil,
+                                    sameGuideKey: key, startDifference: shift, endDifference: shift)
+        }
+        check(!same("Cowboys vs Giants", "Cowboys vs Eagles", key: true), "wrong game fails even with the same guide key")
+        check(!same("College Basketball", "College Basketball"), "generic label is ambiguous between guide keys")
+        check(!same("College Basketball", "College Basketball", subtitle: "Duke vs Kansas", otherSubtitle: "Duke vs UCLA"),
+              "different matchups in subtitles don't match")
+        check(same("College Basketball", "College Basketball", subtitle: "Duke vs Kansas", otherSubtitle: "Duke vs Kansas"),
+              "a corroborated listing can match across guide keys")
+        check(!same("College Basketball", "College Basketball", subtitle: "Duke vs Kansas", otherSubtitle: "Duke vs Kansas", shift: 3600),
+              "same teams don't identify a separate airing")
+        let kickoff = ISO8601DateFormatter().date(from: "2026-11-09T01:20:00Z")!
+        check(Selection.namesKickoff("Bears vs Buccaneers • 11/8 8:20 PM ET", at: kickoff), "exact named kickoff handles local date and zone")
+        check(!Selection.namesKickoff("Bears vs Buccaneers • 11/8 1:00 PM ET", at: kickoff), "same-day different kickoff is rejected")
+        check(!Selection.namesKickoff("Bears vs Buccaneers • 11/8", at: kickoff), "date alone is ambiguous")
+    }
+
+    static func foregroundIntent() {
+        var intent = TVLiveForegroundIntent()
+        intent.park(generation: 3, wasRequestedToPlay: true)
+        check(intent.consume(generation: 3), "background playback gets a foreground tune")
+        check(!intent.consume(generation: 3), "foreground retune is one shot")
+        intent.park(generation: 4, wasRequestedToPlay: false)
+        check(!intent.consume(generation: 4), "manual pause stays paused")
+        intent.park(generation: 5, wasRequestedToPlay: true)
+        check(!intent.consume(generation: 6), "another tune invalidates a stale generation")
+        intent.park(generation: 7, wasRequestedToPlay: true)
+        intent.invalidate()
+        check(!intent.consume(generation: 7), "dismissal or source handoff clears the intent")
+    }
+
+    static func radioProviderRefusal() {
+        var machine = KyroRadioPlaybackMachine()
+        let station = KyroRadioStation(id: "station", name: "Station", streamURL: URL(string: "https://example.test/1.ts"))
+        _ = machine.play(station)
+        let generation = machine.generation
+        check(machine.providerUnavailable(generation: generation - 1).isEmpty, "previous station cannot stop the new one")
+        check(machine.providerUnavailable(generation: generation) == [.stopPlayer], "provider refusal stops without scheduling another connection")
+        check(machine.state == .failed(.streamFailed), "provider refusal offers explicit retry")
+    }
+
+    @MainActor
+    static func letterboxdFeedback() async {
+        let suite = "test.kyro.letterboxd.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LetterboxdSocialStore(defaults: defaults, loader: { name in
+            switch name {
+            case "missing_user": throw LetterboxdFeedError.unavailable
+            case "temp_user": throw URLError(.timedOut)
+            default: return []
+            }
+        })
+        store.update { $0.enabled = true }
+        check(store.setOwnUsername("https://other.test/a") != nil, "invalid username format is rejected before save")
+        check(store.setOwnUsername("valid_user") == nil, "a valid username is saved locally")
+        check(store.add("missing_user temp_user") == nil, "saved members are not confused with successful loads")
+        await store.refresh()
+        check(store.feedStatus["valid_user"] == .loaded, "an empty but valid public feed loads successfully")
+        check(store.feedStatus["missing_user"] == .unavailable, "unavailable public feed is distinct")
+        check(store.feedStatus["temp_user"] == .temporaryError, "a timeout is not an invalid username")
+        store.selectScope(.unavailable)
+        check(store.feedStatus.isEmpty, "feedback cannot leak across profiles")
     }
 
     // MARK: Radio

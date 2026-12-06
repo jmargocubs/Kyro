@@ -32,6 +32,22 @@ struct LetterboxdSettings: Codable, Equatable, Sendable {
     var modified: Date? = nil
 }
 
+enum LetterboxdFeedStatus: Equatable, Sendable {
+    case loaded
+    case unavailable
+    case moved(String)
+    case temporaryError
+
+    var message: String {
+        switch self {
+        case .loaded: "Public feed loaded."
+        case .unavailable: "No public feed. Check the username or whether activity is public."
+        case .moved(let replacement): "This feed moved. Replace this username with @\(replacement)."
+        case .temporaryError: "Could not load the Letterboxd feed. Try refreshing later."
+        }
+    }
+}
+
 @MainActor @Observable
 final class LetterboxdSocialStore {
     typealias FeedLoader = @Sendable (String) async throws -> [LetterboxdActivity]
@@ -43,6 +59,7 @@ final class LetterboxdSocialStore {
     private(set) var activity: [LetterboxdActivity] = []
     private(set) var posterFallbacks: [String: URL] = [:]
     private(set) var issues: [String: String] = [:]
+    private(set) var feedStatus: [String: LetterboxdFeedStatus] = [:]
     private(set) var isRefreshing = false
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let loader: FeedLoader
@@ -135,6 +152,7 @@ final class LetterboxdSocialStore {
             let allowed = Set(members)
             activity.removeAll { !allowed.contains($0.member) }
             issues = issues.filter { allowed.contains($0.key) }
+            feedStatus = feedStatus.filter { allowed.contains($0.key) }
             loadedRoster = nil
             indexPosters()
         }
@@ -196,6 +214,7 @@ final class LetterboxdSocialStore {
     }
 
     private func clearSnapshot() {
+        feedStatus = [:]
         cancelRefresh()
         activity.removeAll()
         posterFallbacks.removeAll()
@@ -234,8 +253,9 @@ final class LetterboxdSocialStore {
         activity = LetterboxdActivity.timeline(results.flatMap(\.activity))
         indexPosters()
         issues = Dictionary(uniqueKeysWithValues: results.compactMap { result in
-            result.issue.map { (result.member, $0) }
+            result.status == .loaded ? nil : (result.member, result.status.message)
         })
+        feedStatus = Dictionary(uniqueKeysWithValues: results.map { ($0.member, $0.status) })
         loadedRoster = snapshot
         loadedAt = now()
     }
@@ -243,7 +263,7 @@ final class LetterboxdSocialStore {
     private struct Result: Sendable {
         let member: String
         let activity: [LetterboxdActivity]
-        let issue: String?
+        let status: LetterboxdFeedStatus
     }
 
     private nonisolated static func load(_ members: [String], loader: @escaping FeedLoader) async -> [Result] {
@@ -263,20 +283,15 @@ final class LetterboxdSocialStore {
 
     private nonisolated static func fetch(_ name: String, loader: FeedLoader) async -> Result {
         do {
-            return Result(member: name, activity: try await loader(name), issue: nil)
+            return Result(member: name, activity: try await loader(name), status: .loaded)
         } catch {
-            let message: String
+            let status: LetterboxdFeedStatus
             switch error {
-            case LetterboxdFeedError.unavailable:
-                message = "No public feed. Check the username or whether activity is public."
-            case LetterboxdFeedError.renamed(let replacement):
-                message = "This feed moved. Replace this username with @\(replacement)."
-            case LetterboxdFeedError.invalidFeed:
-                message = "Letterboxd did not return a readable feed."
-            default:
-                message = "Could not reach Letterboxd. Try refreshing later."
+            case LetterboxdFeedError.unavailable: status = .unavailable
+            case LetterboxdFeedError.renamed(let replacement): status = .moved(replacement)
+            default: status = .temporaryError
             }
-            return Result(member: name, activity: [], issue: message)
+            return Result(member: name, activity: [], status: status)
         }
     }
 }

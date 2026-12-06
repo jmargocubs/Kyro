@@ -49,9 +49,7 @@ struct TVRadioView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: TVRadioLayout.pageSpacing) {
                 VStack(alignment: .leading, spacing: 28) {
-                    Text("Radio")
-                        .font(.system(size: 48, weight: .bold))
-                        .foregroundStyle(Color.siloOnSurface)
+                    TVRadioPageHeader(title: "Radio", subtitle: "Live stations, music channels, and your favorites.")
                     if player.hasSession, let station = player.station {
                         TVRadioNowPlayingHero(station: station, focus: $focus)
                     }
@@ -83,7 +81,7 @@ struct TVRadioView: View {
         .onChange(of: focus) { _, value in if let value { lastFocused = value } }
         .onChange(of: returnFocusRequest) { _, _ in
             guard !isTopMenuFocused, let lastFocused else { return }
-            focus = lastFocused
+            focus = lastFocused.hasPrefix("hero.") && !player.hasSession ? "control.search" : lastFocused
         }
         .task {
             await music.refresh()

@@ -9,16 +9,18 @@ import SwiftUI
 /// changes when Select is pressed. Back closes an open overlay first, then the player. Player
 /// settings and one channel's earlier programs are covers with focus of their own.
 struct TVLivePlayerView: View {
-    let channels: [LiveTVChannel]
+    let availableChannels: [LiveTVChannel]
     let session: LiveTVPlayerSession
     let service: LiveTVService
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var channel: LiveTVChannel
     @State private var presentedEpoch: Int?
     @State private var layer: TVLivePlayerLayer = .banner
     @State private var surf: TVChannelSurf?
+    @State private var channels: [LiveTVChannel] = []
     @State private var replays = TVReplayListings()
     @State private var action: TVLivePlayerAction = .guide
     @State private var panel: Panel?
@@ -32,13 +34,13 @@ struct TVLivePlayerView: View {
 
     init(channel: LiveTVChannel, channels: [LiveTVChannel], session: LiveTVPlayerSession, service: LiveTVService) {
         _channel = State(initialValue: channel)
-        self.channels = channels
+        availableChannels = channels
         self.session = session
         self.service = service
     }
 
     private enum Panel: String, Identifiable {
-        case settings, earlier
+        case settings, earlier, channelBrowser, alternateFeeds
         var id: String { rawValue }
     }
 
@@ -66,7 +68,14 @@ struct TVLivePlayerView: View {
             if layer != .guide { show(.banner) }
         }
         .onExitCommand(perform: back)
-        .task { service.playPresentedChannel(channel) }
+        .task {
+            guard service.presentation.activeChannel?.id == channel.id else { return }
+            service.playPresentedChannel(channel)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { pendingSeek = nil }
+            if phase == .active, panel == nil { ownsRemote = true }
+        }
         .onAppear {
             if presentedEpoch == nil { presentedEpoch = service.presentation.presentationEpoch }
             ownsRemote = true
@@ -112,6 +121,8 @@ struct TVLivePlayerView: View {
         .onDisappear {
             // A panel covers the player without closing it.
             if panel != nil, case .presented = service.presentation.phase { return }
+            // Scene suspension is owned by the shell, not by a transient cover rebuild.
+            if scenePhase != .active, case .presented = service.presentation.phase { return }
             guard let presentedEpoch,
                   service.presentation.shouldStopWhenPlayerDisappears(presentedAt: presentedEpoch) else { return }
             session.stop()
@@ -123,6 +134,17 @@ struct TVLivePlayerView: View {
                 TVArchiveBrowser(channel: channel, service: service, isReplay: isReplay,
                                  onPlay: { playReplay($0, on: channel) }, onReturnToLive: { service.returnToLive() })
                     .presentationBackground(.clear)
+            case .channelBrowser:
+                TVPlayerChannelBrowser(current: channel, channels: availableChannels,
+                                       favoriteIDs: Set(service.favoriteChannels.map(\.id))) {
+                    tuneFromBrowser($0, alternate: false)
+                }
+                .presentationBackground(.clear)
+            case .alternateFeeds:
+                TVPlayerAlternateFeeds(current: channel, channels: availableChannels, service: service) {
+                    tuneFromBrowser($0, alternate: true)
+                }
+                .presentationBackground(.clear)
             }
         }
     }
@@ -142,6 +164,28 @@ struct TVLivePlayerView: View {
     private func panelClosed() {
         ownsRemote = true
         interaction += 1
+    }
+
+    private func tuneFromBrowser(_ selected: LiveTVChannel, alternate: Bool) -> Bool {
+        if selected.id == channel.id, !isReplay { return true }
+        guard let resolved = service.sportsResolve(selected) else { return false }
+        if alternate {
+            let now = Date.now
+            if let context = service.sportsPlayback.context, let primary = context.match(for: channel.id),
+               let match = context.match(for: selected.id),
+               KyroSportsStreamMatcher.hasStrictTVEventIdentity(primary, game: context.game, now: now),
+               KyroSportsStreamMatcher.hasStrictTVEventIdentity(match, game: context.game, now: now),
+               service.sportsPlayback.switchTo(match) {
+                channel = resolved
+                show(.banner)
+                return true
+            }
+        }
+        guard service.playFromPlayerPicker(resolved) else { return false }
+        service.sportsPlayback.ordinaryPlaybackStarted()
+        channel = resolved
+        show(.banner)
+        return true
     }
 
     // MARK: Remote
@@ -209,9 +253,7 @@ struct TVLivePlayerView: View {
             guard let program = surf.selected(in: listings(at: surf.row)) else { return }
             playReplay(program, on: selected)
         } else if selected.id != channel.id {
-            guard service.playFromPlayerPicker(selected) else { return }
-            channel = selected
-            show(.banner)
+            _ = tuneFromBrowser(selected, alternate: false)
         } else {
             if isReplay { service.returnToLive() }
             show(.banner)
@@ -234,6 +276,8 @@ struct TVLivePlayerView: View {
     }
 
     private func openGuide() {
+        let category = availableChannels.filter { $0.category == channel.category }
+        channels = category.isEmpty ? availableChannels : category
         guard !channels.isEmpty else { return }
         surf = TVChannelSurf(channelCount: channels.count,
                              row: channels.firstIndex { $0.id == channel.id } ?? 0, now: .now)
@@ -308,7 +352,7 @@ struct TVLivePlayerView: View {
         return TVLivePlayerAction.available(
             state: session.state, canRetry: session.canRetry, isFavorite: service.isFavorite(channel),
             hasPicture: hasPicture, isReplay: isReplay, canStartOver: startOverProgram != nil,
-            hasCatchUp: replayRules(for: channel).isOffered)
+            hasCatchUp: replayRules(for: channel).isOffered, hasFeedBrowser: true)
     }
 
     private func keepValidAction() {
@@ -333,6 +377,8 @@ struct TVLivePlayerView: View {
         case .startOver: if let program = startOverProgram { playReplay(program, on: channel) }
         case .earlier: panel = .earlier
         case .guide: openGuide()
+        case .channelBrowser: panel = .channelBrowser
+        case .alternateFeeds: panel = .alternateFeeds
         case .favorite, .unfavorite:
             service.toggleFavorite(channel)
             self.action = service.isFavorite(channel) ? .unfavorite : .favorite

@@ -829,6 +829,65 @@ final class LiveTVPlaybackController {
     @ObservationIgnored private var lastRetuneAt: Double?
     @ObservationIgnored private var deferredRetune: LiveTVTimerHandle?
     @ObservationIgnored private var sourceLostWhilePaused = false
+    #if os(tvOS)
+    @ObservationIgnored private var foregroundIntent = TVLiveForegroundIntent()
+    @ObservationIgnored private var systemPauseKeepsLiveIntent = false
+    @ObservationIgnored private var parkedForBackground = false
+    @ObservationIgnored var recordSmartStreamSample: ((String, TVSmartStreamSelection.Sample) -> Void)?
+    @ObservationIgnored var smartStreamMeasuredHeight: (() -> Int?)?
+    @ObservationIgnored private var smartObservation: SmartObservation?
+
+    private struct SmartObservation {
+        let channelID: String
+        let requestedAt: Double
+        var motionAt: Double?
+        var bufferAt: Double?
+        var stabilityFailed = false
+        var height: Int?
+    }
+
+    func finishSmartObservation(failure: Bool = false, includeStability: Bool = true) {
+        guard let observation = smartObservation else { return }
+        smartObservation = nil
+        let started = observation.motionAt != nil
+        guard started || failure else { return } // Cancel, background, and zapping are not failures.
+        let unstable = observation.stabilityFailed || failure
+            || observation.bufferAt.map { scheduler.now - $0 >= 3 } == true
+        let longEnough = observation.motionAt.map { scheduler.now - $0 >= 30 } ?? false
+        let day = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970 / 86_400) * 86_400)
+        recordSmartStreamSample?(observation.channelID, .init(
+            date: day, started: started,
+            secondsToStart: observation.motionAt.map { $0 - observation.requestedAt },
+            stable: started && includeStability && (unstable || longEnough) ? !unstable : nil,
+            height: observation.height))
+    }
+
+    /// Apple TV can suspend the live producer without a matching audio-interruption end.
+    /// Do not keep a provider connection or a startup watchdog alive in the background.
+    func suspendLiveForBackground() {
+        guard activeArchive == nil, activeURL != nil, holdsAudio, !parkedForBackground else { return }
+        let wantsPlayback = state != .paused || systemPauseKeepsLiveIntent
+        finishSmartObservation(includeStability: false)
+        invalidateCurrentStream()
+        parkedForBackground = true
+        foregroundIntent.park(generation: generation, wasRequestedToPlay: wantsPlayback)
+        systemPauseKeepsLiveIntent = false
+        systemPauseAwaitingResume = false
+        interruptionMayResumeAutomatically = false
+        sourceLostWhilePaused = true
+        state = .paused
+        output?.clear(final: false)
+    }
+
+    func resumeLiveAfterBackground() -> Bool {
+        parkedForBackground = false
+        guard foregroundIntent.consume(generation: generation), state == .paused,
+              activeArchive == nil, let channelID = activeChannelID, let url = activeURL else { return false }
+        resetAutomaticRestarts()
+        start(channelID: channelID, url: url)
+        return true
+    }
+    #endif
     /// Distinguishes an interruption pause from the viewer's explicit pause.
     /// A PiP Play request can then recover the same live engine without
     /// replacing its stream or overriding a manual pause.
@@ -880,6 +939,9 @@ final class LiveTVPlaybackController {
 
     /// Shows a failure for a channel without loading it, keeping Retry available.
     func refuse(channelID: String, url: URL, failure: LiveTVPlaybackFailure) {
+        #if os(tvOS)
+        finishSmartObservation()
+        #endif
         invalidateCurrentStream()
         output?.clear(final: false)
         activeChannelID = channelID
@@ -894,6 +956,10 @@ final class LiveTVPlaybackController {
     func togglePlayback() {
         switch state {
         case .playing, .buffering:
+            #if os(tvOS)
+            finishSmartObservation(includeStability: false)
+            systemPauseKeepsLiveIntent = false
+            #endif
             systemPauseAwaitingResume = false
             interruptionMayResumeAutomatically = false
             cancelStallTimer()
@@ -916,6 +982,9 @@ final class LiveTVPlaybackController {
     }
 
     func stop() {
+        #if os(tvOS)
+        finishSmartObservation()
+        #endif
         invalidateCurrentStream()
         output?.clear(final: true)
         activeChannelID = nil
@@ -934,6 +1003,10 @@ final class LiveTVPlaybackController {
     func pauseForSystemInterruption(canResumeAutomatically: Bool = true) {
         switch state {
         case .connecting, .playing, .buffering:
+            #if os(tvOS)
+            finishSmartObservation(includeStability: false)
+            systemPauseKeepsLiveIntent = canResumeAutomatically
+            #endif
             systemPauseAwaitingResume = state != .connecting
             interruptionMayResumeAutomatically = systemPauseAwaitingResume && canResumeAutomatically
             pauseForSystem()
@@ -955,6 +1028,9 @@ final class LiveTVPlaybackController {
 
     func phaseChanged(_ phase: LiveTVEnginePhase, generation: Int) {
         guard generation == self.generation, state != .stopped, state != .failed else { return }
+        #if os(tvOS)
+        guard !parkedForBackground else { return }
+        #endif
         switch phase {
         case .playing:
             if state == .paused {
@@ -971,6 +1047,14 @@ final class LiveTVPlaybackController {
                 sourceLostWhilePaused = false
             }
             if !hasStartedPlayback, let activeArchive { onArchiveEvent?(.started(activeArchive)) }
+            #if os(tvOS)
+            if let bufferedAt = smartObservation?.bufferAt {
+                if scheduler.now - bufferedAt >= 3 { smartObservation?.stabilityFailed = true }
+                smartObservation?.bufferAt = nil
+            }
+            if smartObservation?.motionAt == nil { smartObservation?.motionAt = scheduler.now }
+            if let height = smartStreamMeasuredHeight?(), height > 0 { smartObservation?.height = height }
+            #endif
             hasStartedPlayback = true
             isRetuneInFlight = false
             cancelStartupTimer()
@@ -979,12 +1063,21 @@ final class LiveTVPlaybackController {
         case .loading, .rebuffering, .stalled:
             // Connecting: the startup timer decides. Paused: the viewer's choice stands.
             if state == .playing {
+                #if os(tvOS)
+                smartObservation?.bufferAt = scheduler.now
+                #endif
                 state = .buffering
                 armStallTimer()
             }
         case .paused:
             // Nothing in Live TV paused it: an interruption, a lost route, or the system.
-            if state == .playing || state == .buffering { pauseForSystem() }
+            if state == .playing || state == .buffering {
+                #if os(tvOS)
+                finishSmartObservation(includeStability: false)
+                systemPauseKeepsLiveIntent = true
+                #endif
+                pauseForSystem()
+            }
         case .ended:
             // An archive that played to its end finished; it did not fail.
             if let activeArchive, hasStartedPlayback {
@@ -1050,6 +1143,7 @@ final class LiveTVPlaybackController {
 
     private func start(channelID: String, url: URL, archive: LiveTVArchiveRequest? = nil) {
         #if os(tvOS)
+        finishSmartObservation()
         // Marquee Experimental 4: Live TV and Radio never play together. Radio starting stops
         // this stream; this stream starting stops Radio.
         KyroPlaybackExclusivity.shared.register(self, source: .liveTV) { [weak self] in self?.stop() }
@@ -1072,6 +1166,11 @@ final class LiveTVPlaybackController {
             return
         }
         state = .connecting
+        #if os(tvOS)
+        if archive == nil {
+            smartObservation = SmartObservation(channelID: channelID, requestedAt: scheduler.now)
+        }
+        #endif
         let current = generation
         startupTimer = scheduler.schedule(after: Self.startupTimeoutSeconds) { [weak self] in
             self?.startupTimerFired(generation: current)
@@ -1130,9 +1229,22 @@ final class LiveTVPlaybackController {
     private func fail(_ failure: LiveTVPlaybackFailure, detail: String?) {
         KyroLifecycleJournal.record("livetv", "session_failed", "\(failure) detail=\(detail ?? "none")")
         if !hasStartedPlayback, let activeChannelID, let activeURL, onStartFailure?(failure, detail) == true {
+            #if os(tvOS)
+            let observation = smartObservation
+            #endif
             start(channelID: activeChannelID, url: activeURL, archive: activeArchive)
+            #if os(tvOS)
+            if let observation { smartObservation = observation }
+            #endif
             return
         }
+        #if os(tvOS)
+        switch failure {
+        case .otherVideoActive, .engineUnavailable, .rateLimited, .refused, .authentication:
+            smartObservation = nil
+        default: finishSmartObservation(failure: true)
+        }
+        #endif
         if restartsAutomatically(after: failure), let activeChannelID, let activeURL {
             automaticRestarts += 1
             lastAutomaticRestartAt = scheduler.now
@@ -1166,6 +1278,11 @@ final class LiveTVPlaybackController {
     }
 
     private func invalidateCurrentStream() {
+        #if os(tvOS)
+        foregroundIntent.invalidate()
+        parkedForBackground = false
+        systemPauseKeepsLiveIntent = false
+        #endif
         generation &+= 1
         cancelStartupTimer()
         cancelStallTimer()
@@ -1296,6 +1413,12 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
 
     func stop() { startupTrace?.finish(.incomplete); startupTrace = nil; controller.stop() }
 
+    #if os(tvOS)
+    func resumeLiveAfterBackground() {
+        if controller.resumeLiveAfterBackground() { transport?.tuneBegan() }
+    }
+    #endif
+
     // MARK: LiveTVPlaybackOutput
 
     func load(_ url: URL, generation: Int) {
@@ -1389,6 +1512,11 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
     private func resolveEngine() -> (any LiveTVEngineDriving)? {
         if let engine { return engine }
         guard let created = try? makeEngine() else { return nil }
+        #if os(tvOS)
+        if let aether = created as? AetherLiveTVEngine {
+            controller.smartStreamMeasuredHeight = { [weak aether] in aether?.measuredSourceHeight }
+        }
+        #endif
         created.onPhase = { [weak self] phase in
             self?.deliver { [weak self] controller, generation in
                 let previous = controller.state
@@ -1429,6 +1557,9 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         let generation = controller.generation
         Task { @MainActor [weak self] in
             guard let self else { return }
+            #if os(tvOS)
+            guard self.controller.generation == generation else { return }
+            #endif
             event(controller, generation)
         }
     }

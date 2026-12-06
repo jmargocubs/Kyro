@@ -90,6 +90,9 @@ final class LiveTVService {
     private var shortEPGFreshUntil: [String: Date] = [:]
     private let shortEPGNow: () -> Date
     private let defaults: UserDefaults
+    #if os(tvOS)
+    @ObservationIgnored private lazy var smartStreamHistory = TVSmartStreamHistory(defaults: defaults)
+    #endif
     private let secretStore: LiveTVSecretStore
     @ObservationIgnored private let session: URLSession
     @ObservationIgnored private let epg: EPGService
@@ -119,13 +122,20 @@ final class LiveTVService {
     @ObservationIgnored private var automaticRefreshAttempts: [UUID: Date] = [:]
     /// The one Live TV player session for the process, created on first playback. Views read it
     /// from here so a SwiftUI redraw never allocates a player or registers an audio claim.
-    @ObservationIgnored private(set) lazy var playerSession: LiveTVPlayerSession = {
+    @ObservationIgnored private(set) lazy var playerSession = makePlayerSession()
+
+    private func makePlayerSession() -> LiveTVPlayerSession {
         let session = LiveTVPlayerSession.makeDefault()
         session.onPlayingReady = { [weak self] channelID, generation in
             self?.recordPlayingReady(channelID: channelID, generation: generation)
         }
+        #if os(tvOS)
+        session.controller.recordSmartStreamSample = { [weak self] id, sample in
+            self?.smartStreamHistory.record(sample, for: id)
+        }
+        #endif
         return session
-    }()
+    }
     /// One full-screen player presentation and Picture in Picture hand-off, shared by the channel
     /// list and the guide.
     @ObservationIgnored let presentation = LiveTVPresentation(scheduler: LiveTVTaskScheduler())
@@ -242,6 +252,9 @@ final class LiveTVService {
 
     func selectProvider(_ id: UUID) {
         guard providers.contains(where: { $0.id == id }) else { return }
+        #if os(tvOS)
+        if id != selectedProviderID, sportsPlayback.isBusy { cancelSportsPlayback() }
+        #endif
         selectedProviderID = id
         scheduleHomePreviewRebuild()
         errorMessage = nil
@@ -360,6 +373,9 @@ final class LiveTVService {
             throw LiveTVError.keychainUnavailable
         }
         providers.append(LiveTVProvider(id: id, name: name, channelCount: 0, lastRefreshed: nil, kind: kind))
+        #if os(tvOS)
+        if sportsPlayback.isBusy { cancelSportsPlayback() }
+        #endif
         selectedProviderID = id
         scheduleHomePreviewRebuild()
         persistProviders()
@@ -408,6 +424,9 @@ final class LiveTVService {
         shortEPGFreshUntil = shortEPGFreshUntil.filter { !$0.key.hasPrefix("\(id.uuidString):") }
         _ = secretStore.remove(account: Self.secretAccount(id))
         let wasSelected = selectedProviderID == id
+        #if os(tvOS)
+        if wasSelected, sportsPlayback.isBusy { cancelSportsPlayback() }
+        #endif
         if wasSelected { selectedProviderID = providers.first?.id }
         if wasSelected { scheduleHomePreviewRebuild() }
         persistProviders()
@@ -992,6 +1011,96 @@ final class LiveTVService {
     /// The playback gate, for surfaces that should only offer channels playback will accept.
     func canPlay(_ channel: LiveTVChannel) -> Bool { isPlayable(channel) }
 
+    #if os(tvOS)
+    func tvSceneDidEnterBackground() {
+        if sportsPlayback.isBusy { cancelSportsPlayback() }
+        guard let channel = presentation.activeChannel, playerSession.activeChannelID == channel.id else { return }
+        playerSession.controller.suspendLiveForBackground()
+    }
+
+    func tvSceneDidBecomeActive() {
+        guard let channel = presentation.activeChannel, playerSession.activeChannelID == channel.id else { return }
+        playerSession.resumeLiveAfterBackground()
+    }
+
+    private func smartFeed(_ channel: LiveTVChannel) -> TVSmartStreamSelection.Feed {
+        .init(id: channel.id, url: channel.streamURL, streamID: channel.streamID,
+              name: channel.name, favorite: isFavorite(channel))
+    }
+
+    private func rankTVStreams(_ candidates: [LiveTVChannel], excluding current: LiveTVChannel? = nil,
+                               providerID: UUID, now: Date) -> [LiveTVChannel] {
+        let channels = candidates.filter(canPlay)
+        let feeds = channels.map(smartFeed)
+        let byID = Dictionary(channels.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return TVSmartStreamSelection.rank(feeds, excluding: current.map(smartFeed), provider: providerID,
+                                           history: smartStreamHistory.observations(for: feeds), now: now)
+            .compactMap { byID[$0.id] }
+    }
+
+    /// Same-event matches from the current Sports context, or exact currently airing guide
+    /// listings. Nothing here starts playback or asks the provider for a stream.
+    func tvAlternateFeeds(for current: LiveTVChannel, among visible: [LiveTVChannel],
+                          limit: Int, now: Date = .now) async -> [LiveTVChannel] {
+        guard let providerID = UUID(uuidString: String(current.id.prefix(36))), selectedProviderID == providerID,
+              playerSession.activeChannelID == current.id, playerSession.activeArchive == nil else { return [] }
+        let visibleIDs = Set(visible.map(\.id))
+        let revision = channelCatalogRevision
+        let generation = guideGenerations.generation(for: providerID)
+        func selectionIsCurrent() -> Bool {
+            !Task.isCancelled && selectedProviderID == providerID && playerSession.activeChannelID == current.id
+                && playerSession.activeArchive == nil && channelCatalogRevision == revision
+                && guideGenerations.generation(for: providerID) == generation
+        }
+        func ranked(_ candidates: [LiveTVChannel]) -> [LiveTVChannel] {
+            let candidates = candidates.filter { visibleIDs.contains($0.id) }
+            return Array(rankTVStreams(candidates, excluding: current, providerID: providerID, now: now).prefix(limit))
+        }
+        if let context = sportsPlayback.context, let primary = context.match(for: current.id),
+           KyroSportsPlaybackEligibility.isInProgress(context.game) {
+            let latest = await liveNowMatches(for: context.game, now: now)
+            guard selectionIsCurrent(), sportsPlayback.context?.id == context.id else { return [] }
+            if let latest {
+                let sameEvent = (latest.matches + latest.overflowMatches).filter {
+                    KyroSportsStreamMatcher.hasStrictTVEventIdentity($0, game: context.game, now: now)
+                }
+                if sameEvent.contains(where: { $0.channel.id == primary.channel.id }) {
+                    return ranked(sameEvent.compactMap { sportsResolve($0.channel) })
+                }
+            }
+        }
+        guard let guide = guideIndexes[providerID], EPGRefreshPolicy().freshness(of: guide, now: now).isUsable,
+              let index = await sportsChannelIndex(for: providerID),
+              let keys = await sportsGuideKeys(index: index, guide: guide, providerID: providerID),
+              !Task.isCancelled else { return [] }
+        let work = Task.detached(priority: .userInitiated) { () -> [LiveTVChannel] in
+            guard let key = guide.channelKey(guideID: current.guideID, name: current.name) else { return [] }
+            if !guide.isResident(channelKey: key) { guide.prefetch(channelKeys: [key]) }
+            guard !Task.isCancelled, let programme = guide.nowNext(channelKey: key, at: now).current,
+                  let anchor = TVSmartStreamSelection.words(programme.title).max(by: { $0.count < $1.count }) else { return [] }
+            let window = guide.windowRows(overlapping: DateInterval(start: now, duration: 1), anchors: [anchor], limit: 500)
+            guard !window.cancelled, !window.truncated else { return [] }
+            return window.rows.filter { row in
+                row.program.isAiring(at: now) && TVSmartStreamSelection.sameProgramme(
+                    title: programme.title, subtitle: programme.subtitle, episode: programme.episode, summary: programme.summary,
+                    otherTitle: row.program.title, otherSubtitle: row.program.subtitle, otherEpisode: row.program.episode,
+                    otherSummary: row.program.summary, sameGuideKey: row.key == key,
+                    startDifference: row.program.start.timeIntervalSince(programme.start),
+                    endDifference: row.program.end.timeIntervalSince(programme.end))
+            }
+            .flatMap { row in
+                (keys[row.key] ?? []).map { index.channels[Int($0)] }.filter { candidate in
+                    // A shared fallback name isn't a provider-supplied shared guide identity.
+                    row.key != key || (current.guideID != nil && candidate.guideID == current.guideID)
+                }
+            }
+        }
+        let candidates = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard selectionIsCurrent() else { return [] }
+        return ranked(candidates)
+    }
+    #endif
+
     #if os(iOS) || os(tvOS)
     // MARK: Sports Hub streams
 
@@ -1028,9 +1137,10 @@ final class LiveTVService {
         }
         let guide = guideIndexes[providerID]
         let keys = await guide.asyncFlatMap { await self.sportsGuideKeys(index: index, guide: $0, providerID: providerID) }
-        return await Task.detached(priority: .userInitiated) {
+        let matcher = Task.detached(priority: .userInitiated) {
             KyroSportsStreamMatcher.match(request: request, index: index, guide: guide, guideKeys: keys)
-        }.value
+        }
+        return await withTaskCancellationHandler { await matcher.value } onCancel: { matcher.cancel() }
     }
 
     /// Cached rows are browseable, not playable. A tap needs this session's downloaded catalog,
@@ -1130,8 +1240,18 @@ final class LiveTVService {
                                              message: "Close Picture in Picture, then try again.")
                 return
             }
-            let result = await self.sportsStreamMatches(for: game, now: now)
+            var result = await self.sportsStreamMatches(for: game, now: now)
             guard !Task.isCancelled, token == coordinator.generation else { return }
+            #if os(tvOS)
+            if let providerID = self.selectedProviderID, !result.indexWasCancelled {
+                let matches = (result.matches + result.overflowMatches)
+                    .filter { KyroSportsStreamMatcher.hasStrictTVEventIdentity($0, game: game, now: now) }
+                    .sorted(by: KyroSportsStreamMatcher.rankedBefore)
+                let byID = Dictionary(matches.map { ($0.channel.id, $0) }, uniquingKeysWith: { first, _ in first })
+                result.autoPlayCandidates = Array(self.rankTVStreams(matches.map(\.channel), providerID: providerID, now: now)
+                    .prefix(KyroSportsStreamMatcher.maximumAutoPlayCandidates).compactMap { byID[$0.id] })
+            }
+            #endif
             coordinator.start(result, for: game, token: token,
                               allowsAutomaticPlayback: KyroSportsPlaybackPolicy.allowsAutomaticPlayback(game, now: now))
         }
@@ -1721,10 +1841,25 @@ extension LiveTVService: KyroSportsPlaybackDriving {
     var sportsPlaybackState: LiveTVPlaybackState { playerSession.state }
     var sportsPlaybackChannelID: String? { playerSession.activeChannelID }
     var sportsPlaybackFailureIsTerminal: Bool {
-        playerSession.state == .failed && playerSession.errorMessage == LiveTVPlaybackFailure.otherVideoActive.message
+        guard playerSession.state == .failed else { return false }
+        #if os(tvOS)
+        if let message = playerSession.errorMessage,
+           [LiveTVPlaybackFailure.rateLimited, .refused, .authentication, .engineUnavailable]
+            .contains(where: { $0.message == message }) { return true }
+        #endif
+        return playerSession.errorMessage == LiveTVPlaybackFailure.otherVideoActive.message
     }
 
+    #if os(tvOS)
+    var sportsPlaybackTerminalMessage: String {
+        playerSession.errorMessage ?? "Playback is unavailable right now."
+    }
+    #endif
+
     func sportsResolve(_ channel: LiveTVChannel) -> LiveTVChannel? {
+        #if os(tvOS)
+        guard let selectedProviderID, channel.id.hasPrefix(selectedProviderID.uuidString + ":") else { return nil }
+        #endif
         let resolved: LiveTVChannel?
         if let index = sportsIndexValue, index.providerID == selectedProviderID,
            index.catalogRevision == channelCatalogRevision {
@@ -1735,6 +1870,13 @@ extension LiveTVService: KyroSportsPlaybackDriving {
         guard let resolved, canPlay(resolved) else { return nil }
         return resolved
     }
+
+    #if os(tvOS)
+    func sportsStartupTimedOut(channelID: String) {
+        guard playerSession.activeChannelID == channelID, playerSession.state == .connecting else { return }
+        playerSession.controller.finishSmartObservation(failure: true)
+    }
+    #endif
 
     /// Picture in Picture is bound by the player once it is on screen, never here, so a stream
     /// still being tested can never end up in an automatic Picture in Picture window.

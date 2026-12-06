@@ -86,6 +86,35 @@ final class KyroLiveTVRecoveryTests: XCTestCase {
         controller.connectionDroppedBeforeData(generation: controller.generation)
         XCTAssertEqual(controller.state, .playing)
     }
+
+    #if os(tvOS)
+    func testAppleTVForegroundRestartsOnePlayingOrConnectingTune() {
+        controller.play(channelID: "1", url: url)
+        let before = controller.generation
+        controller.suspendLiveForBackground()
+        XCTAssertFalse(controller.isStartupTimerArmed)
+        controller.phaseChanged(.playing, generation: before)
+        XCTAssertEqual(controller.state, .paused)
+        XCTAssertTrue(controller.resumeLiveAfterBackground())
+        XCTAssertFalse(controller.resumeLiveAfterBackground())
+        XCTAssertEqual(output.loads, 2)
+        XCTAssertTrue(controller.isStartupTimerArmed)
+    }
+
+    func testAppleTVForegroundDoesNotOverridePauseOrStop() {
+        play()
+        controller.togglePlayback()
+        controller.suspendLiveForBackground()
+        XCTAssertFalse(controller.resumeLiveAfterBackground())
+        XCTAssertEqual(output.loads, 1)
+        controller.togglePlayback()
+        XCTAssertEqual(output.loads, 2, "manual Play opens a fresh live edge")
+        controller.suspendLiveForBackground()
+        controller.stop()
+        XCTAssertFalse(controller.resumeLiveAfterBackground())
+        XCTAssertEqual(controller.state, .stopped)
+    }
+    #endif
 }
 
 @MainActor

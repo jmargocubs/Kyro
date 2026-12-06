@@ -127,12 +127,16 @@ struct TVSportsHero<Actions: View>: View {
         .padding(.vertical, 36)
         .background {
             TVSportsTeamGradient(game: game)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(colors: [.clear, .black.opacity(0.56)], startPoint: .center, endPoint: .bottom)
+                }
                 .id(game.id)
                 .transition(.opacity)
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.siloOutline)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(game.status.isLive ? KyroTheme.live.opacity(0.48) : Color.siloOutline)
         }
         .overlay(alignment: .topLeading) {
             Text([game.league.displayName, game.note].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · "))

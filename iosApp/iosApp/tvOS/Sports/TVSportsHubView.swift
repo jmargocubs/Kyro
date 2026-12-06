@@ -97,6 +97,9 @@ struct TVSportsHubView: View {
         }
         .task(id: focusRequest) { claimEntryFocus() }
         .onAppear { service.prewarmSportsMatching() }
+        .onDisappear {
+            if service.sportsPlayback.isBusy { service.cancelSportsPlayback() }
+        }
         .tvObserveFocus("Sports", value: focus)
         .onChange(of: detailGame == nil) { _, value in TVFocusDiagnostics.value("state", "Sports", "detailClosed", value) }
     }
@@ -127,8 +130,11 @@ struct TVSportsHubView: View {
     private func findWatchable(_ games: [KyroSportsGame]) async {
         var found = Set<KyroGameID>()
         for game in games where KyroSportsPlaybackEligibility.isInProgress(game) {
-            guard let result = await service.liveNowMatches(for: game, now: .now) else { continue }
-            if !result.matches.isEmpty { found.insert(game.id) }
+            let now = Date.now
+            guard let result = await service.liveNowMatches(for: game, now: now) else { continue }
+            if (result.matches + result.overflowMatches).contains(where: {
+                KyroSportsStreamMatcher.hasStrictTVEventIdentity($0, game: game, now: now)
+            }) { found.insert(game.id) }
         }
         if !Task.isCancelled { watchable = found }
     }
@@ -227,7 +233,7 @@ struct TVSportsHubView: View {
 
     private var entryFocus: Focus {
         guard let heroGame else { return .category(store.selectedCategory) }
-        return canWatch(heroGame) ? .watch : .details
+        return TVSportsFeed.selectionAction(for: heroGame) == .play ? .watch : .details
     }
 
     @ViewBuilder
@@ -238,8 +244,11 @@ struct TVSportsHubView: View {
                 .focused($focus, equals: .previous)
                 .accessibilityLabel("Previous game")
         }
-        if canWatch(game) {
-            Button { activate(game) } label: { Label("Watch Live", systemImage: "play.fill") }
+        if TVSportsFeed.selectionAction(for: game) == .play {
+            Button { activate(game) } label: {
+                Label(canWatch(game) ? "Watch Live" : "Find a Feed",
+                      systemImage: canWatch(game) ? "play.fill" : "magnifyingglass")
+            }
                 .buttonStyle(TVKyroActionStyle(isPrimary: true))
                 .focused($focus, equals: .watch)
         }

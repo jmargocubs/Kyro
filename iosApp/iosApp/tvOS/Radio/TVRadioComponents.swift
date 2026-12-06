@@ -90,19 +90,22 @@ struct TVRadioArtwork: View {
     var cornerRadius: CGFloat = 18
     /// Album art for the playing song, when one was matched confidently.
     var override: URL? = nil
+    @State private var loadedAddress: URL?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let album = override.flatMap(KyroRadioArtworkAddress.secure)
+        let address = album ?? logoURL
         ZStack {
-            TVRadioBrandPlate(brand: .of(station), showsLogo: logoURL == nil && override == nil, cornerRadius: cornerRadius)
-            if let override {
-                AsyncImageView(url: override.absoluteString, targetSize: CGSize(width: size, height: size),
-                               contentMode: .fill, placeholderStyle: .clear, placeholderSymbol: nil)
-            } else if let logoURL {
-                Color.black.opacity(0.35)
-                AsyncImageView(url: logoURL.absoluteString, targetSize: CGSize(width: size * 0.8, height: size * 0.8),
-                               contentMode: .fit, placeholderStyle: .clear, placeholderSymbol: nil)
-                    .padding(size * 0.1)
+            TVRadioBrandPlate(brand: .of(station), showsLogo: address == nil || address != loadedAddress,
+                              cornerRadius: cornerRadius)
+            if let address {
+                let artSize = size * (album != nil ? 0.94 : 0.80)
+                AsyncImageView(url: address.absoluteString, targetSize: CGSize(width: artSize, height: artSize),
+                               contentMode: .fit, placeholderStyle: .clear, placeholderSymbol: nil,
+                               onImageLoaded: { loadedAddress = address })
+                    .frame(width: artSize, height: artSize)
+                    .id(address)
             }
         }
         .frame(width: size, height: size)

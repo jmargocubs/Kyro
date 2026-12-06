@@ -12,6 +12,7 @@ protocol KyroSportsPlaybackDriving: AnyObject {
     /// The session failed for a reason another channel cannot fix (another app video owns
     /// Picture in Picture). Trying more streams would only fail the same way.
     var sportsPlaybackFailureIsTerminal: Bool { get }
+    var sportsPlaybackTerminalMessage: String { get }
     /// Revalidates the channel against the current catalog. Nil when it is gone or unplayable.
     func sportsResolve(_ channel: LiveTVChannel) -> LiveTVChannel?
     /// Starts or retunes the session without presenting the player.
@@ -22,6 +23,12 @@ protocol KyroSportsPlaybackDriving: AnyObject {
     /// Retunes the presented player through its own channel-switch route.
     func sportsRetunePresentedPlayer(_ channel: LiveTVChannel) -> Bool
     func sportsStopPlayback()
+    func sportsStartupTimedOut(channelID: String)
+}
+
+extension KyroSportsPlaybackDriving {
+    var sportsPlaybackTerminalMessage: String { "A video is still playing in Picture in Picture. Close it, then try again." }
+    func sportsStartupTimedOut(channelID: String) {}
 }
 
 /// A stream's standing for the selected event.
@@ -244,7 +251,7 @@ final class KyroSportsPlaybackCoordinator {
                 attemptSucceeded(channelID)
             case .failed:
                 if driver.sportsPlaybackFailureIsTerminal {
-                    stopAsUnavailable("A video is still playing in Picture in Picture. Close it, then try again.")
+                    stopAsUnavailable(driver.sportsPlaybackTerminalMessage)
                 } else {
                     attemptFailed(channelID)
                 }
@@ -369,6 +376,7 @@ final class KyroSportsPlaybackCoordinator {
     private func attemptTimedOut(token: Int, channelID: String) {
         guard token == generation, isConnecting, attemptChannelID == channelID else { return }
         attemptTimer = nil
+        driver?.sportsStartupTimedOut(channelID: channelID)
         attemptFailed(channelID)
     }
 

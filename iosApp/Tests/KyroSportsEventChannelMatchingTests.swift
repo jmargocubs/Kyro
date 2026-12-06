@@ -62,6 +62,26 @@ final class KyroSportsEventChannelMatchingTests: XCTestCase {
 
     // MARK: Event channel names
 
+    #if os(tvOS)
+    func testSmartTVSelectionRequiresAnExactCurrentEvent() throws {
+        let game = michiganStateAtMichigan()
+        let lineup = try guide([(id: "right", title: "College Football: Michigan State at Michigan"),
+                                (id: "wrong", title: "College Football: Ohio State at Michigan")])
+        let result = match(game, [
+            channel("right", "FOX HD", guideID: "right"),
+            channel("wrong", "FOX Backup", guideID: "wrong"),
+            channel("name", "NCAAF: Michigan State at Michigan")
+        ], guide: lineup)
+        XCTAssertEqual(result.matches.filter { KyroSportsStreamMatcher.hasStrictTVEventIdentity($0, game: game, now: now) }
+            .map(\.channel.id), ["right"])
+        XCTAssertTrue(result.matches.contains { $0.channel.id == "name" }, "undated names stay in manual discovery")
+        XCTAssertFalse(result.matches.contains { $0.channel.id == "wrong" })
+        XCTAssertFalse(result.matches.contains {
+            KyroSportsStreamMatcher.hasStrictTVEventIdentity($0, game: game, now: now.addingTimeInterval(4 * 3600))
+        }, "an ended guide slot cannot start another programme")
+    }
+    #endif
+
     func testDAZNStyleEventChannelIsAnAutoPlayCandidateWithoutGuide() {
         let event = channel("dazn", "DAZN UK: Michigan State @ Michigan", category: "UK | DAZN")
         let result = match(michiganStateAtMichigan(), [event, channel("news", "Sky News")])

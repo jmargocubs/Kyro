@@ -28,17 +28,18 @@ struct TVArchiveBrowser: View {
     private var entries: [LiveTVProgrammeTimeline.Entry] { days.first { $0.id == selectedDay }?.entries ?? [] }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 70) {
-            sidebar.frame(width: 440)
+        HStack(alignment: .top, spacing: 44) {
+            sidebar.frame(width: 390)
             programs
         }
         .padding(.leading, TVScreenLayout.overscan.leading)
         .padding(.top, TVScreenLayout.overscan.top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(LinearGradient(colors: [KyroTheme.background.opacity(0.98), KyroTheme.background.opacity(0.92)],
+        .background(LinearGradient(colors: [KyroTheme.background, Color(red: 0.12, green: 0.08, blue: 0.12)],
                                    startPoint: .leading, endPoint: .trailing))
         .ignoresSafeArea()
         .foregroundStyle(.white)
+        .defaultFocus($focus, .live)
         .onExitCommand { dismiss() }
         .task { await load() }
         .preferredColorScheme(.dark)
@@ -75,6 +76,7 @@ struct TVArchiveBrowser: View {
                             HStack {
                                 Text(day.title).font(.system(size: 28, weight: .semibold))
                                 Spacer(minLength: 0)
+                                Text("\(day.entries.count)").font(.system(size: 20)).monospacedDigit().opacity(0.7)
                                 if day.id == selectedDay { Image(systemName: "chevron.right").font(.system(size: 22, weight: .bold)) }
                             }
                         }
@@ -144,9 +146,6 @@ struct TVArchiveBrowser: View {
         loadFailed = result?.failed ?? true
         isLoading = false
         show(archive: result?.listings ?? [])
-        if focus == nil || focus == .live, let first = entries.first(where: \.isPlayable) ?? entries.first {
-            focus = .program(first.id)
-        }
     }
 
     /// Keeps the chosen day when the provider's listing arrives behind the guide's.

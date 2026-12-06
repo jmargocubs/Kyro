@@ -20,15 +20,34 @@ struct TVRadioNowPlayingView: View {
     var body: some View {
         ZStack {
             background
-            if let station = player.station {
-                content(station)
-            } else {
-                TVRadioStatus(symbol: "radio", title: "Nothing is playing",
-                              action: ("Close", { dismiss() }))
+            VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    Label("Now Playing", systemImage: "waveform")
+                        .font(.system(size: 28, weight: .semibold)).foregroundStyle(KyroTheme.accentInk)
+                    Spacer()
+                    Button("Back to Browsing") { dismiss() }
+                        .buttonStyle(TVKyroActionStyle())
+                        .focused($focus, equals: "close")
+                }
+                .focusSection()
+                if let station = player.station {
+                    ScrollView {
+                        content(station).padding(.bottom, 48)
+                    }
+                    .scrollClipDisabled()
+                    .focusSection()
+                } else {
+                    TVRadioStatus(symbol: "radio", title: "Nothing is playing")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+            .padding(.horizontal, 120)
+            .padding(.top, 62)
         }
         .ignoresSafeArea()
+        .defaultFocus($focus, player.station == nil ? "close" : "play")
         .onExitCommand { dismiss() }
+        .onPlayPauseCommand { player.togglePlayPause() }
         .confirmationDialog("Sleep Timer", isPresented: $showsSleep) {
             ForEach(KyroRadioSleepTimer.options, id: \.self) { minutes in
                 Button(KyroRadioSleepTimer.label(minutes)) { sleep.set(minutes: minutes) }
@@ -60,17 +79,16 @@ struct TVRadioNowPlayingView: View {
     // MARK: Content
 
     private func content(_ station: KyroRadioStation) -> some View {
-        VStack(alignment: .leading, spacing: 44) {
-            HStack(alignment: .center, spacing: 72) {
-                TVRadioArtwork(station: station, size: 520, cornerRadius: 28, override: player.trackArtwork)
+        VStack(alignment: .leading, spacing: 34) {
+            HStack(alignment: .center, spacing: 58) {
+                TVRadioArtwork(station: station, size: 440, cornerRadius: 28, override: player.trackArtwork)
                     .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
                 details(station)
             }
             stationSongs(station)
         }
-        .padding(.horizontal, 120)
-        .padding(.vertical, 90)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func details(_ station: KyroRadioStation) -> some View {
@@ -173,7 +191,6 @@ struct TVRadioNowPlayingView: View {
                 .focused($focus, equals: "stop")
                 .accessibilityLabel("Stop Radio")
         }
-        .defaultFocus($focus, "play", priority: .userInitiated)
         .focusSection()
     }
 

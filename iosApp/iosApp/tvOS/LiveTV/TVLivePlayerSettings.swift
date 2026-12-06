@@ -1,5 +1,6 @@
 #if os(tvOS)
 import AetherEngine
+import AVFoundation
 import SwiftUI
 
 /// Player settings over the picture: sound, subtitles, picture, playback and stream details, each in
@@ -15,35 +16,64 @@ struct TVLivePlayerSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var options = TVLivePlaybackOptions.load()
     @State private var telemetry: LiveTelemetry?
+    @State private var nativeAudio: AVMediaSelectionGroup?
+    @State private var nativeSubtitles: AVMediaSelectionGroup?
+    @State private var nativeItem: AVPlayerItem?
+    @State private var mediaSelectionRevision = 0
+    @AppStorage(TVSmartStreamSelection.expandedAlternatesKey) private var showTenAlternates = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            Color.black.opacity(0.35)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 46) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Player Settings").font(.siloTitle)
-                        Text(channelName).font(.siloBody).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
+        GeometryReader { geometry in
+            ZStack(alignment: .trailing) {
+                Color.black.opacity(0.25)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 30) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Player Settings").font(.system(size: 38, weight: .bold))
+                            Text(channelName).font(.siloBody).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
+                        }
+                        Button("Done") { dismiss() }
+                            .buttonStyle(TVKyroRowStyle(minHeight: 64))
+                        audio
+                        subtitles
+                        if LiveTVPlayerControlCapabilities.canChangeAspect(route: route) { picture }
+                        playback
+                        section("Alternate Feeds", symbol: "arrow.triangle.branch") {
+                            row("Show up to 5", isSelected: !showTenAlternates) { showTenAlternates = false }
+                            row("Show up to 10", isSelected: showTenAlternates) { showTenAlternates = true }
+                        }
+                        information
                     }
-                    audio
-                    subtitles
-                    if LiveTVPlayerControlCapabilities.canChangeAspect(route: route) { picture }
-                    playback
-                    information
+                    .padding(.leading, 36)
+                    .padding(.trailing, max(36, TVScreenLayout.overscan.trailing))
+                    .padding(.vertical, 58)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.leading, 64)
-                .padding(.trailing, TVScreenLayout.overscan.trailing)
-                .padding(.vertical, 70)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: geometry.size.width * 0.35)
+                .background(Color(red: 0.09, green: 0.07, blue: 0.09))
             }
-            .frame(width: 1040)
-            .background(Color.siloSurface)
         }
         .ignoresSafeArea()
         .foregroundStyle(.white)
         .onExitCommand { dismiss() }
         .onReceive(engine.diagnostics.$liveTelemetry) { telemetry = $0 }
+        .task(id: remoteMediaItem.map(ObjectIdentifier.init)) {
+            nativeAudio = nil
+            nativeSubtitles = nil
+            nativeItem = nil
+            guard let item = remoteMediaItem else { return }
+            let audio = try? await item.asset.loadMediaSelectionGroup(for: .audible)
+            let subtitles = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+            guard !Task.isCancelled, remoteMediaItem === item else { return }
+            nativeItem = item
+            nativeAudio = audio
+            nativeSubtitles = subtitles
+        }
         .preferredColorScheme(.dark)
+    }
+
+    private var remoteMediaItem: AVPlayerItem? {
+        route == .remoteHLS ? engine.currentAVPlayerItem : nil
     }
 
     private var route: LiveTVStatsSample.Route {
@@ -60,7 +90,13 @@ struct TVLivePlayerSettings: View {
 
     private var audio: some View {
         section("Audio", symbol: "speaker.wave.2.fill") {
-            if LiveTVPlayerControlCapabilities.canSelectAudio(route: route, trackCount: engine.audioTracks.count) {
+            if route == .remoteHLS {
+                if let nativeAudio, nativeAudio.options.count > 1 {
+                    nativeTracks(nativeAudio, label: "Audio")
+                } else {
+                    note("This HLS feed has no alternate audio available.")
+                }
+            } else if LiveTVPlayerControlCapabilities.canSelectAudio(route: route, trackCount: engine.audioTracks.count) {
                 ForEach(engine.audioTracks) { track in
                     row(LiveTVTrackLabel.audio(track), isSelected: engine.activeAudioTrackIndex == track.id) {
                         engine.selectAudioTrack(index: track.id)
@@ -75,7 +111,9 @@ struct TVLivePlayerSettings: View {
 
     private var subtitles: some View {
         section("Subtitles and CC", symbol: "captions.bubble.fill") {
-            if LiveTVPlayerControlCapabilities.canSelectSubtitles(route: route, trackCount: engine.subtitleTracks.count) {
+            if route == .remoteHLS, let nativeSubtitles, !nativeSubtitles.options.isEmpty {
+                nativeTracks(nativeSubtitles, label: "Subtitles")
+            } else if LiveTVPlayerControlCapabilities.canSelectSubtitles(route: route, trackCount: engine.subtitleTracks.count) {
                 row("Off", isSelected: engine.activeSubtitleTrackIndex == nil) { engine.clearSubtitle() }
                 ForEach(engine.subtitleTracks) { track in
                     row(LiveTVTrackLabel.subtitle(track), isSelected: engine.activeSubtitleTrackIndex == track.id) {
@@ -84,6 +122,31 @@ struct TVLivePlayerSettings: View {
                 }
             } else {
                 note("This channel isn’t sending subtitles.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func nativeTracks(_ group: AVMediaSelectionGroup, label: String) -> some View {
+        if let item = nativeItem, remoteMediaItem === item {
+            // AVPlayerItem selection isn't an Aether published track change.
+            let _ = mediaSelectionRevision
+            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
+            if group.allowsEmptySelection {
+                row("Off", isSelected: selected == nil) {
+                    guard engine.currentAVPlayerItem === item else { return }
+                    item.select(nil, in: group)
+                    mediaSelectionRevision &+= 1
+                }
+            }
+            ForEach(group.options.indices, id: \.self) { index in
+                let option = group.options[index]
+                row(option.displayName.isEmpty ? "\(label) \(index + 1)" : option.displayName,
+                    isSelected: selected == option) {
+                    guard engine.currentAVPlayerItem === item else { return }
+                    item.select(option, in: group)
+                    mediaSelectionRevision &+= 1
+                }
             }
         }
     }
