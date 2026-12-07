@@ -820,7 +820,7 @@ final class LiveTVService {
         guard let streamID = channel.streamID,
               let providerID = UUID(uuidString: String(channel.id.prefix(36))),
               !shortEPGInFlight.contains(channel.id) else { return }
-        let guideID = channel.guideID ?? String(streamID)
+        let guideID = shortGuideID(for: channel, streamID: streamID)
         if (shortEPGFreshUntil[channel.id] ?? .distantPast) > shortEPGNow(),
            await epg.hasShortGuide(providerID: providerID, guideID: guideID) {
             return
@@ -887,7 +887,7 @@ final class LiveTVService {
             for evictedGuideID in publication.evictedGuideIDs {
                 let evictedKey = EPGChannelKey.guideID(evictedGuideID)
                 for evictedChannel in channelCatalogs[providerID] ?? []
-                    where EPGChannelKey.guideID(evictedChannel.guideID) == evictedKey {
+                    where EPGChannelKey.guideID(shortGuideAlias(for: evictedChannel) ?? evictedChannel.guideID) == evictedKey {
                     guideChannelRevisions[evictedChannel.id, default: 0] &+= 1
                 }
             }
@@ -1595,8 +1595,15 @@ final class LiveTVService {
             _ = guideResidencyRevision
             requestResidencyIfNeeded(index, providerID: providerID, channel: channel)
         }
-        guard let key = channelKey(for: channel, in: index) else { return LiveTVProgramPair(current: nil, next: nil) }
-        let pair = index.nowNext(channelKey: key, at: date)
+        let key = channelKey(for: channel, in: index)
+        var pair = key.map { index.nowNext(channelKey: $0, at: date) } ?? .empty
+        #if os(tvOS)
+        if pair.current == nil, let shortKey = shortGuideAlias(for: channel),
+           index.programsByChannel[shortKey] != nil {
+            let short = index.nowNext(channelKey: shortKey, at: date)
+            pair = EPGNowNext(current: short.current, next: pair.next ?? short.next)
+        }
+        #endif
         return LiveTVProgramPair(current: pair.current.map(LiveTVProgram.init), next: pair.next.map(LiveTVProgram.init))
     }
 
@@ -1632,12 +1639,41 @@ final class LiveTVService {
     func guidePrograms(for channel: LiveTVChannel, overlapping interval: DateInterval) -> [EPGProgram] {
         guard !isGuideStale,
               let providerID = UUID(uuidString: String(channel.id.prefix(36))),
-              let index = guideIndexes[providerID],
-              let key = channelKey(for: channel, in: index) else { return [] }
-        if index.isSQLiteBacked, !index.isResident(channelKey: key) {
-            queueResidency(index, providerID: providerID, key: key, channelID: channel.id)
+              let index = guideIndexes[providerID] else { return [] }
+        let base: [EPGProgram]
+        if let key = channelKey(for: channel, in: index) {
+            if index.isSQLiteBacked, !index.isResident(channelKey: key) {
+                queueResidency(index, providerID: providerID, key: key, channelID: channel.id)
+            }
+            base = index.programs(channelKey: key, overlapping: interval)
+        } else {
+            base = []
         }
-        return index.programs(channelKey: key, overlapping: interval)
+        #if os(tvOS)
+        if let shortKey = shortGuideAlias(for: channel), index.programsByChannel[shortKey] != nil {
+            let short = index.programs(channelKey: shortKey, overlapping: interval)
+            if base.isEmpty { return short }
+            // A name-matched full guide still wins when it has a listing for this time.
+            let uncovered = short.filter { candidate in
+                !base.contains { $0.start < candidate.end && candidate.start < $0.end }
+            }
+            if !uncovered.isEmpty { return (base + uncovered).sorted { $0.start < $1.start } }
+        }
+        #endif
+        return base
+    }
+
+    private func shortGuideID(for channel: LiveTVChannel, streamID: Int) -> String {
+        shortGuideAlias(for: channel) ?? channel.guideID ?? String(streamID)
+    }
+
+    private func shortGuideAlias(for channel: LiveTVChannel) -> String? {
+        #if os(tvOS)
+        guard AppEdition.current == .marqueeTV else { return nil }
+        return TVLiveGuideShortIdentity.streamAlias(guideID: channel.guideID, streamID: channel.streamID)
+        #else
+        return nil
+        #endif
     }
 
     // MARK: SQLite-backed guide residency

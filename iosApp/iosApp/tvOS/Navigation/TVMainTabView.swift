@@ -144,6 +144,7 @@ struct TVMainTabView: View {
     /// Search clears it.
     @State private var siriSearchRequest: AppRouter.SearchRequest?
     @State private var topMenuFocusRequest = 0
+    @State private var liveGuideOwnsDirections = false
     /// Bumped by the focus watchdog to drop the bar's `@FocusState` when the
     /// engine has already dropped focus without telling it.
     @State private var topMenuFocusResetRequest = 0
@@ -197,6 +198,9 @@ struct TVMainTabView: View {
                     onContentFocusHandoff: contentFocusDidMoveFromBar,
                     onExit: barExitAction
                 )
+                // The entered guide is one selector. Don't let native Up/swipes escape
+                // to the top menu before the selector receives the direction.
+                .disabled(selectedRoot == .liveTV && liveGuideOwnsDirections)
             }
 
             if let standbyState = controlReceiver.standbyState {
@@ -510,7 +514,8 @@ struct TVMainTabView: View {
                 profileID: currentProfile?.id ?? AuthService.shared.profileId,
                 focusRequest: contentFocusRequest,
                 isTopMenuFocused: menuOwnsFocus,
-                onTopMenuFocusRequest: { focusTopMenuIfVisible() }
+                onTopMenuFocusRequest: { focusTopMenuIfVisible() },
+                onGuideFocusChanged: { liveGuideOwnsDirections = $0 }
             )
         case .sports:
             TVSportsHubView(

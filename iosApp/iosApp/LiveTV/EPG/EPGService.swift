@@ -698,8 +698,15 @@ actor EPGService {
         if shortGuides[providerID]?.isEmpty == true { shortGuides[providerID] = nil }
         // A short-only index has no durable base listing to preserve. Full-guide overlays remain
         // backed by XMLTV and are therefore removed only from the retention map.
-        if let evictedGuideID, let index = indexes[providerID], index.isShortGuideOnly {
-            indexes[providerID] = index.removingPrograms(guideID: evictedGuideID)
+        if let evictedGuideID, let index = indexes[providerID] {
+            #if os(tvOS)
+            let isolatedAlias = TVLiveGuideShortIdentity.isStreamAlias(evicted)
+            #else
+            let isolatedAlias = false
+            #endif
+            if index.isShortGuideOnly || isolatedAlias {
+                indexes[providerID] = index.removingPrograms(guideID: evictedGuideID, isolatedAlias: isolatedAlias)
+            }
         }
         return evictedGuideID
     }

@@ -189,6 +189,9 @@ struct TVLiveTVRootView: View {
     let focusRequest: Int
     let isTopMenuFocused: Bool
     let onTopMenuFocusRequest: () -> Void
+    var onGuideFocusChanged: (Bool) -> Void = { _ in }
+
+    private var usesIntegratedGuide: Bool { AppEdition.current == .marqueeTV }
 
     typealias FocusTarget = TVLiveTVBrowseFocus
 
@@ -261,10 +264,12 @@ struct TVLiveTVRootView: View {
         }
         .onChange(of: service.selectedProviderID) {
             query = ""
+            guideState = .init()
             navigation = TVLiveTVBrowseMemory.restore(for: scope) ?? .landing
             refreshVisibleCatalog()
         }
         .onChange(of: profileID) {
+            if usesIntegratedGuide { query = ""; guideState = .init() }
             navigation = TVLiveTVBrowseMemory.restore(for: scope) ?? .landing
             refreshVisibleCatalog()
         }
@@ -286,7 +291,7 @@ struct TVLiveTVRootView: View {
                 if let progress = service.importProgress, !progress.isOnboarding, !progress.isTerminal {
                     TVCompactLiveRefreshLine(progress: progress)
                 }
-                controls
+                if !usesIntegratedGuide { controls }
                 contentRegion
             }
             // Text and controls sit inside the safe area; the grids' scroll views reach the
@@ -347,7 +352,7 @@ struct TVLiveTVRootView: View {
         .onChange(of: service.selectedProviderID.flatMap { service.guideIndex(for: $0)?.fetchedAt }) { updateLanding() }
         .onAppear {
             service.presentation.surfaceAppeared(.list)
-            if let saved = TVLiveTVBrowseMemory.restore(for: scope) { navigation = saved }
+            if !usesIntegratedGuide, let saved = TVLiveTVBrowseMemory.restore(for: scope) { navigation = saved }
             rebuildPolicy()
             updateLanding()
             if let category = navigation.selectedCategory, policy.snapshot.categories.contains(category) {
@@ -357,11 +362,15 @@ struct TVLiveTVRootView: View {
             updateCategoryCounts()
         }
         .onDisappear {
-            TVLiveTVBrowseMemory.save(navigation, for: scope)
+            if !usesIntegratedGuide { TVLiveTVBrowseMemory.save(navigation, for: scope) }
+            onGuideFocusChanged(false)
             search.cancel()
             if !showsGuide && !showsProviders { service.presentation.surfaceDisappeared(.list) }
         }
         .onChange(of: query) {
+            if usesIntegratedGuide, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guideState.focusedSidebar(.all)
+            }
             lastContentChannel = nil
             updateCategoryList()
             updateSearch()
@@ -406,6 +415,9 @@ struct TVLiveTVRootView: View {
         if case .channel(let id)? = target { lastContentChannel = id }
         switch target {
         case .guideFilter(let filter)?: guideState.focusedSidebar(filter)
+        case .guideGrid?:
+            guideState.choose(guideState.filter)
+            onGuideFocusChanged(true)
         case .guideRow(let id)?: guideState.focusedRow(id)
         case .guideProgram(let channelID, let programID)?: guideState.focusedProgram(programID, on: channelID)
         case let target? where target.isControlRow:
@@ -413,6 +425,7 @@ struct TVLiveTVRootView: View {
             _ = guideState.back()
         default: break
         }
+        if let target, target != .guideGrid { onGuideFocusChanged(false) }
         if case .landing(let landing)? = target {
             lastLandingTarget = landing
         } else if let rows = pendingLandingRows, target != nil {
@@ -521,7 +534,8 @@ struct TVLiveTVRootView: View {
     /// Experimental 6: the guide-first page replaces the On Now shelves. Typing a search still
     /// leaves it for the matching channels.
     private var showsGuideHome: Bool {
-        navigation.section == .onNow && !service.channels.isEmpty
+        if usesIntegratedGuide { return !service.channels.isEmpty }
+        return navigation.section == .onNow && !service.channels.isEmpty
             && query.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
@@ -544,7 +558,8 @@ struct TVLiveTVRootView: View {
 
     private func rebuildLanding() async {
         // The guide page has no shelves to build.
-        guard navigation.section != .onNow || !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard !usesIntegratedGuide,
+              navigation.section != .onNow || !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         guard let providerID = service.selectedProviderID, !service.channels.isEmpty else {
             landingRows = []
             return
@@ -616,7 +631,27 @@ struct TVLiveTVRootView: View {
                 allCount: allChannelsCount,
                 focus: $focusedControl,
                 state: $guideState,
-                showInformation: { infoChannel = $0 }
+                showInformation: { infoChannel = $0 },
+                query: $query,
+                searchResults: usesIntegratedGuide && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? (search.isSearching ? [] : search.matches) : nil,
+                isSearching: search.isSearching,
+                categoryActions: { category in
+                    TVLiveTVCategoryMenuAction.available(for: category, pinned: categoryPreferences.pinned)
+                        .filter { $0 != .browse && $0 != .guide }
+                },
+                performCategoryAction: { action, category in
+                    if action == .hide {
+                        let next = navigation.hideCategory(category, visibleCategories: visibleCategories)
+                        visibility.hideCategory(category, in: scope)
+                        let filter = next.map(TVLiveGuideFilter.category) ?? .all
+                        guideState.focusedSidebar(filter)
+                        claimFocusAfterTeardown(.target(.guideFilter(filter)))
+                    } else {
+                        performCategoryAction(action, category: category)
+                    }
+                },
+                hideGuideChannel: { visibility.hide($0, in: scope) }
             )
         } else if showsLanding {
             TVLiveTVLandingView(
@@ -921,11 +956,13 @@ struct TVLiveTVRootView: View {
     }
 
     private func updateSearch() {
+        let searchingChannels = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if usesIntegratedGuide, !searchingChannels { search.cancel(); return }
         search.update(
             channels: policy.visibleChannels(service.channels),
             query: query,
-            category: navigation.selectedCategory,
-            favoritesOnly: navigation.section == .favorites,
+            category: usesIntegratedGuide ? nil : navigation.selectedCategory,
+            favoritesOnly: !usesIntegratedGuide && navigation.section == .favorites,
             favoriteIDs: service.favoriteChannelIDs,
             includeGroups: false
         )
@@ -941,6 +978,19 @@ struct TVLiveTVRootView: View {
 
     private func handleBack() {
         TVFocusDiagnostics.record("handler", "LiveTV", "back")
+        if usesIntegratedGuide {
+            if guideState.back() {
+                onGuideFocusChanged(false)
+                claimFocusAfterTeardown(.target(.guideFilter(guideState.sidebarFocus)))
+            } else if !query.isEmpty {
+                query = ""
+                claimFocusAfterTeardown(.target(.guideFilter(guideState.sidebarFocus)))
+            } else {
+                onGuideFocusChanged(false)
+                onTopMenuFocusRequest()
+            }
+            return
+        }
         // Guide page: Back from the guide or the preview returns to the sidebar entry it came from.
         switch focusedControl {
         case .guideRow?, .guideProgram?, .guidePreview?:
@@ -1035,12 +1085,17 @@ struct TVLiveTVRootView: View {
             await Task.yield()
             guard !isTopMenuFocused else { return }
             TVFocusDiagnostics.value("request", "LiveTV", "entryAfterYield", FocusTarget.section(navigation.section))
-            focusedControl = .section(navigation.section)
+            focusedControl = usesIntegratedGuide ? (guideState.isInGuide ? .guideGrid : contentEntryTarget)
+                : .section(navigation.section)
         }
     }
 
     private func restoreAfterCover() {
         guard !isTopMenuFocused, let target = focusBeforeCover else { return }
+        if usesIntegratedGuide {
+            focusedControl = guideState.isInGuide && showsGuideHome ? .guideGrid : contentEntryTarget
+            return
+        }
         TVFocusDiagnostics.value("request", "LiveTV", "restoreAfterCover", target)
         focusedControl = Self.restorationTarget(target,
                                                 channelIDs: Set(visibleMatches.map(\.id)),

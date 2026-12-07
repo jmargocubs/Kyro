@@ -8,6 +8,7 @@ struct TVPlaybackSettingsPane: View {
     @Bindable var viewModel: SettingsViewModel
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
+    var manageLiveTVProviders: () -> Void = {}
     @State private var seekIntervals = SeekIntervalPreferences.shared
     @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var showUseProfileSettingsConfirmation = false
@@ -267,6 +268,11 @@ struct TVPlaybackSettingsPane: View {
             value: "\(TVAlternateFeedLimit.limit(expanded: showsTenAlternateFeeds))"
         ) { showsTenAlternateFeeds.toggle() }
         .focused(detailFocus, equals: .playbackLiveTVAlternateFeeds)
+
+        if AppEdition.current == .marqueeTV {
+            TVSettingsPickerRow(title: "Manage Providers", value: "Live TV", action: manageLiveTVProviders)
+                .focused(detailFocus, equals: .playbackLiveTVProviders)
+        }
     }
 
     @ViewBuilder

@@ -18,8 +18,8 @@ import SwiftUI
 ///   also remembers the channel and programme per list.
 /// - On entry the preview resumes the last channel that really played, when it is still listed.
 ///
-/// Focus: the sidebar and the guide are two native focus sections, each with a default inside
-/// itself, on the page's single `TVLiveTVBrowseFocus` binding. No directional handlers.
+/// Marquee uses a single focus owner for the entered grid. Absolute times select passive cells,
+/// so neither an EPG refresh nor a longer cell can change the selected channel or time.
 struct TVLiveGuideHomeView: View {
     @Bindable var service: LiveTVService
     /// The viewer's visible channels (hidden channels and categories already removed).
@@ -31,6 +31,12 @@ struct TVLiveGuideHomeView: View {
     let focus: FocusState<TVLiveTVBrowseFocus?>.Binding
     @Binding var state: TVLiveGuideHomeState
     let showInformation: (LiveTVChannel) -> Void
+    @Binding var query: String
+    let searchResults: [LiveTVChannel]?
+    let isSearching: Bool
+    let categoryActions: (String) -> [TVLiveTVCategoryMenuAction]
+    let performCategoryAction: (TVLiveTVCategoryMenuAction, String) -> Void
+    let hideGuideChannel: (LiveTVChannel) -> Void
 
     @State private var rows: [LiveTVChannel] = []
     /// Row index by channel ID, so focus restoration never walks a large list.
@@ -46,6 +52,11 @@ struct TVLiveGuideHomeView: View {
     @State private var gridOffset = CGPoint.zero
     @State private var detail: TVLiveGuideProgramDetail?
     @State private var notice: String?
+    @State private var guideTime: [TVLiveGuideFilter: TVLiveGuideTime] = [:]
+    @State private var viewportAnchor = Date.now
+    @State private var firstVisibleRow = 0
+
+    private var usesTimeCursor: Bool { AppEdition.current == .marqueeTV }
 
     private static let sidebarWidth: CGFloat = 430
     private static let rowHeight: CGFloat = 74
@@ -60,7 +71,8 @@ struct TVLiveGuideHomeView: View {
         let filter: TVLiveGuideFilter
         let catalog: Int
         let visible: Int
-        let favorites: Int
+        let favorites: Set<String>
+        let search: [LiveTVChannel]?
     }
 
     private var timeline: LiveTVGuideTimeline {
@@ -80,13 +92,22 @@ struct TVLiveGuideHomeView: View {
     private var isInline: Bool { service.presentation.isInline }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 30) {
-            if !state.isInGuide {
+        HStack(alignment: .top, spacing: state.isInGuide && usesTimeCursor ? 0 : 30) {
+            if usesTimeCursor {
+                // Keep the sidebar's scroll position so Back can restore a category well
+                // below the fold. Only one region can own directions while in the grid.
+                sidebar
+                    .frame(width: state.isInGuide ? 0 : Self.sidebarWidth, alignment: .trailing)
+                    .clipped()
+                    .opacity(state.isInGuide ? 0 : 1)
+                    .disabled(state.isInGuide)
+                    .accessibilityHidden(state.isInGuide)
+            } else if !state.isInGuide {
                 sidebar.transition(.move(edge: .leading).combined(with: .opacity))
             }
             VStack(alignment: .leading, spacing: 16) {
                 header
-                guide
+                if usesTimeCursor { anchoredGuide } else { guide }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             // Always a target inside this section (the radio focus trap was a default that pointed
@@ -98,13 +119,14 @@ struct TVLiveGuideHomeView: View {
         .onAppear {
             windowAnchor = .now
             now = .now
+            viewportAnchor = now
             service.presentation.inlineHostAppeared()
         }
         .onDisappear { service.presentation.inlineHostDisappeared() }
         .task(id: RowsKey(filter: state.filter, catalog: service.channelCatalogRevision,
-                          visible: channels.count, favorites: service.favoriteChannelIDs.count)) {
+                          visible: channels.count, favorites: service.favoriteChannelIDs, search: searchResults)) {
             // Moving quickly through the sidebar rebuilds only where the viewer rests.
-            if !rows.isEmpty { try? await Task.sleep(for: .milliseconds(160)) }
+            if !usesTimeCursor, !rows.isEmpty { try? await Task.sleep(for: .milliseconds(160)) }
             guard !Task.isCancelled else { return }
             rebuildRows()
         }
@@ -112,11 +134,30 @@ struct TVLiveGuideHomeView: View {
             artwork = Self.artwork(for: channels)
             resumeIfNeeded()
         }
+        .onChange(of: service.selectedProviderID) {
+            guard usesTimeCursor else { return }
+            guideTime = [:]
+            firstVisibleRow = 0
+            returnToLiveGuide()
+        }
         .task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(usesTimeCursor ? 15 : 30))
+                guard !Task.isCancelled else { return }
                 now = .now
+                if usesTimeCursor, cursor == .live, abs(now.timeIntervalSince(viewportAnchor)) >= 25 * 60 {
+                    returnToLiveGuide()
+                }
             }
+        }
+        .task(id: usesTimeCursor && state.isInGuide ? restoredRowID : nil) {
+            // Try the provider's existing short EPG only for the channel the viewer rests on.
+            // A future listing alone does not mean the current slot is covered.
+            guard usesTimeCursor, state.isInGuide, let channel = selectedGuideChannel else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, service.isGuideChannelSettled(channel),
+                  !programs(for: channel).contains(where: { $0.start <= now && $0.end > now }) else { return }
+            await service.refreshShortEPG(for: channel)
         }
         .sheet(item: $detail) { detail in
             TVLiveGuideProgramSheet(detail: detail, now: now) {
@@ -135,7 +176,14 @@ struct TVLiveGuideHomeView: View {
         rows = next
         rowsFilter = filter
         rowIndex = Dictionary(next.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        if filterChanged { revealRestoredPosition() }
+        if filterChanged {
+            if usesTimeCursor {
+                firstVisibleRow = rowIndex[restoredRowID ?? ""] ?? 0
+                viewportAnchor = cursor.instant(now: now)
+            } else {
+                revealRestoredPosition()
+            }
+        }
     }
 
     /// The remembered row at the top and the timeline at now, before focus enters.
@@ -155,6 +203,7 @@ struct TVLiveGuideHomeView: View {
     /// Where focus enters the guide: the remembered programme, else what is on now in the
     /// remembered row, else that row's "No information" cell.
     private var gridEntry: TVLiveTVBrowseFocus {
+        if usesTimeCursor { return .guideGrid }
         guard let id = restoredRowID, let index = rowIndex[id] else { return .guideRow("") }
         let listings = programs(for: rows[index])
         if let programID = state.restoredProgramID, listings.contains(where: { $0.id == programID }) {
@@ -170,10 +219,26 @@ struct TVLiveGuideHomeView: View {
     }
 
     private func programs(for channel: LiveTVChannel) -> [EPGProgram] {
-        service.guidePrograms(for: channel, overlapping: timeline.interval)
+        if usesTimeCursor {
+            _ = service.guideChannelRevision(for: channel)
+            _ = service.guideRevision
+            _ = service.guideResidencyRevision
+        }
+        return service.guidePrograms(for: channel, overlapping: timeline.interval)
     }
 
     private func channels(for filter: TVLiveGuideFilter) -> [LiveTVChannel] {
+        if let searchResults {
+            let visible = Set(channels.map(\.id))
+            return searchResults.filter { channel in
+                guard visible.contains(channel.id) else { return false }
+                switch filter {
+                case .all: return true
+                case .favorites: return service.favoriteChannelIDs.contains(channel.id)
+                case .category(let name): return channel.category == name
+                }
+            }
+        }
         switch filter {
         case .favorites:
             let visible = Set(channels.map(\.id))
@@ -251,6 +316,19 @@ struct TVLiveGuideHomeView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
                 nowPlayingCard
+                if usesTimeCursor {
+                    Label {
+                        TextField("Search channels", text: $query)
+                            .textFieldStyle(.plain)
+                            .focused(focus, equals: .search)
+                    } icon: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .font(.system(size: 23))
+                    .padding(.horizontal, 16)
+                    .frame(height: 58)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                }
                 sidebarRow(.favorites, title: "Favorites", count: service.favoriteChannelIDs.isEmpty ? 0
                            : service.favoriteChannels.count) {
                     Image(systemName: "star.fill")
@@ -265,6 +343,17 @@ struct TVLiveGuideHomeView: View {
                             LiveTVChannelLogo(channel: channel, size: CGSize(width: 44, height: 30), placeholderStyle: .clear)
                         } else {
                             Image(systemName: "rectangle.stack.fill")
+                        }
+                    }
+                    .contextMenu {
+                        if usesTimeCursor {
+                            ForEach(categoryActions(category), id: \.self) { action in
+                                Button(role: action == .hide ? .destructive : nil) {
+                                    performCategoryAction(action, category)
+                                } label: {
+                                    Label(action.title, systemImage: action.symbol)
+                                }
+                            }
                         }
                     }
                 }
@@ -304,6 +393,7 @@ struct TVLiveGuideHomeView: View {
         Button {
             // The sidebar folds away only once focus has reached the guide, so the focused entry
             // is never removed under the focus engine.
+            if usesTimeCursor, state.filter != filter { state.focusedSidebar(filter) }
             if rowsFilter != state.filter { rebuildRows() }
             let target = gridEntry
             DispatchQueue.main.async { focus.wrappedValue = target }
@@ -381,6 +471,11 @@ struct TVLiveGuideHomeView: View {
 
     /// The focused programme while browsing the guide; otherwise what the preview plays.
     private var focusedListing: (channel: LiveTVChannel, program: EPGProgram)? {
+        if usesTimeCursor {
+            guard focus.wrappedValue == .guideGrid, let channel = selectedGuideChannel,
+                  let listing = anchoredRow(channel).listing(at: cursor.instant(now: now)) else { return nil }
+            return (channel, listing)
+        }
         guard case .guideProgram(let channelID, let programID)? = focus.wrappedValue,
               let index = rowIndex[channelID] else { return nil }
         let channel = rows[index]
@@ -393,6 +488,10 @@ struct TVLiveGuideHomeView: View {
             programText(channel: listing.channel, title: listing.program.title, start: listing.program.start,
                         end: listing.program.end, summary: listing.program.summary,
                         badge: badge(for: listing.program, on: listing.channel))
+        } else if usesTimeCursor, focus.wrappedValue == .guideGrid, let channel = selectedGuideChannel {
+            programText(channel: channel, title: guideGapTitle(channel), start: nil, end: nil,
+                        summary: cursor == .live ? "Select to watch live." : "Select for channel options.",
+                        badge: nil)
         } else if let channel = previewChannel {
             let pair = service.programPair(for: channel)
             if let current = pair.current {
@@ -421,7 +520,7 @@ struct TVLiveGuideHomeView: View {
     }
 
     private func programText(channel: LiveTVChannel, title: String, start: Date?, end: Date?, summary: String?,
-                             badge: Badge, next: String? = nil) -> some View {
+                             badge: Badge?, next: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 switch badge {
@@ -433,6 +532,8 @@ struct TVLiveGuideHomeView: View {
                     Text("ENDED").font(.system(size: 20, weight: .heavy)).opacity(0.6)
                 case .upcoming:
                     Text("UPCOMING").font(.system(size: 20, weight: .heavy)).opacity(0.75)
+                case nil:
+                    EmptyView()
                 }
                 Text(channel.name).font(.system(size: 22, weight: .semibold)).opacity(0.75).lineLimit(1)
             }
@@ -450,7 +551,7 @@ struct TVLiveGuideHomeView: View {
                     }
                 }
                 .font(.system(size: 22, weight: .medium))
-            } else {
+            } else if badge != nil {
                 Text("No program information").font(.system(size: 22)).opacity(0.6)
             }
             if let summary, !summary.isEmpty {
@@ -462,6 +563,250 @@ struct TVLiveGuideHomeView: View {
     }
 
     // MARK: Guide
+
+    private var cursor: TVLiveGuideTime { guideTime[state.filter] ?? .live }
+
+    private var selectedGuideChannel: LiveTVChannel? {
+        guard let id = restoredRowID, let index = rowIndex[id] else { return nil }
+        return rows[index]
+    }
+
+    private struct AnchoredRow {
+        let programs: [EPGProgram]
+        let spans: [TVLiveGuideSpan]
+
+        func listing(at time: Date) -> EPGProgram? {
+            spans.first { $0.contains(time) }?.listing.map { programs[$0] }
+        }
+    }
+
+    private func anchoredRow(_ channel: LiveTVChannel) -> AnchoredRow {
+        let listings = programs(for: channel).filter { $0.end > $0.start }
+        return AnchoredRow(programs: listings, spans: TVLiveGuideSpan.row(
+            listings.map { DateInterval(start: $0.start, end: $0.end) }, in: timeline.interval
+        ))
+    }
+
+    /// One native focus target. The channel labels and programme cells are passive; changing the
+    /// selection or replacing a SQLite/short-guide row never changes the tvOS focus identity.
+    private var anchoredGuide: some View {
+        GeometryReader { proxy in
+            let width = max(1, proxy.size.width - Self.channelColumn)
+            let stride = Self.rowHeight + Self.rowSpacing
+            let gridHeight = max(0, proxy.size.height - 68)
+            let capacity = max(1, Int((gridHeight + Self.rowSpacing) / stride))
+            let first = visibleRowStart(capacity: capacity)
+            let end = min(rows.count, first + capacity)
+            let viewport = guideViewport(width: width)
+            VStack(alignment: .leading, spacing: 6) {
+                hint
+                anchoredTimeHeader(viewport: viewport, width: width)
+                if rows.isEmpty {
+                    Text(searchResults != nil ? (isSearching ? "Searching channels…" : "No matching channels in this list.")
+                         : "No channels in \(state.filter.title).")
+                        .font(.system(size: 23))
+                        .padding(.horizontal, 16)
+                        .frame(height: Self.rowHeight)
+                        .foregroundStyle(focus.wrappedValue == .guideGrid ? TVKyroFocus.focusedInk : .white)
+                        .background(focus.wrappedValue == .guideGrid ? .white : Color.white.opacity(0.10),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                } else {
+                    VStack(spacing: Self.rowSpacing) {
+                        ForEach(rows[first..<end]) { channel in
+                            HStack(spacing: 10) {
+                                channelLabel(channel)
+                                anchoredCells(channel, viewport: viewport, width: width)
+                            }
+                            .accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .focusable()
+            .focusEffectDisabled()
+            .focused(focus, equals: .guideGrid)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(anchoredAccessibilityLabel)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityScrollAction { edge in
+                switch edge {
+                case .top: moveGuide(.up, capacity: capacity)
+                case .bottom: moveGuide(.down, capacity: capacity)
+                case .leading: moveGuide(.left, capacity: capacity)
+                case .trailing: moveGuide(.right, capacity: capacity)
+                }
+            }
+            .onMoveCommand { moveGuide($0, capacity: capacity) }
+            .onTapGesture(perform: activateGuideSelection)
+            .onPlayPauseCommand(perform: returnToLiveGuide)
+            .contextMenu { guideChannelMenu }
+        }
+    }
+
+    private func visibleRowStart(capacity: Int) -> Int {
+        let selected = restoredRowID.flatMap { rowIndex[$0] } ?? 0
+        return max(0, min(max(firstVisibleRow, selected - capacity + 1), selected, rows.count - capacity))
+    }
+
+    private func guideViewport(width: CGFloat) -> DateInterval {
+        let duration = Double(width / Self.pointsPerMinute) * 60
+        let history = min(LiveTVGuideTimeline.slot, duration / 3)
+        let start = max(timeline.start, min(viewportAnchor.addingTimeInterval(-history),
+                                           timeline.end.addingTimeInterval(-duration)))
+        return DateInterval(start: start, duration: duration)
+    }
+
+    private func viewportX(_ date: Date, in viewport: DateInterval) -> CGFloat {
+        CGFloat(date.timeIntervalSince(viewport.start) / 60) * Self.pointsPerMinute
+    }
+
+    private func anchoredTimeHeader(viewport: DateInterval, width: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Text(cursor.instant(now: now).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                .font(.system(size: 20, weight: .bold)).opacity(0.75)
+                .frame(width: Self.channelColumn, alignment: .leading)
+            ZStack(alignment: .leading) {
+                ForEach(timeline.ticks.filter { viewport.start <= $0.date && $0.date < viewport.end }) { tick in
+                    Text(tick.date.formatted(date: .omitted, time: .shortened))
+                        .font(.system(size: 18, weight: tick.isHour ? .bold : .medium))
+                        .fixedSize()
+                        .padding(.leading, 6)
+                        .offset(x: viewportX(tick.date, in: viewport))
+                }
+                if viewport.start <= now, now < viewport.end {
+                    Text("LIVE")
+                        .font(.system(size: 16, weight: .bold))
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .background(KyroTheme.live, in: Capsule())
+                        .offset(x: viewportX(now, in: viewport))
+                }
+            }
+            .frame(width: width, height: 30, alignment: .leading)
+            .clipped()
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func anchoredCells(_ channel: LiveTVChannel, viewport: DateInterval, width: CGFloat) -> some View {
+        let row = anchoredRow(channel)
+        let selectedTime = cursor.instant(now: now)
+        return ZStack(alignment: .leading) {
+            ForEach(row.spans, id: \.start) { span in
+                if let visible = span.visible(in: viewport) {
+                    let program = span.listing.map { row.programs[$0] }
+                    let selected = focus.wrappedValue == .guideGrid && channel.id == restoredRowID
+                        && span.contains(selectedTime)
+                    let phase = program.map { LiveTVGuideProgramState($0, at: now) }
+                    let replay = program.map { phase == .past && rules(for: channel).availability($0, now: now).isPlayable } ?? false
+                    let cellWidth = CGFloat(visible.duration / 60) * Self.pointsPerMinute
+                    let gap = min(3, cellWidth / 8)
+                    let title = program.map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    HStack(spacing: 8) {
+                        if replay && cellWidth >= 50 {
+                            Image(systemName: "clock.arrow.circlepath").font(.system(size: 16, weight: .bold))
+                        }
+                        Text(title.map { $0.isEmpty ? "Untitled program" : $0 } ?? guideGapTitle(channel))
+                            .font(.system(size: 22, weight: phase == .current ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, cellWidth >= 45 ? 10 : 2)
+                    .frame(width: cellWidth - gap, height: Self.rowHeight - 6, alignment: .leading)
+                    .clipped()
+                    .foregroundStyle(selected ? TVKyroFocus.focusedInk : .white.opacity(program == nil ? 0.70 : 1))
+                    .background(selected ? .white : anchoredFill(phase, playing: previewChannel?.id == channel.id),
+                                in: RoundedRectangle(cornerRadius: 9))
+                    .offset(x: viewportX(visible.start, in: viewport))
+                }
+            }
+            if viewport.start <= now, now < viewport.end {
+                Rectangle()
+                    .fill(KyroTheme.live)
+                    .frame(width: 2, height: Self.rowHeight)
+                    .offset(x: viewportX(now, in: viewport))
+            }
+        }
+        .frame(width: width, height: Self.rowHeight, alignment: .leading)
+        .clipped()
+    }
+
+    private func anchoredFill(_ phase: LiveTVGuideProgramState?, playing: Bool) -> Color {
+        switch phase {
+        case .current: playing ? KyroTheme.live.opacity(0.85) : .white.opacity(0.20)
+        case .upcoming: .white.opacity(0.12)
+        case .past: .white.opacity(0.08)
+        case nil: .white.opacity(0.06)
+        }
+    }
+
+    private func guideGapTitle(_ channel: LiveTVChannel) -> String {
+        if service.isGuideChannelLoading(channel) || service.isGuideLoading { return "Loading guide…" }
+        if service.isGuideStale { return "Guide unavailable" }
+        return "No guide information"
+    }
+
+    private var anchoredAccessibilityLabel: String {
+        guard let channel = selectedGuideChannel else { return "No channels in \(state.filter.title)" }
+        if let listing = anchoredRow(channel).listing(at: cursor.instant(now: now)) {
+            return "\(channel.name), \(listing.title), \(listing.start.formatted(date: .omitted, time: .shortened))"
+        }
+        return "\(channel.name), \(guideGapTitle(channel))"
+    }
+
+    private func moveGuide(_ direction: MoveCommandDirection, capacity: Int) {
+        guard focus.wrappedValue == .guideGrid, let channel = selectedGuideChannel,
+              let index = rowIndex[channel.id] else { return }
+        switch direction {
+        case .up, .down:
+            let next = index + (direction == .down ? 1 : -1)
+            guard rows.indices.contains(next) else { return }
+            let first = visibleRowStart(capacity: capacity)
+            firstVisibleRow = max(0, min(max(first, next - capacity + 1), next))
+            state.focusedRow(rows[next].id)
+        case .left, .right:
+            var selection = cursor
+            let instant = Date.now
+            if selection.move(direction == .left ? -1 : 1, through: anchoredRow(channel).spans, now: instant) {
+                guideTime[state.filter] = selection
+                viewportAnchor = selection.instant(now: instant)
+            }
+        @unknown default: break
+        }
+    }
+
+    private func returnToLiveGuide() {
+        let instant = Date.now
+        now = instant
+        if timeline.needsRebuild(at: instant) { windowAnchor = instant }
+        guideTime[state.filter] = .live
+        viewportAnchor = instant
+    }
+
+    private func activateGuideSelection() {
+        guard let channel = selectedGuideChannel else { return }
+        if let listing = anchoredRow(channel).listing(at: cursor.instant(now: .now)) {
+            select(listing, on: channel)
+        } else if cursor == .live {
+            watch(channel)
+        } else {
+            showInformation(channel)
+        }
+    }
+
+    @ViewBuilder
+    private var guideChannelMenu: some View {
+        Button("Return to Live Guide", systemImage: "clock", action: returnToLiveGuide)
+        if let channel = selectedGuideChannel {
+            Button("Watch Channel Live", systemImage: "play.fill") { watch(channel) }
+            let favorite = service.favoriteChannelIDs.contains(channel.id)
+            Button(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "star.slash" : "star") {
+                service.toggleFavorite(channel)
+            }
+            Button("Channel Information", systemImage: "info.circle") { showInformation(channel) }
+            Button("Hide Channel", systemImage: "eye.slash", role: .destructive) { hideGuideChannel(channel) }
+        }
+    }
 
     private var guide: some View {
         GeometryReader { proxy in
@@ -498,7 +843,11 @@ struct TVLiveGuideHomeView: View {
             if let notice {
                 Label(notice, systemImage: "exclamationmark.triangle.fill").foregroundStyle(KyroTheme.accentInk)
             } else if state.isInGuide {
-                Text("◂ to go back in time · Back for categories").opacity(0.6)
+                Text(usesTimeCursor ? "Left / Right for time · Play/Pause: Return to Live Guide · Back for categories"
+                     : "◂ to go back in time · Back for categories").opacity(0.6)
+            } else if usesTimeCursor && searchResults != nil {
+                Text(isSearching ? "Searching channels…" : "\(rows.count.formatted()) matches · \(state.filter.title)")
+                    .opacity(0.6)
             } else {
                 Text("\(state.filter.title) · \(rows.count.formatted()) channels").opacity(0.6)
             }
@@ -554,6 +903,7 @@ struct TVLiveGuideHomeView: View {
         let isPlaying = previewChannel?.id == channel.id
         let isFocusedRow: Bool = switch focus.wrappedValue {
         case .guideProgram(let id, _)?, .guideRow(let id)?: id == channel.id
+        case .guideGrid?: restoredRowID == channel.id
         default: false
         }
         return HStack(spacing: 12) {

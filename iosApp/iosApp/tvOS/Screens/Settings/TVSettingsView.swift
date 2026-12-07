@@ -22,6 +22,7 @@ struct TVSettingsView: View {
     @State private var showSignOutConfirm = false
     @State private var showPrivacyPolicy = false
     @State private var showOpenSourceAcknowledgements = false
+    @State private var showLiveTVProviders = false
     @State private var selectedCategory: TVSettingsCategory = .general
     @State private var activePicker: TVSettingsPickerRequest?
     @State private var pendingPickerFocus: TVSettingsDetailFocus?
@@ -94,6 +95,14 @@ struct TVSettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .fullScreenCover(isPresented: $showLiveTVProviders, onDismiss: {
+            preferredFocusOwner = .detail
+            preferredDetailFocus = .playbackLiveTVProviders
+            detailFocus = .playbackLiveTVProviders
+        }) {
+            TVLiveTVProviderManagementView(service: .shared,
+                                           profileID: viewModel.activeProfile?.id ?? AuthService.shared.profileId)
+        }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showSignOutConfirm)
         .onAppear {
             guard tvSettingsShouldResetFocusOnAppear(hasEnteredBefore: hasEnteredSettings) else { return }
@@ -590,7 +599,8 @@ struct TVSettingsView: View {
             TVPlaybackSettingsPane(
                 viewModel: viewModel,
                 detailFocus: $detailFocus,
-                presentPicker: presentPicker
+                presentPicker: presentPicker,
+                manageLiveTVProviders: { showLiveTVProviders = true }
             )
         case .subtitles:
             TVSubtitleSettingsPane(
@@ -748,6 +758,7 @@ enum TVSettingsDetailFocus: Hashable {
     case playbackDeinterlaceFieldRate
     case playbackNextUpPrompt
     case playbackLiveTVAlternateFeeds
+    case playbackLiveTVProviders
     case playbackIntroSkipMode
     case playbackAutoPlayNext
     case playbackSkipCredits

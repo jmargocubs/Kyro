@@ -90,6 +90,7 @@ struct TVRadioArtwork: View {
     var cornerRadius: CGFloat = 18
     /// Album art for the playing song, when one was matched confidently.
     var override: URL? = nil
+    var artworkScale: CGFloat? = nil
     @State private var loadedAddress: URL?
 
     var body: some View {
@@ -100,7 +101,7 @@ struct TVRadioArtwork: View {
             TVRadioBrandPlate(brand: .of(station), showsLogo: address == nil || address != loadedAddress,
                               cornerRadius: cornerRadius)
             if let address {
-                let artSize = size * (album != nil ? 0.94 : 0.80)
+                let artSize = size * (artworkScale ?? (album != nil ? 0.94 : 0.80))
                 AsyncImageView(url: address.absoluteString, targetSize: CGSize(width: artSize, height: artSize),
                                contentMode: .fit, placeholderStyle: .clear, placeholderSymbol: nil,
                                onImageLoaded: { loadedAddress = address })

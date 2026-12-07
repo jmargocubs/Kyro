@@ -347,17 +347,24 @@ struct EPGIndex: Sendable, EPGQuerying {
                         statistics: statistics, isShortGuideOnly: isShortGuideOnly)
     }
 
-    /// Removes a short-guide-only channel when its overlay is evicted. Full guides never call
-    /// this: their base listings must remain available after an overlay expires.
-    func removingPrograms(guideID: String) -> EPGIndex {
-        guard isShortGuideOnly, sqlite == nil, let key = EPGChannelKey.guideID(guideID), programsByChannel[key] != nil else {
+    /// Removes an evicted short-only entry. For a combined index, only an isolated alias
+    /// (which cannot exist in the full guide) may be removed.
+    func removingPrograms(guideID: String, isolatedAlias: Bool = false) -> EPGIndex {
+        guard isShortGuideOnly || isolatedAlias, let key = EPGChannelKey.guideID(guideID),
+              let removed = programsByChannel[key] else {
             return self
         }
         var remaining = programsByChannel
         remaining.removeValue(forKey: key)
+        if let sqlite {
+            let base = sqlite.guide.coverageEnd(excluding: Set(remaining.keys))
+            let coverage = ([base] + remaining.values.map { $0.last?.end }).compactMap { $0 }.max()
+            return EPGIndex(sqlite: sqlite, statistics: statistics, overlays: remaining,
+                            programCount: programCount - removed.count, coverageEnd: .some(coverage))
+        }
         return EPGIndex(fetchedAt: fetchedAt, programsByChannel: remaining,
                         channelIDsByName: channelIDsByName, statistics: statistics,
-                        isShortGuideOnly: true)
+                        isShortGuideOnly: isShortGuideOnly)
     }
 
     // MARK: - Building

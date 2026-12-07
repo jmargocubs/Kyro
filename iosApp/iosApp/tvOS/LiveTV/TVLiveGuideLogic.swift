@@ -135,6 +135,21 @@ struct TVLiveMuteState: Equatable {
 
 // MARK: - Guide-first page
 
+enum TVLiveGuideShortIdentity {
+    private static let prefix = "\u{1}kyro-short:"
+
+    /// Xtream short EPG is requested by stream ID; a missing XMLTV ID must not make the result
+    /// unreadable or accidentally join it to another channel's numeric XMLTV ID. The control
+    /// prefix cannot appear in an XMLTV attribute. These overlays never persist to XMLTV/SQLite.
+    static func streamAlias(guideID: String?, streamID: Int?) -> String? {
+        guard (guideID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let streamID, streamID > 0 else { return nil }
+        return prefix + String(streamID)
+    }
+
+    static func isStreamAlias(_ key: String) -> Bool { key.hasPrefix(prefix) }
+}
+
 /// Which sidebar entry the guide shows.
 enum TVLiveGuideFilter: Hashable, Sendable {
     case favorites
@@ -152,6 +167,84 @@ enum TVLiveGuideFilter: Hashable, Sendable {
     var category: String? {
         if case .category(let name) = self { return name }
         return nil
+    }
+}
+
+/// Absolute instants, not wall-clock minutes or a programme ID. Moving vertically does not
+/// change the cursor; a refresh can replace the listing beneath it without moving focus.
+enum TVLiveGuideTime: Equatable {
+    case live
+    case browsing(Date)
+
+    func instant(now: Date) -> Date {
+        switch self {
+        case .live: now
+        case .browsing(let time): time
+        }
+    }
+
+    mutating func move(_ direction: Int, through spans: [TVLiveGuideSpan], now: Date) -> Bool {
+        guard direction == -1 || direction == 1 else { return false }
+        let selected = instant(now: now)
+        guard let current = spans.firstIndex(where: { $0.contains(selected) }) else { return false }
+        if spans[current].listing == nil {
+            // A long gap (including an entirely unlisted event channel) is still a timeline.
+            let step = selected.addingTimeInterval(Double(direction) * 30 * 60)
+            if spans[current].contains(step) {
+                let crossesNow = selected < now && now <= step || step <= now && now < selected
+                self = crossesNow ? .live : .browsing(step)
+                return true
+            }
+        }
+        guard
+              spans.indices.contains(current + direction) else { return false }
+        let next = spans[current + direction]
+        let previousInstant = next.end.addingTimeInterval(-min(60, next.end.timeIntervalSince(next.start) / 2))
+        self = next.contains(now) ? .live : .browsing(direction < 0 ? previousInstant : next.start)
+        return true
+    }
+}
+
+/// A row partitions the timeline into real listings and explicit gaps. The supplied listing
+/// indices refer to the original records (including original times for details and replay).
+struct TVLiveGuideSpan: Equatable {
+    let start: Date
+    let end: Date
+    let listing: Int?
+
+    func contains(_ date: Date) -> Bool { start <= date && date < end }
+
+    static func row(_ listings: [DateInterval], in window: DateInterval) -> [Self] {
+        let ordered = listings.enumerated()
+            .filter { $0.element.duration > 0 && $0.element.end > window.start && $0.element.start < window.end }
+            .sorted { a, b in
+                a.element.start == b.element.start ? a.offset < b.offset : a.element.start < b.element.start
+            }
+        var unique: [(offset: Int, element: DateInterval)] = []
+        for entry in ordered where unique.last?.element.start != entry.element.start { unique.append(entry) }
+
+        var result: [Self] = []
+        var cursor = window.start
+        for i in unique.indices {
+            let entry = unique[i]
+            let start = max(window.start, entry.element.start)
+            let nextStart = i + 1 < unique.count ? unique[i + 1].element.start : window.end
+            let end = min(window.end, entry.element.end, nextStart)
+            guard end > start else { continue }
+            if cursor < start { result.append(Self(start: cursor, end: start, listing: nil)) }
+            result.append(Self(start: start, end: end, listing: entry.offset))
+            cursor = end
+        }
+        if cursor < window.end { result.append(Self(start: cursor, end: window.end, listing: nil)) }
+        return result
+    }
+
+    /// Intersect with the *viewport*, not just the larger data window. The title can then
+    /// start at the visible leading edge even when the programme started hours earlier.
+    func visible(in viewport: DateInterval) -> DateInterval? {
+        let left = max(start, viewport.start)
+        let right = min(end, viewport.end)
+        return right > left ? DateInterval(start: left, end: right) : nil
     }
 }
 

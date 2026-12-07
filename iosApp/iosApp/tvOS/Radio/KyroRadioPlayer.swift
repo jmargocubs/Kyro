@@ -285,7 +285,7 @@ final class KyroRadioPlayer {
         activateAudioSession()
         let engine = iptvEngine ?? makeIPTVEngine()
         armStartupTimeout(generation: generation)
-        engine.load(url, channelID: source.channelID, generation: generation)
+        engine.load(url, channelID: source.channelID, collection: source.collection, generation: generation)
     }
 
     private func makeIPTVEngine() -> KyroIPTVAudioEngine {

@@ -29,11 +29,71 @@ struct KyroTVRadioSocialHostChecks {
         sportsFallback()
         experimental6Radio()
         experimental6Guide()
+        experimental7Guide()
         experimental6Streams()
         experimental6WatchLiveChain()
         experimental6Letterboxd()
         print("\(passed) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
+    }
+
+    static func experimental7Guide() {
+        let eventAlias = TVLiveGuideShortIdentity.streamAlias(guideID: nil, streamID: 42)
+        check(eventAlias != nil && eventAlias != "42" &&
+              eventAlias != TVLiveGuideShortIdentity.streamAlias(guideID: nil, streamID: 43),
+              "an event's stream-specific short guide does not masquerade as a numeric XMLTV ID")
+        check(TVLiveGuideShortIdentity.streamAlias(guideID: "news.example", streamID: 42) == nil &&
+              TVLiveGuideShortIdentity.streamAlias(guideID: nil, streamID: nil) == nil,
+              "no alias for a channel with an explicit XMLTV ID or no provider stream ID")
+        let epoch = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ minute: Double) -> Date { epoch.addingTimeInterval(minute * 60) }
+        func interval(_ first: Double, _ last: Double) -> DateInterval {
+            DateInterval(start: at(first), end: at(last))
+        }
+        let window = interval(-180, 360)
+        let incomplete = TVLiveGuideSpan.row([interval(-240, 30), interval(60, 65), interval(63, 90),
+                                              interval(63, 91), interval(355, 410)], in: window)
+        check(incomplete.count == 6, "row tiles both partial gaps and partial listings")
+        check(incomplete.first?.visible(in: interval(-15, 45)) == interval(-15, 30),
+              "a block starting before the guide gets a fresh label frame at the viewport edge")
+        check(incomplete.first?.visible(in: interval(30, 45)) == nil, "touching is not visible")
+        check(incomplete.last?.visible(in: interval(300, 410)) == interval(355, 360), "trailing cell clips to the data window")
+        check(incomplete.first { $0.contains(at(45)) }?.listing == nil, "missing intervals are not labelled with adjacent metadata")
+        check(incomplete.first { $0.contains(at(62)) }?.listing == 1 &&
+              incomplete.first { $0.contains(at(63)) }?.listing == 2, "overlap trims at the exact boundary; duplicate start keeps first")
+        check(zip(incomplete, incomplete.dropFirst()).allSatisfy { $0.end == $1.start },
+              "alignment uses adjacent absolute boundaries with no overlap or unrepresented time")
+
+        let missing = TVLiveGuideSpan.row([], in: window)
+        let shifted = TVLiveGuideSpan.row([interval(-120, -10), interval(-10, 20)], in: window)
+        var cursor = TVLiveGuideTime.live
+        check(shifted.first { $0.contains(cursor.instant(now: at(0))) }?.listing == 1,
+              "changing channel while live resolves independently at now")
+        check(missing.count == 1 && missing[0].contains(cursor.instant(now: at(0))),
+              "an event channel with no listing still has a selectable current slot")
+        check(cursor.move(-1, through: shifted, now: at(0)) && cursor.instant(now: at(5)) == at(-11),
+              "left deliberately chooses the preceding listing and preserves an absolute instant")
+        let refreshed = TVLiveGuideSpan.row([interval(-15, 25)], in: window)
+        check(refreshed.first { $0.contains(cursor.instant(now: at(5))) }?.listing == 0 &&
+              cursor.instant(now: at(5)) == at(-11), "asynchronous replacement changes the listing, not the cursor")
+        check(cursor.move(1, through: shifted, now: at(5)) && cursor == .live,
+              "moving into the current listing can return to live")
+        check(cursor.move(1, through: missing, now: at(0)) && cursor == .browsing(at(30)),
+              "horizontal movement can browse time on a completely unlisted channel")
+        check(cursor.move(-1, through: missing, now: at(0)) && cursor == .live, "stepping back across now returns to live")
+
+        let iso = ISO8601DateFormatter()
+        let firstFold = iso.date(from: "2026-11-01T01:30:00-05:00")!
+        let secondFold = iso.date(from: "2026-11-01T01:30:00-06:00")!
+        let fold = DateInterval(start: firstFold, end: secondFold)
+        check(fold.duration == 3600 && TVLiveGuideSpan.row([fold], in: fold).first?.visible(in: fold) == fold,
+              "the repeated DST wall-clock time is one real hour, not a zero-width block")
+        let offsetStart = iso.date(from: "2026-12-08T00:00:00+05:45")!
+        let offsetEnd = iso.date(from: "2026-12-07T18:30:00Z")!
+        check(offsetEnd.timeIntervalSince(offsetStart) == 900 &&
+              TVLiveGuideSpan.row([DateInterval(start: offsetStart, end: offsetEnd)],
+                                  in: DateInterval(start: offsetStart, end: offsetEnd)).count == 1,
+              "an offset day boundary remains a single 15-minute listing")
     }
 
     @MainActor

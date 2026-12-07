@@ -19,6 +19,7 @@ enum TVLiveTVBrowseFocus: Hashable {
     case placeholder
     /// Guide page (Experimental 6): a sidebar entry, a channel row in the guide, or the preview.
     case guideFilter(TVLiveGuideFilter)
+    case guideGrid
     case guideRow(String)
     /// A programme cell in the guide: channel ID, programme ID.
     case guideProgram(String, String)
@@ -28,7 +29,7 @@ enum TVLiveTVBrowseFocus: Hashable {
     var isControlRow: Bool {
         switch self {
         case .section, .guide, .providers, .search: true
-        case .category, .channel, .landing, .retry, .placeholder, .guideFilter, .guideRow, .guideProgram, .guidePreview: false
+        case .category, .channel, .landing, .retry, .placeholder, .guideFilter, .guideGrid, .guideRow, .guideProgram, .guidePreview: false
         }
     }
 }
