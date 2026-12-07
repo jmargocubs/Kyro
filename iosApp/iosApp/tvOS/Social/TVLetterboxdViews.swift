@@ -350,8 +350,8 @@ struct TVLetterboxdManagePage: View {
     @State private var rows = KyroTVHomeRows.shared
     @State private var newMembers = ""
     @State private var ownName = ""
-    @State private var saveMessage: String?
-    @State private var addMessage: String?
+    @State private var saveMessage: TVLetterboxdNotice?
+    @State private var addMessage: TVLetterboxdNotice?
     @State private var removing: String?
     @FocusState private var focus: String?
 
@@ -425,8 +425,8 @@ struct TVLetterboxdManagePage: View {
                     .focused($focus, equals: "own.save")
             }
             .focusSection()
-            if let saveMessage { feedback(saveMessage) }
-            if let name = store.settings.ownUsername { feedback(feedFeedback(for: name)) }
+            if let saveMessage { notice(saveMessage) }
+            if let name = store.settings.ownUsername { notice(feedNotice(for: name)) }
         }
     }
 
@@ -442,7 +442,7 @@ struct TVLetterboxdManagePage: View {
                     .focused($focus, equals: "add.button")
             }
             .focusSection()
-            if let addMessage { feedback(addMessage) }
+            if let addMessage { notice(addMessage) }
         }
     }
 
@@ -457,7 +457,8 @@ struct TVLetterboxdManagePage: View {
                         Button { removing = name } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Label("@" + name, systemImage: "minus.circle")
-                                Text(feedFeedback(for: name)).font(.system(size: 18)).lineLimit(3)
+                                Label(feedNotice(for: name).message, systemImage: feedNotice(for: name).symbol)
+                                    .font(.system(size: 18)).lineLimit(3)
                             }
                         }
                         .buttonStyle(TVKyroChipStyle(fontSize: 23, minHeight: 60))
@@ -479,13 +480,15 @@ struct TVLetterboxdManagePage: View {
         .buttonStyle(TVKyroActionStyle())
     }
 
-    private func feedFeedback(for name: String) -> String {
-        if store.isRefreshing { return "Loading public feed…" }
-        return store.feedStatus[name]?.message ?? "Public feed not checked yet."
+    private func feedNotice(for name: String) -> TVLetterboxdNotice {
+        .feed(store.feedStatus[name], isRefreshing: store.isRefreshing)
     }
 
-    private func feedback(_ message: String) -> some View {
-        Text(message).font(.system(size: 23)).foregroundStyle(KyroTheme.textSecondary)
+    private func notice(_ notice: TVLetterboxdNotice) -> some View {
+        Label(notice.message, systemImage: notice.symbol)
+            .font(.system(size: 23, weight: notice.kind == .saved ? .semibold : .regular))
+            .foregroundStyle(notice.kind == .problem ? KyroTheme.accentInk
+                             : notice.kind == .saved ? Color.siloOnSurface : KyroTheme.textSecondary)
     }
 
     private var homeRow: some View {
@@ -498,15 +501,15 @@ struct TVLetterboxdManagePage: View {
     }
 
     private func add() {
-        if let error = store.add(newMembers) { addMessage = error }
-        else { addMessage = "Saved members on this Apple TV."; newMembers = "" }
+        if let error = store.add(newMembers) { addMessage = .problem(error) }
+        else { addMessage = .saved("Saved on this Apple TV. Checking their public feeds…"); newMembers = "" }
     }
 
     private func saveOwn() {
-        if let error = store.setOwnUsername(ownName) { saveMessage = error }
+        if let error = store.setOwnUsername(ownName) { saveMessage = .problem(error) }
         else {
             ownName = store.settings.ownUsername ?? ""
-            saveMessage = ownName.isEmpty ? "Cleared your saved username." : "Saved @\(ownName) on this Apple TV."
+            saveMessage = .saved(ownName.isEmpty ? "Cleared your saved username." : "Saved @\(ownName) on this Apple TV.")
         }
     }
 }

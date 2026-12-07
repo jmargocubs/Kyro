@@ -17,12 +17,18 @@ enum TVLiveTVBrowseFocus: Hashable {
     /// A status or loading page with no action. It is still a real focus target, so Down from
     /// every control lands somewhere and Back/Up keep working.
     case placeholder
+    /// Guide page (Experimental 6): a sidebar entry, a channel row in the guide, or the preview.
+    case guideFilter(TVLiveGuideFilter)
+    case guideRow(String)
+    /// A programme cell in the guide: channel ID, programme ID.
+    case guideProgram(String, String)
+    case guidePreview
 
     /// The Live TV control row: All Channels, Categories, Favorites, TV Guide, Providers, Search.
     var isControlRow: Bool {
         switch self {
         case .section, .guide, .providers, .search: true
-        case .category, .channel, .landing, .retry, .placeholder: false
+        case .category, .channel, .landing, .retry, .placeholder, .guideFilter, .guideRow, .guideProgram, .guidePreview: false
         }
     }
 }
@@ -43,6 +49,8 @@ enum TVLiveTVBrowseContent: Equatable {
     case categories(visible: [String])
     case channels(firstID: String?)
     case landing(remembered: TVLiveTVLandingTarget?, first: TVLiveTVLandingTarget?)
+    /// The Guide page: Down from the control row enters at the sidebar entry last used.
+    case guideHome(sidebar: TVLiveGuideFilter)
 }
 
 /// One Back press moves up exactly one level of the Live TV hierarchy:
@@ -80,6 +88,8 @@ enum TVLiveTVBrowseFocusPlanner {
             return firstID.map(TVLiveTVBrowseFocus.channel) ?? .placeholder
         case .landing(let remembered, let first):
             return (remembered ?? first).map(TVLiveTVBrowseFocus.landing) ?? .placeholder
+        case .guideHome(let sidebar):
+            return .guideFilter(sidebar)
         }
     }
 

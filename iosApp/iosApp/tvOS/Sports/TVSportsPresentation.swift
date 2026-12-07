@@ -208,9 +208,13 @@ struct TVSportsPlaybackBanner: Equatable {
             let progress = total > 1 ? " (\(attempt) of \(total))" : ""
             return TVSportsPlaybackBanner(message: "Connecting to \(channelName)\(progress)…", isError: false,
                                           showsCancel: true, showsRetry: false)
-        case .exhausted:
+        case .exhausted(_, let result):
+            // Experimental 6: with no confident match nothing is started, and the banner says so
+            // instead of implying that streams were tried.
             return TVSportsPlaybackBanner(
-                message: "None of the matching streams played. Open event details to choose another.",
+                message: result.autoPlayCandidates.isEmpty
+                    ? "No channel is confirmed to carry this game. Open event details to choose one yourself."
+                    : "None of the matching streams played. Open event details to choose another.",
                 isError: true, showsCancel: false, showsRetry: true)
         case .unavailable(_, _, let message):
             return TVSportsPlaybackBanner(

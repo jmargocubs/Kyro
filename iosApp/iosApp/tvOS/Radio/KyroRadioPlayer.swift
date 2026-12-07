@@ -13,7 +13,7 @@ import UIKit
 /// - Plain-HTTP stream and playlist addresses go through `LiveTVStreamRelay` on the loopback
 ///   interface, because App Transport Security refuses them inside AVPlayer. A plain-HTTP HLS
 ///   playlist cannot be relayed (its relative segments would bypass the relay) and fails clearly.
-/// - IPTV music plays audio-only through AetherEngine (`KyroIPTVAudioEngine`) with Live TV's
+/// - IPTV music plays through Live TV's engine pipeline (`KyroIPTVAudioEngine`, picture not shown) with Live TV's
 ///   direct-then-relay transport rule.
 /// - No equalizer, Volume Leveling, ShazamKit or Music Choice screen text: the tvOS engine pin has
 ///   no audio shaping or metadata video tap, and recognition is not offered.

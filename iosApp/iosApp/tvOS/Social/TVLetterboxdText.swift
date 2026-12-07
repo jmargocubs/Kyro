@@ -48,4 +48,38 @@ enum TVHomeRadioOrder {
             .prefix(limit))
     }
 }
+
+/// One line of feedback on the Letterboxd settings page (Experimental 6). Saving and loading are
+/// separate facts: a username is saved on this Apple TV at once, and its public feed is loaded (or
+/// not) afterwards. A missing profile and a network failure say different things.
+struct TVLetterboxdNotice: Equatable {
+    enum Kind: Equatable { case saved, loaded, pending, problem }
+    let kind: Kind
+    let message: String
+    let symbol: String
+
+    static func saved(_ message: String) -> Self { .init(kind: .saved, message: message, symbol: "checkmark.circle.fill") }
+    static func problem(_ message: String) -> Self {
+        .init(kind: .problem, message: message, symbol: "exclamationmark.triangle.fill")
+    }
+
+    static func feed(_ status: LetterboxdFeedStatus?, isRefreshing: Bool) -> Self {
+        if isRefreshing { return .init(kind: .pending, message: "Checking public feed…", symbol: "arrow.clockwise") }
+        switch status {
+        case nil:
+            return .init(kind: .pending, message: "Saved. Public feed not checked yet.", symbol: "clock")
+        case .loaded?:
+            return .init(kind: .loaded, message: LetterboxdFeedStatus.loaded.message, symbol: "checkmark.seal.fill")
+        case .unavailable?:
+            return .init(kind: .problem, message: "Username not found, or its activity isn’t public.",
+                         symbol: "person.crop.circle.badge.xmark")
+        case .moved(let replacement)?:
+            return .init(kind: .problem, message: LetterboxdFeedStatus.moved(replacement).message,
+                         symbol: "arrow.right.circle")
+        case .temporaryError?:
+            return .init(kind: .problem, message: "Couldn’t reach Letterboxd. Check the network, then refresh.",
+                         symbol: "wifi.exclamationmark")
+        }
+    }
+}
 #endif

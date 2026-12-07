@@ -30,6 +30,8 @@ struct TVLivePlayerView: View {
     @State private var notice: String?
     /// Restarts the timer that hides the banner and the controls.
     @State private var interaction = 0
+    /// Mute changes only the engine's output volume: the stream and its connection keep running.
+    @State private var mute = TVLiveMuteState()
     @FocusState private var ownsRemote: Bool
 
     init(channel: LiveTVChannel, channels: [LiveTVChannel], session: LiveTVPlayerSession, service: LiveTVService) {
@@ -45,6 +47,16 @@ struct TVLivePlayerView: View {
     }
 
     private var isReplay: Bool { session.activeArchive != nil }
+
+    private var aetherEngine: AetherEngine? { (session.engine as? AetherLiveTVEngine)?.engine }
+
+    /// The last distinct channel that reached playing. Live TV records a channel only once it plays,
+    /// so a channel that failed to start never becomes "previous"; pressing it again toggles back.
+    private var previousChannel: LiveTVChannel? {
+        let recent = service.recentlyWatchedRecords.map(\.channelID)
+        guard let id = TVLiveChannelHistory.previous(current: channel.id, recent: recent) else { return nil }
+        return availableChannels.first { $0.id == id } ?? service.channels.first { $0.id == id }
+    }
 
     var body: some View {
         ZStack {
@@ -97,6 +109,8 @@ struct TVLivePlayerView: View {
             if !Task.isCancelled { pendingSeek = nil }
         }
         .onChange(of: session.state) { _, state in
+            // A retune or reload can bring a fresh audio route; keep the viewer's mute.
+            if state == .playing, mute.isMuted, let aether = aetherEngine, aether.volume != 0 { aether.volume = 0 }
             if state == .failed, layer != .guide {
                 action = actions.first ?? .guide
                 show(.controls)
@@ -265,8 +279,38 @@ struct TVLivePlayerView: View {
             layer = .none
             notice = nil
         } else {
+            restoreVolume()
+            // Opened from the Guide page's preview: close back into it, still playing.
+            if service.presentation.returnToPreview() { return }
             session.stop()
             dismiss()
+        }
+    }
+
+    /// Mute belongs to this player. Closing it gives the engine its sound back, so the next channel
+    /// opened anywhere is not silent.
+    private func restoreVolume() {
+        guard mute.isMuted, let aether = aetherEngine else { return }
+        aether.volume = mute.toggle(currentVolume: aether.volume)
+    }
+
+    private func toggleMute() {
+        guard let aether = aetherEngine else { return }
+        aether.volume = mute.toggle(currentVolume: aether.volume)
+        action = mute.isMuted ? .unmute : .mute
+        KyroLifecycleJournal.record("livetv", "player_mute", mute.isMuted ? "on" : "off")
+    }
+
+    private func playPreviousChannel() {
+        guard let previous = previousChannel else {
+            notice = "No previous channel yet."
+            return
+        }
+        if tuneFromBrowser(previous, alternate: false) {
+            action = .previousChannel
+            show(.controls)
+        } else {
+            notice = "\(previous.name) is no longer available."
         }
     }
 
@@ -352,7 +396,8 @@ struct TVLivePlayerView: View {
         return TVLivePlayerAction.available(
             state: session.state, canRetry: session.canRetry, isFavorite: service.isFavorite(channel),
             hasPicture: hasPicture, isReplay: isReplay, canStartOver: startOverProgram != nil,
-            hasCatchUp: replayRules(for: channel).isOffered, hasFeedBrowser: true)
+            hasCatchUp: replayRules(for: channel).isOffered, hasFeedBrowser: true,
+            hasPrevious: previousChannel != nil, isMuted: mute.isMuted)
     }
 
     private func keepValidAction() {
@@ -379,6 +424,8 @@ struct TVLivePlayerView: View {
         case .guide: openGuide()
         case .channelBrowser: panel = .channelBrowser
         case .alternateFeeds: panel = .alternateFeeds
+        case .previousChannel: playPreviousChannel()
+        case .mute, .unmute: toggleMute()
         case .favorite, .unfavorite:
             service.toggleFavorite(channel)
             self.action = service.isFavorite(channel) ? .unfavorite : .favorite
@@ -388,7 +435,7 @@ struct TVLivePlayerView: View {
 
     private var spokenLabel: String {
         switch layer {
-        case .controls: return action.title
+        case .controls: return caption(for: action)
         case .guide:
             guard let surf, channels.indices.contains(surf.row) else { return channel.name }
             let program = surf.selected(in: listings(at: surf.row))
@@ -428,7 +475,8 @@ struct TVLivePlayerView: View {
                     TVLivePlayerChrome(channel: channel, program: service.programPair(for: channel),
                                        archive: session.activeArchive, position: replayPosition(at: context.date),
                                        pendingSeek: pendingSeek, notice: notice,
-                                       actions: layer == .controls ? actions : [], selected: action)
+                                       actions: layer == .controls ? actions : [], selected: action,
+                                       chips: layer == .controls ? streamChips : [], caption: caption(for:))
                 }
                 .transition(.opacity)
             case .guide:
@@ -442,6 +490,16 @@ struct TVLivePlayerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+
+    /// Facts the engine reports for this stream, never estimates.
+    private var streamChips: [String] {
+        guard let aether = aetherEngine, session.state == .playing || session.state == .paused else { return [] }
+        return TVLiveStreamFacts(engine: aether, route: TVLiveStreamFacts.route(of: aether), telemetry: nil).chips
+    }
+
+    private func caption(for action: TVLivePlayerAction) -> String {
+        action == .previousChannel ? TVLiveChannelHistory.label(previousName: previousChannel?.name) : action.title
     }
 
     @ViewBuilder

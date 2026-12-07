@@ -11,6 +11,8 @@ struct TVPlaybackSettingsPane: View {
     @State private var seekIntervals = SeekIntervalPreferences.shared
     @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var showUseProfileSettingsConfirmation = false
+    /// Experimental 6: moved here from Player Settings. Same stored key, so the earlier choice stands.
+    @AppStorage(TVAlternateFeedLimit.storageKey) private var showsTenAlternateFeeds = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -19,6 +21,7 @@ struct TVPlaybackSettingsPane: View {
                 connectionSection
             }
             streamingSection
+            liveTVSection
             episodesSection
             // Hidden entirely on servers that do not serve the two keys.
             if spoilers.showsSettings {
@@ -252,6 +255,18 @@ struct TVPlaybackSettingsPane: View {
         text += " With TrueHD Atmos and DTS:X on, those tracks keep their height channels but play as compressed audio."
         text += " Turn it off if your receiver or soundbar doesn't support Dolby Atmos."
         return text
+    }
+
+    @ViewBuilder
+    private var liveTVSection: some View {
+        TVSettingsSectionHeader("Live TV")
+
+        // A press alternates between the two counts, so the row needs no picker.
+        TVSettingsPickerRow(
+            title: "Alternate Feeds to Show",
+            value: "\(TVAlternateFeedLimit.limit(expanded: showsTenAlternateFeeds))"
+        ) { showsTenAlternateFeeds.toggle() }
+        .focused(detailFocus, equals: .playbackLiveTVAlternateFeeds)
     }
 
     @ViewBuilder

@@ -110,55 +110,212 @@ struct TVPlayerChannelBrowser: View {
     }
 }
 
+/// The compact feed switcher over the picture (Experimental 6, after IMG_9131/9132): three tabs and
+/// one row of cards along the bottom, so the program keeps playing in view. Alternate Feeds lists
+/// only feeds confirmed to carry what is on now; each card says what this Apple TV has actually
+/// measured, or "Not measured" / "Learning". The full Channels browser stays separate.
 struct TVPlayerAlternateFeeds: View {
     let current: LiveTVChannel
     let channels: [LiveTVChannel]
     let service: LiveTVService
     let onTune: (LiveTVChannel) -> Bool
+
+    enum Tab: String, CaseIterable, Identifiable {
+        case alternates = "Alternate Feeds", favorites = "Favorites", recent = "Recent"
+        var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .alternates: "arrow.triangle.branch"
+            case .favorites: "star.fill"
+            case .recent: "clock.arrow.circlepath"
+            }
+        }
+    }
+
+    private enum Focus: Hashable { case tab(Tab), card(String) }
+
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(TVSmartStreamSelection.expandedAlternatesKey) private var showTen = false
+    @AppStorage(TVAlternateFeedLimit.storageKey) private var showTen = false
+    @State private var tab: Tab = .alternates
     @State private var feeds: [LiveTVChannel] = []
+    @State private var summaries: [String: TVSmartStreamSelection.Summary] = [:]
     @State private var isLoading = true
     @State private var selection: String?
     @State private var notice: String?
+    @FocusState private var focus: Focus?
 
-    private var limit: Int {
-        showTen ? TVSmartStreamSelection.expandedAlternateLimit : TVSmartStreamSelection.defaultAlternateLimit
+    private var limit: Int { TVAlternateFeedLimit.limit(expanded: showTen) }
+    private static let listLimit = 20
+
+    private var cards: [LiveTVChannel] {
+        switch tab {
+        case .alternates: [current] + feeds
+        case .favorites: Array(service.favoriteChannels.prefix(Self.listLimit))
+        case .recent: Array(service.recentlyWatchedChannels.prefix(Self.listLimit))
+        }
     }
 
     var body: some View {
-        TVPlayerPickerPanel(title: "Alternate Feeds", subtitle: "Playing · " + current.name) {
-            VStack(alignment: .leading, spacing: 18) {
-                if isLoading { ProgressView("Checking the guide…") }
-                else if feeds.isEmpty { Text("No confirmed feeds for what’s playing now.") }
-                else { Text("Confirmed feeds for this event or program. Select to switch.") }
-                if let notice { Text(notice).foregroundStyle(KyroTheme.accentInk) }
-                ScrollView {
-                    VStack(spacing: 14) {
-                        ForEach(feeds) { channel in
-                            TVPlayerFeedRow(channel: channel, isCurrent: false) { selection = channel.id }
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 16) {
+                    ForEach(Tab.allCases) { item in
+                        Button { tab = item } label: {
+                            Label(item.rawValue, systemImage: item.symbol)
                         }
+                        .buttonStyle(TVFeedTabStyle(isSelected: tab == item))
+                        .focused($focus, equals: .tab(item))
                     }
-                    .padding(14)
+                    Spacer(minLength: 0)
+                    if let notice {
+                        Text(notice).font(.system(size: 22, weight: .medium)).foregroundStyle(KyroTheme.accentInk)
+                    }
                 }
-                .frame(maxWidth: 1050)
                 .focusSection()
+                row
             }
+            .padding(.horizontal, 34).padding(.vertical, 28)
+            .background(Color(white: 0.08).opacity(0.86), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Color.white.opacity(0.10)) }
+            .padding(.horizontal, TVScreenLayout.overscan.leading)
+            .padding(.bottom, TVScreenLayout.overscan.bottom)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(.white)
+        .defaultFocus($focus, .card(current.id))
+        .onChange(of: focus) { _, next in
+            if case .tab(let item) = next, item != tab { tab = item }
+        }
+        .onExitCommand { dismiss() }
         .task {
             feeds = await service.tvAlternateFeeds(for: current, among: channels, limit: limit)
+            refreshSummaries()
             if !Task.isCancelled { isLoading = false }
         }
+        .onChange(of: tab) { _, _ in refreshSummaries(); notice = nil }
         .task(id: selection) {
             guard let requested = selection else { return }
+            defer { selection = nil }
+            guard tab == .alternates, requested != current.id else {
+                if let channel = cards.first(where: { $0.id == requested }) {
+                    if onTune(channel) { dismiss() } else { notice = "\(channel.name) is no longer available." }
+                }
+                return
+            }
             notice = "Checking this feed…"
-            // An airing can change while this cover is open. Check again before the only tune.
+            // An airing can change while this overlay is open. Check again before the only tune.
             let latest = await service.tvAlternateFeeds(for: current, among: channels, limit: limit)
             guard !Task.isCancelled else { return }
             if let match = latest.first(where: { $0.id == requested }), onTune(match) { dismiss() }
-            else { notice = "That feed is no longer confirmed. Choose another feed."; feeds = latest }
-            selection = nil
+            else { notice = "That feed is no longer confirmed."; feeds = latest; refreshSummaries() }
         }
+    }
+
+    @ViewBuilder
+    private var row: some View {
+        if tab == .alternates, isLoading {
+            ProgressView("Checking the guide…").frame(height: 150)
+        } else if tab == .alternates, feeds.isEmpty {
+            HStack(spacing: 24) {
+                card(current)
+                Text("No other feed is confirmed to carry what’s on now.")
+                    .font(.system(size: 24)).foregroundStyle(Color.white.opacity(0.7))
+            }
+            .focusSection()
+        } else if cards.isEmpty {
+            Text(tab == .favorites ? "No favorite channels yet." : "No recently watched channels yet.")
+                .font(.system(size: 24)).foregroundStyle(Color.white.opacity(0.7))
+                .frame(height: 150)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 22) {
+                    ForEach(cards) { card($0) }
+                }
+                .padding(.vertical, 18).padding(.horizontal, 6)
+            }
+            .scrollClipDisabled()
+            .focusSection()
+        }
+    }
+
+    private func card(_ channel: LiveTVChannel) -> some View {
+        let isCurrent = channel.id == current.id
+        let summary = tab == .alternates ? summaries[channel.id] : nil
+        return Button { selection = channel.id } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 14) {
+                    LiveTVChannelLogo(channel: channel, size: CGSize(width: 78, height: 44), placeholderStyle: .clear)
+                    Text(channel.name).font(.system(size: 23, weight: .semibold)).lineLimit(1)
+                }
+                HStack(spacing: 10) {
+                    if isCurrent {
+                        Label("Playing", systemImage: "dot.radiowaves.left.and.right")
+                            .foregroundStyle(KyroTheme.live)
+                    }
+                    if let summary {
+                        Text(TVSmartStreamSelection.scoreText(summary))
+                        if let quality = TVSmartStreamSelection.qualityText(summary.quality) {
+                            Text(quality).opacity(0.7)
+                        }
+                    } else if !isCurrent, !channel.category.isEmpty {
+                        Text(channel.category).opacity(0.7)
+                    }
+                }
+                .font(.system(size: 19, weight: .medium))
+                .lineLimit(1)
+                // Measured on this Apple TV only: plays, typical start, failures.
+                if let summary, let stats = TVSmartStreamSelection.statsText(summary) {
+                    Text(stats).font(.system(size: 17, weight: .medium)).opacity(0.6).lineLimit(1)
+                }
+            }
+            .frame(width: 400, alignment: .leading)
+        }
+        .buttonStyle(TVFeedCardStyle(isCurrent: isCurrent))
+        .focused($focus, equals: .card(channel.id))
+        .accessibilityLabel([channel.name, isCurrent ? "Playing" : nil,
+                             summary.map(TVSmartStreamSelection.scoreText)].compactMap(\.self).joined(separator: ", "))
+    }
+
+    private func refreshSummaries() {
+        summaries = service.tvStreamSummaries(for: [current] + feeds)
+    }
+}
+
+private struct TVFeedTabStyle: ButtonStyle {
+    let isSelected: Bool
+    @Environment(\.isFocused) private var isFocused
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 24, weight: .semibold))
+            .padding(.horizontal, 24).padding(.vertical, 12)
+            .foregroundStyle(isFocused ? TVKyroFocus.focusedInk : .white)
+            .background(isFocused ? Color.white : (isSelected ? KyroTheme.accent.opacity(0.85) : Color.white.opacity(0.12)),
+                        in: Capsule())
+            .scaleEffect(isFocused ? 1.05 : 1)
+            .animation(.easeOut(duration: 0.15), value: isFocused)
+    }
+}
+
+private struct TVFeedCardStyle: ButtonStyle {
+    let isCurrent: Bool
+    @Environment(\.isFocused) private var isFocused
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 22).padding(.vertical, 16)
+            .foregroundStyle(isFocused ? TVKyroFocus.focusedInk : .white)
+            .background(isFocused ? Color.white : Color.white.opacity(isCurrent ? 0.20 : 0.10),
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay {
+                if isCurrent, !isFocused {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(KyroTheme.live.opacity(0.8), lineWidth: 2)
+                }
+            }
+            .scaleEffect(isFocused ? 1.06 : 1)
+            .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 14, y: 8)
+            .animation(.easeOut(duration: 0.15), value: isFocused)
     }
 }
 

@@ -189,8 +189,19 @@ actor LiveTVChannelSnapshotStore {
 
 extension LiveTVChannel {
     /// The one category order used for both cached and refreshed channels.
+    ///
+    /// Experimental 6 (Apple TV): the provider's own order, read as first appearance in its channel
+    /// list. The earlier alphabetical sort discarded it, so "24/7 …" and "Replay …" categories came
+    /// before USA ones. Live TV's default arrangement (`TVLiveCategoryDefaultOrder`) then groups
+    /// pinned, USA and English categories without reordering inside a group. Other platforms keep
+    /// the alphabetical order they were built and tested with.
     nonisolated static func orderedCategories(of channels: [LiveTVChannel]) -> [String] {
+        #if os(tvOS)
+        var seen = Set<String>()
+        return channels.lazy.map(\.category).filter { seen.insert($0).inserted }
+        #else
         Array(Set(channels.map(\.category))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        #endif
     }
 }
 

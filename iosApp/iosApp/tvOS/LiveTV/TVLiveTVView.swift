@@ -2,7 +2,7 @@
 import SwiftUI
 
 enum TVLiveTVSection: String, CaseIterable, Hashable, Identifiable {
-    /// The landing page: what is on now across the viewer's own channels.
+    /// The landing page. Experimental 6: the guide-first page (`TVLiveGuideHomeView`).
     case onNow
     case channels
     case categories
@@ -12,7 +12,7 @@ enum TVLiveTVSection: String, CaseIterable, Hashable, Identifiable {
 
     var title: String {
         switch self {
-        case .onNow: "On Now"
+        case .onNow: "Guide"
         case .channels: "All Channels"
         case .categories: "Categories"
         case .favorites: "Favorites"
@@ -71,13 +71,11 @@ enum TVLiveTVCategoryMenuAction: CaseIterable, Equatable {
 }
 
 enum TVLiveTVCategoryOrder {
-    /// Pinned categories in the viewer's order, then the rest in provider order, filtered by name.
+    /// Pinned categories in the viewer's order, then USA, English and the rest, each group in the
+    /// provider's order (`TVLiveCategoryDefaultOrder`), filtered by name.
     static func arranged(_ categories: [String], pinned: [String], query: String) -> [String] {
         let words = LiveTVCategorySearch.tokens(query)
-        let available = Set(categories)
-        let first = pinned.filter(available.contains)
-        let pinnedSet = Set(first)
-        return (first + categories.filter { !pinnedSet.contains($0) })
+        return TVLiveCategoryDefaultOrder.arranged(categories, pinned: pinned)
             .filter { LiveTVCategorySearch.matches($0, query: words) }
     }
 }
@@ -226,6 +224,9 @@ struct TVLiveTVRootView: View {
     @State private var lastLandingTarget: TVLiveTVLandingTarget?
     @State private var categoryCounts: [String: Int] = [:]
     @State private var allChannelsCount = 0
+    /// The Guide page's list, focus memory and Back level (Experimental 6).
+    @State private var guideState = TVLiveGuideHomeState()
+    @State private var guideChannels: [LiveTVChannel] = []
     @Namespace private var controlsScope
     @Namespace private var contentScope
     @FocusState private var focusedControl: FocusTarget?
@@ -403,6 +404,15 @@ struct TVLiveTVRootView: View {
         channelEntryFocusChanged(target)
         if !showsGuide && !showsProviders, let target { focusBeforeCover = target }
         if case .channel(let id)? = target { lastContentChannel = id }
+        switch target {
+        case .guideFilter(let filter)?: guideState.focusedSidebar(filter)
+        case .guideRow(let id)?: guideState.focusedRow(id)
+        case .guideProgram(let channelID, let programID)?: guideState.focusedProgram(programID, on: channelID)
+        case let target? where target.isControlRow:
+            // Leaving the guide upward shows the sidebar again, so Down re-enters on it.
+            _ = guideState.back()
+        default: break
+        }
         if case .landing(let landing)? = target {
             lastLandingTarget = landing
         } else if let rows = pendingLandingRows, target != nil {
@@ -489,6 +499,7 @@ struct TVLiveTVRootView: View {
     private var browseContent: TVLiveTVBrowseContent {
         if service.providers.isEmpty { return .action }
         if service.channels.isEmpty { return service.isLoading ? .placeholder : .action }
+        if showsGuideHome { return .guideHome(sidebar: guideState.sidebarFocus) }
         if showsLanding {
             return .landing(remembered: lastLandingTarget.flatMap { landingChannel(for: $0) == nil ? nil : $0 },
                             first: landingRows.first?.firstTarget)
@@ -505,6 +516,13 @@ struct TVLiveTVRootView: View {
         return TVLiveTVBrowseFocusPlanner.contentEntry(browseContent, navigation: navigation,
                                                        rememberedChannelID: remembered,
                                                        rememberedChannelIsListed: listed)
+    }
+
+    /// Experimental 6: the guide-first page replaces the On Now shelves. Typing a search still
+    /// leaves it for the matching channels.
+    private var showsGuideHome: Bool {
+        navigation.section == .onNow && !service.channels.isEmpty
+            && query.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// Typing a search leaves the landing for the matching channels.
@@ -525,6 +543,8 @@ struct TVLiveTVRootView: View {
     private func updateLanding() { landingRevision += 1 }
 
     private func rebuildLanding() async {
+        // The guide page has no shelves to build.
+        guard navigation.section != .onNow || !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         guard let providerID = service.selectedProviderID, !service.channels.isEmpty else {
             landingRows = []
             return
@@ -587,6 +607,17 @@ struct TVLiveTVRootView: View {
             statusPage(symbol: "tv.slash", title: "No channels found",
                        message: "Refresh this provider or review its connection settings.",
                        buttonTitle: "Manage Providers", action: { showsProviders = true })
+        } else if showsGuideHome {
+            TVLiveGuideHomeView(
+                service: service,
+                channels: guideChannels,
+                categories: visibleCategories,
+                categoryCounts: categoryCounts,
+                allCount: allChannelsCount,
+                focus: $focusedControl,
+                state: $guideState,
+                showInformation: { infoChannel = $0 }
+            )
         } else if showsLanding {
             TVLiveTVLandingView(
                 rows: landingRows,
@@ -857,6 +888,7 @@ struct TVLiveTVRootView: View {
 
     private func updateCategoryCounts() {
         let counts = policy.categoryCounts(service.channels)
+        guideChannels = policy.visibleChannels(service.channels)
         categoryCounts = counts
         allChannelsCount = counts.values.reduce(0, +)
     }
@@ -909,6 +941,17 @@ struct TVLiveTVRootView: View {
 
     private func handleBack() {
         TVFocusDiagnostics.record("handler", "LiveTV", "back")
+        // Guide page: Back from the guide or the preview returns to the sidebar entry it came from.
+        switch focusedControl {
+        case .guideRow?, .guideProgram?, .guidePreview?:
+            if guideState.back() {
+                // The sidebar is collapsed while the guide has focus; claim its entry after it
+                // is back in the tree, never in the same update.
+                claimFocusAfterTeardown(.target(.guideFilter(guideState.sidebarFocus)))
+                return
+            }
+        default: break
+        }
         switch TVLiveTVBrowseFocusPlanner.back(from: focusedControl, navigation: navigation) {
         case .closeCategory(let category):
             endChannelEntry()

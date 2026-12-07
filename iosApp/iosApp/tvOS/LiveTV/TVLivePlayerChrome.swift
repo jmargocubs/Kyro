@@ -1,8 +1,13 @@
 #if os(tvOS)
 import SwiftUI
 
-/// The bottom of the live player: what is on, how far along it is, and the playback controls. Drawn
-/// from state; the player's single focus owner moves the selection.
+/// The bottom of the live player (Experimental 6, after IMG_9117): a restrained gradient, a small
+/// logo tile and LIVE badge, the program in large type with its schedule and what is next, one thin
+/// line, then playback controls centered and the secondary controls compact on the right. Drawn from
+/// state; the player's single focus owner moves the selection.
+///
+/// Live, the line is how far the broadcast has got and has no handle or clock: it is not a seek
+/// position. Only a replay shows a seekable timeline with elapsed and remaining time.
 struct TVLivePlayerChrome: View {
     let channel: LiveTVChannel
     let program: LiveTVProgramPair
@@ -13,26 +18,27 @@ struct TVLivePlayerChrome: View {
     let notice: String?
     let actions: [TVLivePlayerAction]
     let selected: TVLivePlayerAction
+    /// Measured stream facts (`TVLiveStreamFacts.chips`), shown with the controls. Never invented.
+    var chips: [String] = []
+    /// The focused control's caption, such as "Last · ESPN" for Previous Channel.
+    var caption: (TVLivePlayerAction) -> String = { $0.title }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            HStack(alignment: .bottom, spacing: 34) {
-                LiveTVChannelLogo(channel: channel, size: CGSize(width: 176, height: 100), placeholderStyle: .clear)
-                    .padding(.horizontal, 18).padding(.vertical, 14)
-                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
+            if !actions.isEmpty, !chips.isEmpty { chipRow }
+            HStack(alignment: .center, spacing: 28) {
+                LiveTVChannelLogo(channel: channel, size: CGSize(width: 132, height: 74), placeholderStyle: .clear)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) {
                         TVLiveOrReplayBadge(archive: archive)
-                        Text(channel.name).lineLimit(1)
-                        if archive == nil, !channel.category.isEmpty {
-                            Text(channel.category).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
-                        }
+                        Text(channel.name).lineLimit(1).foregroundStyle(Color.white.opacity(0.78))
                     }
-                    .font(.system(size: 25, weight: .semibold))
+                    .font(.system(size: 22, weight: .semibold))
                     Text(archive?.programmeTitle ?? program.current?.title ?? channel.name)
-                        .font(.system(size: 50, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
-                    Text(detail)
-                        .font(.system(size: 26)).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
+                        .font(.system(size: 42, weight: .bold)).lineLimit(1).minimumScaleFactor(0.75)
+                    scheduleLine
                 }
                 Spacer(minLength: 0)
             }
@@ -41,33 +47,60 @@ struct TVLivePlayerChrome: View {
         }
         .padding(.horizontal, TVScreenLayout.overscan.leading)
         .padding(.bottom, TVScreenLayout.overscan.bottom)
-        .padding(.top, 220)
+        .padding(.top, 170)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LinearGradient(stops: [.init(color: .clear, location: 0),
-                                           .init(color: KyroTheme.background.opacity(0.70), location: 0.42),
-                                           .init(color: KyroTheme.background.opacity(0.96), location: 1)],
+                                           .init(color: .black.opacity(0.45), location: 0.45),
+                                           .init(color: .black.opacity(0.82), location: 1)],
                                    startPoint: .top, endPoint: .bottom))
         .accessibilityHidden(true)
     }
 
-    private var detail: String {
-        if let notice { return notice }
-        if let archive {
-            let day = Calendar.current.isDateInToday(archive.programmeStart) ? ""
-                : archive.programmeStart.formatted(.dateTime.weekday(.wide)) + " "
-            let aired = "Aired \(day)\(archive.programmeStart.formatted(date: .omitted, time: .shortened))"
-            return [aired, position?.behindLiveText].compactMap(\.self).joined(separator: " · ")
+    // MARK: Text
+
+    private var scheduleLine: some View {
+        HStack(spacing: 18) {
+            if let notice {
+                Text(notice).foregroundStyle(KyroTheme.accentInk)
+            } else if let archive {
+                Text(replayDetail(archive))
+            } else {
+                if let current = program.current {
+                    Text(current.startsAt.formatted(date: .omitted, time: .shortened) + " – "
+                         + current.endsAt.formatted(date: .omitted, time: .shortened))
+                }
+                if let next = program.next {
+                    Text("Up next").foregroundStyle(Color.white.opacity(0.55))
+                    Text(next.title).foregroundStyle(Color.white.opacity(0.85))
+                } else if program.current == nil {
+                    Text("No program information").foregroundStyle(Color.white.opacity(0.6))
+                }
+            }
         }
-        if let next = program.next {
-            return "Next at \(next.startsAt.formatted(date: .omitted, time: .shortened)): \(next.title)"
+        .font(.system(size: 24, weight: .medium))
+        .lineLimit(1)
+    }
+
+    private func replayDetail(_ archive: LiveTVArchiveRequest) -> String {
+        let day = Calendar.current.isDateInToday(archive.programmeStart) ? ""
+            : archive.programmeStart.formatted(.dateTime.weekday(.wide)) + " "
+        let aired = "Aired \(day)\(archive.programmeStart.formatted(date: .omitted, time: .shortened))"
+        return [aired, position?.behindLiveText].compactMap(\.self).joined(separator: " · ")
+    }
+
+    private var chipRow: some View {
+        HStack(spacing: 12) {
+            ForEach(chips, id: \.self) { chip in
+                Text(chip)
+                    .font(.system(size: 21, weight: .semibold))
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
         }
-        return program.current == nil ? "No program information" : ""
     }
 
     // MARK: Progress
 
-    /// Live, the line is how far the broadcast has got: thin, red, between clock times, with nothing
-    /// to move. A replay's is the viewer's own place: a thicker white line with a handle.
     @ViewBuilder
     private var progress: some View {
         if let position, position.programmeDuration > 0 {
@@ -78,54 +111,57 @@ struct TVLivePlayerChrome: View {
                                  reachable: position.reachableProgress, isSeeking: pendingSeek != nil)
                 Text("-" + LiveTVNowPlayingInfo.clock(max(0, position.programmeDuration - offset)))
             }
-            .font(.system(size: 25, weight: .semibold).monospacedDigit())
+            .font(.system(size: 23, weight: .semibold).monospacedDigit())
         } else if archive == nil, let current = program.current {
-            HStack(spacing: 22) {
-                Text(current.startsAt, style: .time)
-                TVKyroProgressLine(value: current.progress(), height: 5)
-                Text(current.endsAt, style: .time)
-            }
-            .font(.system(size: 25, weight: .medium))
-            .foregroundStyle(KyroTheme.textSecondary)
+            // Broadcast progress only: thin, no handle, no clock.
+            TVKyroProgressLine(value: current.progress(), height: 4)
         }
     }
 
     // MARK: Controls
 
-    /// Playback on the left, browsing and settings on the right. Only the selected control is named,
-    /// so the longest set still fits on one line.
+    /// Playback centered; browsing, shortcuts and settings compact on the right. Only the selected
+    /// control is named, in a label above it.
     private var controls: some View {
-        HStack(spacing: 20) {
-            ForEach(actions.filter(\.isTransport)) { control($0) }
-            Spacer(minLength: 40)
-            ForEach(actions.filter { !$0.isTransport }) { control($0) }
+        ZStack {
+            HStack(spacing: 22) {
+                ForEach(actions.filter(\.isTransport)) { control($0, prominent: true) }
+            }
+            .frame(maxWidth: .infinity)
+            HStack(spacing: 16) {
+                Spacer(minLength: 0)
+                ForEach(actions.filter { !$0.isTransport }) { control($0, prominent: false) }
+            }
         }
-        .padding(.bottom, 44)
+        .padding(.top, 52)
     }
 
-    private func control(_ action: TVLivePlayerAction) -> some View {
+    private func control(_ action: TVLivePlayerAction, prominent: Bool) -> some View {
         let isSelected = action == selected
+        let side: CGFloat = prominent ? 76 : 62
+        let shape = RoundedRectangle(cornerRadius: prominent ? side / 2 : 16, style: .continuous)
         return Image(systemName: action.symbol)
-            .font(.system(size: 32, weight: .semibold))
+            .font(.system(size: prominent ? 30 : 24, weight: .semibold))
             .foregroundStyle(isSelected ? TVKyroFocus.focusedInk : .white)
-            .frame(width: 80, height: 80)
-            .background(isSelected ? Color.white : Color.white.opacity(0.14), in: Circle())
-            .scaleEffect(isSelected ? 1.08 : 1)
+            .frame(width: side, height: side)
+            .background(isSelected ? Color.white : Color.white.opacity(0.16), in: shape)
+            .scaleEffect(isSelected ? 1.1 : 1)
             .overlay(alignment: captionAlignment(action)) {
                 if isSelected {
-                    Text(action.title)
-                        .font(.system(size: 25, weight: .semibold))
+                    Text(caption(action))
+                        .font(.system(size: 22, weight: .semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 5)
+                        .background(Color.black.opacity(0.7), in: Capsule())
                         .fixedSize()
-                        .offset(y: 46)
+                        .offset(y: -(side / 2 + 30))
                 }
             }
     }
 
-    /// Captions at either end of the row grow inward, so none runs off the screen.
+    /// The last caption on the right grows inward, so none runs off the screen.
     private func captionAlignment(_ action: TVLivePlayerAction) -> Alignment {
-        if action == actions.first { return .bottomLeading }
-        if action == actions.last { return .bottomTrailing }
-        return .bottom
+        if !action.isTransport, action == actions.last { return .trailing }
+        return .center
     }
 }
 

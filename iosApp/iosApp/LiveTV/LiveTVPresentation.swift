@@ -335,6 +335,23 @@ final class LiveTVPresentation {
         return true
     }
 
+    /// Apple TV Guide page (Experimental 6): the full-screen player opened from the page's preview
+    /// can close back into that preview, which keeps the same stream. The page is the inline host.
+    var canReturnToPreview: Bool {
+        guard isInlineHostVisible, case .presented(_, .list) = phase else { return false }
+        return true
+    }
+
+    /// The full-screen player's Back on the Guide page: the cover closes and the stream plays on
+    /// in the preview. Nothing retunes.
+    @discardableResult
+    func returnToPreview() -> Bool {
+        guard canReturnToPreview, case .presented(let channel, _) = phase else { return false }
+        isInlineExpandedByRotation = false
+        phase = .inline(channel)
+        return true
+    }
+
     /// The inline player's close control: the stream ends.
     func closeInline() {
         guard isInline else { return }

@@ -409,24 +409,85 @@ enum KyroIPTVMusicCounts {
     }
 }
 
-/// Build 140: how `KyroIPTVAudioEngine` loads one IPTV address. Kept free of
-/// AetherEngine types so the host checks can verify it.
+/// How `KyroIPTVAudioEngine` loads one IPTV music address. Kept free of AetherEngine types so the
+/// host checks can verify it.
+///
+/// Experimental 6: IPTV music now uses Live TV's own pipeline (the one proven on Apple TV for the
+/// same providers), not the engine's audio-only path. On engine pin `c74ec2f2` the audio-only path
+/// sends AAC, MP2, AC-3 and E-AC-3 to AVPlayer whatever decode path is asked for
+/// (`AetherEngine.loadSession`, "audio dispatch"), and AVPlayer cannot read a raw MPEG-TS
+/// connection. That path also marks the transport as rolling at load
+/// (`hasTransportRolled = true`), so Radio reported "Playing" while nothing was heard: the
+/// SiriusXM, Music Choice and Stingray failures. The picture is decoded but never shown.
 struct KyroIPTVAudioLoadPlan: Equatable, Sendable {
     enum Route: String, Sendable { case transportStream = "ts", hls }
 
-    let route: Route
-    /// Always live: no seeking, and a dropped connection is reconnected
-    /// rather than treated as the end of the stream.
-    let isLive = true
-    /// Audio only: the video in a music channel is never decoded.
-    let audioOnly = true
-    /// FFmpeg's audio host for every route. It reads raw MPEG-TS (AVPlayer
-    /// can't), decodes AAC, MP2, AC-3 and E-AC-3 at the source's own rate, and
-    /// has no Now Playing session that would compete with Radio's.
-    let softwareDecode = true
+    /// Which pipeline an attempt uses. Both are Live TV's; neither is the audio-only path.
+    enum Pipeline: String, Sendable {
+        /// Live TV's default: native playback where the engine can, its own demuxer otherwise.
+        case liveTV
+        /// Live TV's Compatibility decoding (Player Settings), for a channel whose audio the
+        /// native path can't play.
+        case liveTVSoftware
+    }
 
-    init(url: URL) {
+    let route: Route
+    /// Always live: no seeking, and a dropped connection is reconnected rather than treated as
+    /// the end of the stream.
+    let isLive = true
+    /// Never the engine's audio-only path; see the type comment.
+    let audioOnly = false
+    /// The picture is never shown, so the TV never switches display mode for it.
+    let suppressDisplayCriteria = true
+    let pipeline: Pipeline
+
+    init(url: URL, pipeline: Pipeline = .liveTV) {
         route = url.pathExtension.lowercased() == "m3u8" ? .hls : .transportStream
+        self.pipeline = pipeline
+    }
+
+    /// The one alternate pipeline tried after the first fails, never a second connection.
+    var fallback: KyroIPTVAudioLoadPlan? {
+        pipeline == .liveTV ? KyroIPTVAudioLoadPlan(route: route, pipeline: .liveTVSoftware) : nil
+    }
+
+    private init(route: Route, pipeline: Pipeline) {
+        self.route = route
+        self.pipeline = pipeline
+    }
+}
+
+/// Experimental 6: "Playing" means the playback clock advanced. The engine's phase can say playing before
+/// any media is consumed, so Radio reports it only after the clock moves. A moving clock shows the
+/// engine is consuming the stream; it does not prove audible output, which needs listening on a device.
+struct KyroIPTVAudioMotionCheck: Equatable, Sendable {
+    /// Clock advance that counts as the stream being consumed.
+    static let requiredAdvance: Double = 0.75
+    /// How long after the engine says playing the clock may stay still before the attempt fails.
+    static let deadline: Double = 10
+
+    enum Verdict: Equatable, Sendable { case waiting, clockAdvancing, stalled }
+
+    private(set) var firstClock: Double?
+    private(set) var startedAt: Double?
+
+    mutating func begin(clock: Double?, at time: Double) {
+        firstClock = clock
+        startedAt = time
+    }
+
+    /// `clock` is the engine's playback position (nil while it has none); `time` is a monotonic
+    /// timestamp in seconds.
+    mutating func sample(clock: Double?, at time: Double) -> Verdict {
+        guard let startedAt else { return .waiting }
+        if let clock, clock.isFinite {
+            if let first = firstClock, first.isFinite {
+                if clock - first >= Self.requiredAdvance { return .clockAdvancing }
+            } else {
+                firstClock = clock
+            }
+        }
+        return time - startedAt >= Self.deadline ? .stalled : .waiting
     }
 }
 

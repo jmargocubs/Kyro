@@ -43,7 +43,9 @@ struct TVRadioView: View {
 
     private static let shelfLimit = 20
 
-    private var entryTarget: String { player.hasSession ? "hero.open" : "control.search" }
+    /// Where focus lands when the page is entered from the top menu. Only a programmatic write
+    /// uses it; no focus section names a target outside itself (see `TVRadioFocusPlan`).
+    private var entryTarget: String { TVRadioFocusPlan.pageEntry(hasSession: player.hasSession) }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -100,7 +102,11 @@ struct TVRadioView: View {
             control("Manage", "slider.horizontal.3", id: "control.manage") { router.navigate(to: .kyroTV(.radioManage)) }
         }
         .padding(.vertical, 8)
-        .defaultFocus($focus, entryTarget, priority: .userInitiated)
+        // Experimental 6: this row's default is its own first control. It used to name
+        // "hero.open" while a station played; that target lives in the Now Playing section above,
+        // so every Down into this row was sent straight back up and focus never left Now Playing,
+        // Pause and Stop.
+        .defaultFocus($focus, TVRadioFocusPlan.controlsEntry, priority: .userInitiated)
         .focusSection()
     }
 
@@ -280,6 +286,7 @@ struct TVRadioNowPlayingHero: View {
         }
         .padding(28)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .defaultFocus(focus, TVRadioFocusPlan.heroEntry)
         .focusSection()
     }
 }

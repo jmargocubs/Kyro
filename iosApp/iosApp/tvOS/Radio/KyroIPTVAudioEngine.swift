@@ -5,22 +5,25 @@ import Foundation
 import MediaPlayer
 import OSLog
 
-/// Plays IPTV music channels for Radio with AetherEngine, audio only. Adapted from the iPhone's
-/// Build 140 engine (kyro/ios a0bca123):
+/// Plays IPTV music channels for Radio through Live TV's own engine pipeline.
 ///
-/// - Prefer audio-only. On this engine pin the native audio host can reopen a raw IPTV transport
-///   stream unsuccessfully. A sequential compatibility attempt uses Live TV's demux path instead.
+/// Experimental 6 (SiriusXM, Music Choice and Stingray failed on Apple TV):
+/// - The Build 140 audio-only load sent the channel's AAC/MP2/AC-3 audio to AVPlayer, which cannot
+///   read a raw MPEG-TS connection, and that path reported playing at load without any audio. Music
+///   channels now load exactly as Live TV loads them (`KyroIPTVAudioLoadPlan`), including the
+///   viewer's Live TV buffering and decoding choices. The picture is decoded but never shown.
+/// - "Playing" needs the engine's clock to move (`KyroIPTVAudioMotionCheck`). A load that says
+///   playing while nothing advances is a failure: one Compatibility-decoding retry, then the
+///   radio machine's own retry policy.
 /// - Apple TV only: addresses go through `LiveTVTransportRouter`, the same direct-then-relay rule
-///   Live TV uses, because App Transport Security refuses plain HTTP inside the engine.
-/// - No Volume Leveling: the tvOS engine pin (`c74ec2f2`) has no `AudioShaping`.
-/// - No song recognition or Music Choice screen text: not offered on Apple TV.
+///   Live TV uses.
 ///
 /// It is a transport only. `KyroRadioPlayer` keeps the station, the playback machine, Now Playing
-/// and playback exclusivity, so there is still one Radio session.
+/// and playback exclusivity, so there is still one Radio session and one provider connection.
 @MainActor
 final class KyroIPTVAudioEngine {
     enum Event: Equatable {
-        /// Audio is moving.
+        /// The playback clock advanced (stream consumed; not proof of audible output).
         case playing
         /// Loading, rebuffering or reconnecting inside the engine.
         case waiting
@@ -42,7 +45,9 @@ final class KyroIPTVAudioEngine {
     private let router = LiveTVTransportRouter()
     private var loaded: (url: URL, channelID: String)?
     private var startedPlaying = false
-    private var compatibility = false
+    private var plan: KyroIPTVAudioLoadPlan?
+    private var motion = KyroIPTVAudioMotionCheck()
+    private var motionTask: Task<Void, Never>?
     private var attempt = 0
     private var nowPlayingInfo: [String: Any] = [:]
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.cubbiestream.kyro", category: "KyroRadio")
@@ -69,29 +74,31 @@ final class KyroIPTVAudioEngine {
         self.generation = generation
         loaded = (url, channelID)
         startedPlaying = false
-        compatibility = false
+        plan = KyroIPTVAudioLoadPlan(url: url)
         router.tuneBegan()
         start(generation: generation)
     }
 
     private func start(generation: Int) {
-        guard let loaded else { return }
+        guard let loaded, let plan else { return }
         attempt &+= 1
         let token = attempt
+        cancelMotionCheck()
         let engine: AetherEngine
         do { engine = try requireEngine() } catch {
             logger.error("iptv audio engine unavailable")
             onEvent?(.failed, generation)
             return
         }
-        let plan = KyroIPTVAudioLoadPlan(url: loaded.url)
         let route: LiveTVStreamRoute = plan.route == .hls ? .hls : .transportStream
-        var options = compatibility
-            ? LoadOptions(isLive: true, liveJoinProfile: .fastZap, nativeRemoteHLS: route == .hls)
-            : LoadOptions(isLive: plan.isLive, audioOnly: plan.audioOnly, autoplay: true,
-                          preferredDecodePath: plan.softwareDecode ? .software : .automatic)
-        options.suppressDisplayCriteria = true
-        logger.info("iptv audio load route=\(plan.route.rawValue, privacy: .public) generation=\(generation)")
+        // Live TV's own options (`AetherLiveTVEngine.load`), with the viewer's Live TV buffering and
+        // decoding choices. Never `audioOnly`: see `KyroIPTVAudioLoadPlan`.
+        var options = LoadOptions(isLive: true, liveJoinProfile: .fastZap, nativeRemoteHLS: route == .hls)
+        TVLivePlaybackOptions.load().apply(to: &options)
+        if plan.pipeline == .liveTVSoftware { options.preferredDecodePath = .software }
+        options.suppressDisplayCriteria = plan.suppressDisplayCriteria
+        logger.info("iptv audio load route=\(plan.route.rawValue, privacy: .public) pipeline=\(plan.pipeline.rawValue, privacy: .public) generation=\(generation)")
+        KyroLifecycleJournal.record("radio", "iptv_load", "route=\(plan.route.rawValue) pipeline=\(plan.pipeline.rawValue)")
         let router = router
         loadTask = Task { [weak self] in
             let address = await router.address(for: loaded.url, route: route, channelID: loaded.channelID)
@@ -113,6 +120,7 @@ final class KyroIPTVAudioEngine {
 
     private func handleFailure(generation: Int, token: Int) {
         guard self.generation == generation, attempt == token, let engine else { return }
+        cancelMotionCheck()
         let kind = engine.errorInfo?.kind.rawValue
         let code = engine.errorInfo?.underlyingCode
         let failure = LiveTVPlaybackFailure.classifyEngine(kind: kind, code: code)
@@ -129,21 +137,77 @@ final class KyroIPTVAudioEngine {
         }
     }
 
-    /// One alternate pipeline, never a second live connection. The radio machine still owns the
-    /// station, retry policy and overall tune deadline.
+    /// One alternate pipeline (Compatibility decoding), never a second live connection. The radio
+    /// machine still owns the station, retry policy and overall tune deadline.
     func retryCompatibility(generation: Int) -> Bool {
-        guard self.generation == generation, !startedPlaying, !compatibility, loaded != nil else { return false }
-        compatibility = true
-        KyroLifecycleJournal.record("radio", "iptv_compatibility_fallback", "")
+        guard self.generation == generation, !startedPlaying, loaded != nil,
+              let fallback = plan?.fallback else { return false }
+        plan = fallback
+        KyroLifecycleJournal.record("radio", "iptv_compatibility_fallback", "pipeline=\(fallback.pipeline.rawValue)")
         reload(generation: generation)
         return true
     }
 
     private func reload(generation: Int) {
         loadTask?.cancel()
+        cancelMotionCheck()
         engine?.stop(finalTeardown: true)
         start(generation: generation)
     }
+
+    // MARK: Audio motion
+
+    /// The engine says playing; Radio says so only once the clock has moved.
+    private func beginMotionCheck(generation: Int) {
+        guard motionTask == nil, let engine else { return }
+        let token = attempt
+        motion.begin(clock: Self.clock(engine), at: Self.uptime)
+        motionTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self, self.generation == generation, self.attempt == token,
+                      let engine = self.engine else { return }
+                switch self.motion.sample(clock: Self.clock(engine), at: Self.uptime) {
+                case .waiting:
+                    continue
+                case .clockAdvancing:
+                    self.motionTask = nil
+                    self.confirmPlaying(generation: generation)
+                    return
+                case .stalled:
+                    self.motionTask = nil
+                    KyroLifecycleJournal.record("radio", "iptv_no_audio_motion",
+                                                "pipeline=\(self.plan?.pipeline.rawValue ?? "none")")
+                    self.handleFailure(generation: generation, token: token)
+                    return
+                }
+            }
+        }
+    }
+
+    private func cancelMotionCheck() {
+        motionTask?.cancel()
+        motionTask = nil
+    }
+
+    private func confirmPlaying(generation: Int) {
+        guard self.generation == generation, let loaded else { return }
+        if !startedPlaying {
+            startedPlaying = true
+            router.playbackStarted(channelID: loaded.channelID)
+            KyroLifecycleJournal.record("radio", "iptv_clock_advancing", "pipeline=\(plan?.pipeline.rawValue ?? "none")")
+        }
+        onEvent?(.playing, generation)
+    }
+
+    private static func clock(_ engine: AetherEngine) -> Double? {
+        switch engine.playbackPhase {
+        case .idle, .loading, .error: nil
+        default: engine.currentTime
+        }
+    }
+
+    private static var uptime: Double { ProcessInfo.processInfo.systemUptime }
 
     /// Ends the session. Radio decides whether the shared audio session may be released.
     func stop(releaseAudioSession: Bool) {
@@ -152,8 +216,10 @@ final class KyroIPTVAudioEngine {
         generation = -1
         attempt &+= 1
         loaded = nil
+        plan = nil
         loadTask?.cancel()
         loadTask = nil
+        cancelMotionCheck()
         guard let engine else { return }
         engine.deactivatesAudioSessionOnStop = releaseAudioSession
             && (claim.map { AetherAudioSessionOwnership.canReleaseSharedSession(excluding: $0) } ?? false)
@@ -180,10 +246,6 @@ final class KyroIPTVAudioEngine {
         case .error, .ended: .failed
         case .idle, .paused: .inactive
         }
-        if event == .playing, !startedPlaying, let loaded {
-            startedPlaying = true
-            router.playbackStarted(channelID: loaded.channelID)
-        }
         // AVPlayer may fail after load() returns. Read the completed engine transition off the
         // publisher stack, and use the same generation-gated fallback as a thrown load error.
         if event == .failed {
@@ -192,6 +254,16 @@ final class KyroIPTVAudioEngine {
             Task { [weak self] in self?.handleFailure(generation: generation, token: token) }
             return
         }
+        if event == .playing {
+            if startedPlaying {
+                onEvent?(.playing, generation)
+            } else {
+                // Not yet: Radio keeps saying Connecting until the clock moves.
+                beginMotionCheck(generation: generation)
+            }
+            return
+        }
+        if !startedPlaying, event == .inactive { return }
         onEvent?(event, generation)
     }
 }

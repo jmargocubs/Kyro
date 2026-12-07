@@ -107,7 +107,7 @@ enum TVLivePlayerLayer: Equatable {
 
 enum TVLivePlayerAction: String, CaseIterable, Identifiable {
     case retry, pause, resume, skipBack, skipForward, returnToLive, startOver, earlier
-    case guide, channelBrowser, alternateFeeds, favorite, unfavorite, options
+    case guide, channelBrowser, alternateFeeds, previousChannel, mute, unmute, favorite, unfavorite, options
     var id: String { rawValue }
 
     static let skipBackSeconds: TimeInterval = 10
@@ -126,6 +126,9 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         case .guide: "Guide"
         case .channelBrowser: "Channels"
         case .alternateFeeds: "Alternate Feeds"
+        case .previousChannel: "Previous Channel"
+        case .mute: "Mute"
+        case .unmute: "Unmute"
         case .favorite: "Add to Favorites"
         case .unfavorite: "Remove Favorite"
         case .options: "Player Settings"
@@ -145,6 +148,9 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
         case .guide: "rectangle.grid.1x2"
         case .channelBrowser: "list.bullet.rectangle"
         case .alternateFeeds: "arrow.triangle.branch"
+        case .previousChannel: "arrow.uturn.backward"
+        case .mute: "speaker.wave.2.fill"
+        case .unmute: "speaker.slash.fill"
         case .favorite: "star"
         case .unfavorite: "star.fill"
         case .options: "slider.horizontal.3"
@@ -155,15 +161,19 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
     var isTransport: Bool {
         switch self {
         case .retry, .pause, .resume, .skipBack, .skipForward, .returnToLive, .startOver: true
-        case .earlier, .guide, .channelBrowser, .alternateFeeds, .favorite, .unfavorite, .options: false
+        case .earlier, .guide, .channelBrowser, .alternateFeeds, .previousChannel, .mute, .unmute,
+             .favorite, .unfavorite, .options: false
         }
     }
 
     /// Only actions that work right now. `isReplay` is whether the archive, not the live stream, is
     /// on screen; `canStartOver` and `hasCatchUp` come from the channel's own provider.
+    /// `hasPrevious` is a distinct channel that last reached playing; `isMuted` picks Mute or Unmute,
+    /// which is offered only while there is sound to silence (or the viewer has already muted).
     static func available(state: LiveTVPlaybackState, canRetry: Bool, isFavorite: Bool, hasPicture: Bool,
                           isReplay: Bool = false, canStartOver: Bool = false,
-                          hasCatchUp: Bool = false, hasFeedBrowser: Bool = false) -> [TVLivePlayerAction] {
+                          hasCatchUp: Bool = false, hasFeedBrowser: Bool = false,
+                          hasPrevious: Bool = false, isMuted: Bool = false) -> [TVLivePlayerAction] {
         var actions: [TVLivePlayerAction] = []
         if state == .failed, canRetry { actions.append(.retry) }
         switch LiveTVTransportControl(state: state) {
@@ -183,6 +193,8 @@ enum TVLivePlayerAction: String, CaseIterable, Identifiable {
             actions.append(.channelBrowser)
             if !isReplay { actions.append(.alternateFeeds) }
         }
+        if hasPrevious { actions.append(.previousChannel) }
+        if isMuted { actions.append(.unmute) } else if hasPicture { actions.append(.mute) }
         if !isReplay { actions.append(isFavorite ? .unfavorite : .favorite) }
         // Decoding and stream details are most useful when a channel fails.
         actions.append(.options)

@@ -27,6 +27,11 @@ struct KyroTVRadioSocialHostChecks {
         foregroundIntent()
         radioProviderRefusal()
         sportsFallback()
+        experimental6Radio()
+        experimental6Guide()
+        experimental6Streams()
+        experimental6WatchLiveChain()
+        experimental6Letterboxd()
         print("\(passed) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
     }
@@ -313,6 +318,210 @@ struct KyroTVRadioSocialHostChecks {
         check(TVLetterboxdText.stars(5) == "★★★★★", "five stars")
         check(TVLetterboxdText.stars(0.5) == "½", "half a star")
         check(TVLetterboxdText.address(URL(string: "https://www.letterboxd.com/m/film/x/")!) == "letterboxd.com/m/film/x/", "address written out")
+    }
+
+    // MARK: Experimental 6
+
+    static func experimental6Radio() {
+        let ts = KyroIPTVAudioLoadPlan(url: URL(string: "https://example.test/live/1/2/3.ts")!)
+        let hls = KyroIPTVAudioLoadPlan(url: URL(string: "https://example.test/live/1/2/3.m3u8")!)
+        check(!ts.audioOnly && !hls.audioOnly, "IPTV music never takes the AVPlayer audio-only path")
+        check(ts.route == .transportStream && hls.route == .hls, "route follows the address")
+        check(ts.isLive && ts.suppressDisplayCriteria, "loads as live, without switching the TV's display mode")
+        check(ts.pipeline == .liveTV && ts.fallback?.pipeline == .liveTVSoftware, "one Compatibility fallback")
+        check(ts.fallback?.fallback == nil, "never a second fallback")
+        check(ts.fallback?.route == .transportStream, "the fallback keeps the route")
+
+        var motion = KyroIPTVAudioMotionCheck()
+        check(motion.sample(clock: 5, at: 1) == .waiting, "no verdict before the check begins")
+        motion.begin(clock: nil, at: 0)
+        check(motion.sample(clock: nil, at: 2) == .waiting, "no clock yet is still waiting")
+        check(motion.sample(clock: 3, at: 3) == .waiting, "the first clock is adopted, not counted as motion")
+        check(motion.sample(clock: 3.5, at: 4) == .waiting, "under the required advance")
+        check(motion.sample(clock: 3.8, at: 4.5) == .clockAdvancing, "a clock that advances counts as playing (not proof of audible audio)")
+        var frozen = KyroIPTVAudioMotionCheck()
+        frozen.begin(clock: 12, at: 100)
+        check(frozen.sample(clock: 12, at: 105) == .waiting, "a frozen clock waits until the deadline")
+        check(frozen.sample(clock: 12, at: 110) == .stalled, "a frozen clock at the deadline is a failure, not Playing")
+
+        check(TVRadioFocusPlan.pageEntry(hasSession: true) == TVRadioFocusPlan.heroEntry, "with a session, entry is Now Playing")
+        check(TVRadioFocusPlan.pageEntry(hasSession: false) == TVRadioFocusPlan.controlsEntry, "without one, entry is the controls")
+        check(TVRadioFocusPlan.defaultStaysInside(section: "control", target: TVRadioFocusPlan.controlsEntry),
+              "the controls row's default is inside the controls row")
+        check(TVRadioFocusPlan.defaultStaysInside(section: "hero", target: TVRadioFocusPlan.heroEntry),
+              "the hero's default is inside the hero")
+        check(!TVRadioFocusPlan.defaultStaysInside(section: "control", target: TVRadioFocusPlan.heroEntry),
+              "the Experimental 5 trap (controls defaulting to the hero) is detectable")
+    }
+
+    static func experimental6Guide() {
+        typealias Order = TVLiveCategoryDefaultOrder
+        let provider = ["SE | Sport", "UK | News", "Replay | USA Network", "USA | Sports", "EN | 4K UHD",
+                        "US: Locals", "FR | Cinéma", "🇺🇸 Kids", "🇬🇧 Drama", "US Open Tennis", "Music"]
+        let arranged = Order.arranged(provider, pinned: ["Music"])
+        check(arranged.first == "Music", "pinned categories lead")
+        check(Array(arranged.dropFirst().prefix(3)) == ["USA | Sports", "US: Locals", "🇺🇸 Kids"],
+              "USA next, in provider order")
+        check(Array(arranged.dropFirst(4).prefix(3)) == ["UK | News", "EN | 4K UHD", "🇬🇧 Drama"],
+              "English next, in provider order")
+        check(arranged.suffix(4) == ["SE | Sport", "Replay | USA Network", "FR | Cinéma", "US Open Tennis"],
+              "everything else keeps provider order; a word elsewhere in the name never counts")
+        check(Set(arranged) == Set(provider) && arranged.count == provider.count, "no category is hidden or duplicated")
+        check(LiveTVCategoryRegion.classify("Replay | USA Network") == .other, "a later USA is not a region code")
+        check(LiveTVCategoryRegion.classify("US Open Tennis") == .other, "US Open is not a code")
+        check(LiveTVCategoryRegion.classify("[US] Sports") == .usa, "bracketed codes count")
+        check(Order.providerOrder(of: ["b", "a", "b", "c"]) == ["b", "a", "c"], "first appearance order, once each")
+
+        check(TVLiveChannelHistory.previous(current: "a", recent: ["a", "b", "c"]) == "b", "previous skips the playing channel")
+        check(TVLiveChannelHistory.previous(current: "b", recent: ["b", "a"]) == "a", "pressing again toggles back")
+        check(TVLiveChannelHistory.previous(current: "a", recent: ["a"]) == nil, "no previous without a second channel")
+        check(TVLiveChannelHistory.label(previousName: "ESPN") == "Last · ESPN", "focus label names the channel")
+
+        var mute = TVLiveMuteState()
+        check(mute.toggle(currentVolume: 0.6) == 0 && mute.isMuted, "mute silences without stopping")
+        check(mute.volumeForNewSession == 0, "a reload stays muted")
+        check(mute.toggle(currentVolume: 0) == 0.6 && !mute.isMuted, "unmute restores the earlier level")
+
+        var state = TVLiveGuideHomeState()
+        state.focusedSidebar(.category("USA | Sports"))
+        check(state.filter == .category("USA | Sports") && !state.isInGuide, "browsing the sidebar changes the list only")
+        state.choose(.category("USA | Sports"))
+        state.focusedRow("ch2")
+        check(state.restoredRow(in: ["ch1", "ch2"]) == "ch2", "the guide restores its row")
+        check(state.restoredRow(in: ["ch1"]) == "ch1", "a removed row falls back to the first")
+        check(state.back() && state.sidebarFocus == .category("USA | Sports"), "Back returns to the sidebar entry")
+        check(!state.back(), "Back from the sidebar leaves the page")
+        state.focusedSidebar(.all)
+        check(state.restoredRow(in: ["x", "y"]) == "x", "row memory is per list")
+        check(TVLiveGuideHomeState.resumeChannel(recent: ["gone", "b", "c"], available: ["b", "c"]) == "b",
+              "resume the last channel that played and still exists")
+        check(TVLiveGuideHomeState.resumeChannel(recent: [], available: ["b"]) == nil, "no history starts nothing")
+
+        // Program cells: the focused program and its row come back after Back or full screen.
+        var cells = TVLiveGuideHomeState()
+        cells.choose(.all)
+        cells.focusedProgram("p-past", on: "ch3")
+        check(cells.isInGuide && cells.restoredProgramID == "p-past" && cells.restoredRow(in: ["ch1", "ch3"]) == "ch3",
+              "a focused program cell is remembered with its channel")
+        check(cells.back() && cells.sidebarFocus == .all, "Back from a program cell returns to the category")
+        check(cells.restoredProgramID == "p-past", "the program survives Back for re-entry")
+        cells.focusedSidebar(.favorites)
+        check(cells.restoredProgramID == nil, "program memory is per list")
+        cells.focusedSidebar(.all)
+        check(cells.restoredProgramID == "p-past", "returning to the list restores its program")
+        cells.focusedRow("ch1")
+        check(cells.restoredProgramID == nil && cells.restoredRow(in: ["ch1", "ch3"]) == "ch1",
+              "a row-level target (no listings) clears the stale program")
+
+        check(TVAlternateFeedLimit.storageKey == TVSmartStreamSelection.expandedAlternatesKey,
+              "Settings keeps the Player Settings key, so the stored value is preserved")
+        check(TVAlternateFeedLimit.limit(expanded: false) == 5 && TVAlternateFeedLimit.limit(expanded: true) == 10,
+              "five by default, ten when expanded")
+        let defaults = UserDefaults(suiteName: "kyro.host.\(UUID().uuidString)")!
+        defaults.set(true, forKey: TVSmartStreamSelection.expandedAlternatesKey)
+        check(TVAlternateFeedLimit.limit(in: defaults) == 10, "an existing expanded choice carries over")
+
+        var facts = TVLiveStreamFacts()
+        check(facts.chips.isEmpty && facts.rows.isEmpty, "nothing measured, nothing shown")
+        facts.height = 1080; facts.width = 1920; facts.audioCodec = "eac3"; facts.audioChannels = 6; facts.engine = "Apple TV"
+        check(facts.chips == ["Apple TV", "1080p", "Dolby Digital Plus", "5.1"], "chips show only measured facts")
+    }
+
+    static func experimental6Streams() {
+        typealias Selection = TVSmartStreamSelection
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let feed = Selection.Feed(id: "p:a", url: URL(string: "https://example.test/a")!, streamID: 1,
+                                  name: "ESPN 4K", favorite: false)
+        let cold = Selection.summary(for: feed, samples: [], now: now)
+        check(cold.state == .notMeasured && Selection.scoreText(cold) == "Not measured", "cold start is honest")
+        check(Selection.qualityText(cold.quality) == "Advertised 4K", "an advertised quality is labeled advertised")
+        let one = Selection.summary(for: feed, samples: [.init(date: now, started: true, secondsToStart: 2, stable: true, height: 1080)], now: now)
+        check(Selection.scoreText(one) == "Learning", "one play is learning, not a score")
+        check(Selection.qualityText(one.quality) == "Measured 1080p", "a measured height wins over the name")
+        let good = Selection.Sample(date: now, started: true, secondsToStart: 2, stable: true, height: 1080)
+        let scored = Selection.summary(for: feed, samples: [good, good, good], now: now)
+        if case .scored(let score, _) = scored.state {
+            check(score > 50 && score <= 100, "repeated clean plays score well")
+        } else {
+            check(false, "enough plays produce a score")
+        }
+        let failed = Selection.summary(for: feed, samples: [.init(date: now, started: false), .init(date: now, started: false)], now: now)
+        if case .scored(let low, _) = failed.state, case .scored(let high, _) = scored.state {
+            check(low < high, "failures score lower")
+        } else {
+            check(false, "failures are scored once measured")
+        }
+        check(Selection.listingIsShared(byStationsNamed: ["FOX 5 New York", "FOX 11 Los Angeles"]),
+              "a listing shared by different affiliates is not proof of the event")
+        check(!Selection.listingIsShared(byStationsNamed: ["ESPN HD", "ESPN FHD", "US: ESPN"]),
+              "variants of one station are the same station")
+    }
+
+    static func experimental6Letterboxd() {
+        check(TVLetterboxdNotice.saved("Saved").kind == .saved, "saving is its own state")
+        check(TVLetterboxdNotice.feed(nil, isRefreshing: false).kind == .pending, "saved but not yet loaded says so")
+        check(TVLetterboxdNotice.feed(.loaded, isRefreshing: false).kind == .loaded, "loaded is distinct from saved")
+        check(TVLetterboxdNotice.feed(.unavailable, isRefreshing: false).message.contains("not found"),
+              "an unknown username is named as such")
+        check(TVLetterboxdNotice.feed(.temporaryError, isRefreshing: false).symbol == "wifi.exclamationmark",
+              "a network failure is not reported as a bad username")
+        check(TVLetterboxdNotice.feed(.loaded, isRefreshing: true).kind == .pending, "a refresh in flight shows as checking")
+    }
+
+    /// The production Watch Live composition, end to end on the host: the same eligibility and
+    /// queue functions `LiveTVService.playSportsEvent` calls, then the real Sports coordinator.
+    @MainActor
+    static func experimental6WatchLiveChain() {
+        typealias Selection = TVSmartStreamSelection
+        struct Candidate { let id: String; let name: String; let isGuide: Bool; let listing: [String]? }
+        let provider = UUID()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let strict = [
+            Candidate(id: "fox-ny", name: "FOX 5 New York", isGuide: true, listing: ["FOX 5 New York", "FOX 11 Los Angeles"]),
+            Candidate(id: "espn-hd", name: "ESPN HD", isGuide: true, listing: ["ESPN HD", "ESPN FHD", "US: ESPN"]),
+            Candidate(id: "espn-fhd", name: "ESPN FHD", isGuide: true, listing: ["ESPN HD", "ESPN FHD", "US: ESPN"]),
+            Candidate(id: "event", name: "NFL 01: Bills vs Jets 8:20 PM", isGuide: false, listing: nil),
+            Candidate(id: "unmapped", name: "CBS 2", isGuide: true, listing: nil),
+        ]
+        let picked = Selection.eligibleMatches(strict, isGuide: \.isGuide, channelName: \.name, stationsOnListing: \.listing)
+        check(picked.eligible.map(\.id) == ["espn-hd", "espn-fhd", "event"],
+              "national variants and dedicated event feeds stay; shared affiliates and unmapped listings go")
+        check(picked.sharedRejected == 1, "the shared affiliate listing is counted for the journal")
+
+        func feed(_ candidate: Candidate) -> Selection.Feed {
+            .init(id: "\(provider.uuidString):\(candidate.id)", url: URL(string: "https://example.test/\(candidate.id)")!,
+                  streamID: nil, name: candidate.name, favorite: false)
+        }
+        let fail = Selection.Sample(date: now, started: false)
+        let good = Selection.Sample(date: now, started: true, secondsToStart: 2, stable: true, height: 1080)
+        let history = ["\(provider.uuidString):espn-hd": [fail, fail], "\(provider.uuidString):event": [good, good]]
+        let queue = Selection.watchLiveQueue(picked.eligible, feed: feed, provider: provider, history: history,
+                                             now: now, limit: KyroSportsStreamMatcher.maximumAutoPlayCandidates)
+        check(queue.map(\.id) == ["event", "espn-fhd", "espn-hd"], "measured reliability orders the queue")
+        let cold = Selection.watchLiveQueue(picked.eligible, feed: feed, provider: provider, history: [:],
+                                            now: now, limit: 3)
+        // No history: nothing is scored. Only the advertised resolution breaks ties (FHD before HD),
+        // and an unlabeled feed stays in the queue.
+        check(cold.map(\.id) == ["espn-fhd", "espn-hd", "event"], "cold start: advertised quality as tie-break only; got \(cold.map(\.id))")
+
+        let scheduler = HostSportsScheduler()
+        let driver = HostSportsDriver()
+        let coordinator = KyroSportsPlaybackCoordinator(scheduler: scheduler)
+        coordinator.driver = driver
+        let game = KyroSportsGame(id: "chain")
+        let matches = queue.map { KyroSportsStreamMatch(channel: .init(id: $0.id, name: $0.name)) }
+        let result = KyroSportsStreamMatchResult(matches: matches, autoPlayCandidates: matches)
+        coordinator.start(result, for: game, token: coordinator.beginSearching(game), allowsAutomaticPlayback: true)
+        check(driver.starts == ["event"], "the coordinator starts the highest-ranked eligible feed, alone")
+        scheduler.now += KyroSportsPlaybackCoordinator.attemptTimeoutSeconds
+        scheduler.pending[0]()
+        check(driver.starts == ["event", "espn-fhd"], "then the next one, sequentially")
+        coordinator.cancel()
+
+        let summary = Selection.summary(for: feed(strict[1]), samples: [good, good, fail], now: now)
+        check(Selection.statsText(summary) == "3 plays · starts in 2 s · 1 failed", "cards show measured statistics")
+        check(Selection.statsText(Selection.summary(for: feed(strict[1]), samples: [], now: now)) == nil,
+              "no statistics before a play")
     }
 }
 #endif

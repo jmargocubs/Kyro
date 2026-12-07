@@ -3,8 +3,10 @@ import AetherEngine
 import AVFoundation
 import SwiftUI
 
-/// Player settings over the picture: sound, subtitles, picture, playback and stream details, each in
-/// its own section. Every choice maps to something the player does.
+/// Player settings over the picture (Experimental 6): a compact panel in the style the viewer chose
+/// from Infuse. Plain text choices under small headings, a checkmark on the one in use, and most of
+/// the picture still visible. Every choice maps to something the player does; the stream section
+/// shows only what the engine measured.
 struct TVLivePlayerSettings: View {
     let channelName: String
     @ObservedObject var engine: AetherEngine
@@ -20,38 +22,32 @@ struct TVLivePlayerSettings: View {
     @State private var nativeSubtitles: AVMediaSelectionGroup?
     @State private var nativeItem: AVPlayerItem?
     @State private var mediaSelectionRevision = 0
-    @AppStorage(TVSmartStreamSelection.expandedAlternatesKey) private var showTenAlternates = false
+
+    static let panelWidth: CGFloat = 620
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .trailing) {
-                Color.black.opacity(0.25)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 30) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Player Settings").font(.system(size: 38, weight: .bold))
-                            Text(channelName).font(.siloBody).foregroundStyle(KyroTheme.textSecondary).lineLimit(1)
-                        }
-                        Button("Done") { dismiss() }
-                            .buttonStyle(TVKyroRowStyle(minHeight: 64))
-                        audio
-                        subtitles
-                        if LiveTVPlayerControlCapabilities.canChangeAspect(route: route) { picture }
-                        playback
-                        section("Alternate Feeds", symbol: "arrow.triangle.branch") {
-                            row("Show up to 5", isSelected: !showTenAlternates) { showTenAlternates = false }
-                            row("Show up to 10", isSelected: showTenAlternates) { showTenAlternates = true }
-                        }
-                        information
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 34) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Player Settings").font(.system(size: 30, weight: .bold))
+                        Text(channelName).font(.system(size: 22)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
                     }
-                    .padding(.leading, 36)
-                    .padding(.trailing, max(36, TVScreenLayout.overscan.trailing))
-                    .padding(.vertical, 58)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    audio
+                    subtitles
+                    if LiveTVPlayerControlCapabilities.canChangeAspect(route: route) { picture }
+                    playback
+                    information
                 }
-                .frame(width: geometry.size.width * 0.35)
-                .background(Color(red: 0.09, green: 0.07, blue: 0.09))
+                .padding(.horizontal, 40)
+                .padding(.vertical, 54)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(width: Self.panelWidth)
+            .background(Color(white: 0.06).opacity(0.86), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .padding(.vertical, 50)
+            .padding(.trailing, TVScreenLayout.overscan.trailing)
         }
         .ignoresSafeArea()
         .foregroundStyle(.white)
@@ -76,20 +72,12 @@ struct TVLivePlayerSettings: View {
         route == .remoteHLS ? engine.currentAVPlayerItem : nil
     }
 
-    private var route: LiveTVStatsSample.Route {
-        switch engine.videoRoute {
-        case .none: .none
-        case .remoteBypass: .remoteHLS
-        case .loopback: .loopbackHLS
-        case .software: .software
-        case .audio: .audioOnly
-        }
-    }
+    private var route: LiveTVStatsSample.Route { TVLiveStreamFacts.route(of: engine) }
 
     // MARK: Sections
 
     private var audio: some View {
-        section("Audio", symbol: "speaker.wave.2.fill") {
+        section("Audio") {
             if route == .remoteHLS {
                 if let nativeAudio, nativeAudio.options.count > 1 {
                     nativeTracks(nativeAudio, label: "Audio")
@@ -110,7 +98,7 @@ struct TVLivePlayerSettings: View {
     }
 
     private var subtitles: some View {
-        section("Subtitles and CC", symbol: "captions.bubble.fill") {
+        section("Subtitles") {
             if route == .remoteHLS, let nativeSubtitles, !nativeSubtitles.options.isEmpty {
                 nativeTracks(nativeSubtitles, label: "Subtitles")
             } else if LiveTVPlayerControlCapabilities.canSelectSubtitles(route: route, trackCount: engine.subtitleTracks.count) {
@@ -152,9 +140,9 @@ struct TVLivePlayerSettings: View {
     }
 
     private var picture: some View {
-        section("Picture", symbol: "aspectratio.fill") {
+        section("Picture") {
             ForEach(TVLivePlaybackOptions.Scaling.allCases) { scaling in
-                row(scaling.title, detail: scaling.detail, isSelected: options.scaling == scaling) {
+                row(scaling.title, isSelected: options.scaling == scaling) {
                     options.scaling = scaling
                     options.save()
                     engine.videoGravity = scaling.gravity
@@ -164,20 +152,23 @@ struct TVLivePlayerSettings: View {
     }
 
     private var playback: some View {
-        section("Playback", symbol: "gauge.with.dots.needle.50percent") {
-            ForEach(TVLivePlaybackOptions.Buffering.allCases) { buffering in
-                row(buffering.title, detail: buffering.detail, isSelected: options.buffering == buffering) {
-                    reload { $0.buffering = buffering }
+        VStack(alignment: .leading, spacing: 34) {
+            section("Buffering") {
+                ForEach(TVLivePlaybackOptions.Buffering.allCases) { buffering in
+                    row(buffering == .fast ? "Fast" : "Steady", isSelected: options.buffering == buffering) {
+                        reload { $0.buffering = buffering }
+                    }
                 }
             }
-            Text("Decoding").font(.system(size: 27, weight: .semibold)).padding(.top, 18)
-            ForEach(TVLivePlaybackOptions.Decoder.allCases) { decoder in
-                row(decoder.title, detail: decoder.detail, isSelected: options.decoder == decoder) {
-                    reload { $0.decoder = decoder }
+            section("Decoding") {
+                ForEach(TVLivePlaybackOptions.Decoder.allCases) { decoder in
+                    row(decoder.title, isSelected: options.decoder == decoder) {
+                        reload { $0.decoder = decoder }
+                    }
                 }
+                note(isReplay ? "Buffering and decoding apply to the next program you open."
+                     : "Buffering and decoding restart the channel.")
             }
-            note(isReplay ? "Playback changes apply to the next program or channel you open."
-                 : "Changing these restarts the channel.")
         }
     }
 
@@ -190,86 +181,120 @@ struct TVLivePlayerSettings: View {
     }
 
     private var information: some View {
-        section("Stream Information", symbol: "waveform.path.ecg") {
-            VStack(alignment: .leading, spacing: 16) {
-                ForEach(facts, id: \.0) { fact in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(fact.0).foregroundStyle(KyroTheme.textSecondary)
-                        Spacer(minLength: 30)
-                        Text(fact.1).multilineTextAlignment(.trailing).monospacedDigit()
+        section("Stream") {
+            let rows = facts
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(rows, id: \.0) { fact in
+                    HStack(alignment: .firstTextBaseline, spacing: 20) {
+                        Text(fact.0).foregroundStyle(.white.opacity(0.55))
+                        Spacer(minLength: 16)
+                        Text(fact.1).multilineTextAlignment(.trailing).monospacedDigit().lineLimit(2)
                     }
                 }
-                if facts.isEmpty { Text("Nothing is playing.").foregroundStyle(KyroTheme.textSecondary) }
+                if rows.isEmpty { Text("Nothing measured yet.").foregroundStyle(.white.opacity(0.55)) }
             }
-            .font(.system(size: 26))
-            .padding(28)
-            .background(Color.siloSurfaceVariant, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .tvReadableRowFocus(cornerRadius: 18)
+            .font(.system(size: 23))
+            .padding(.vertical, 12)
+            .padding(.horizontal, 16)
+            .tvReadableRowFocus(cornerRadius: 14)
         }
     }
 
     /// Measured values only; anything the player has not reported is left out.
     private var facts: [(String, String)] {
-        var facts: [(String, String)] = []
-        if engine.sourceVideoWidth > 0 {
-            let rate = engine.sourceVideoFrameRate.map { String(format: "%.4g fps", $0) }
-            facts.append(("Picture", ["\(engine.sourceVideoWidth) × \(engine.sourceVideoHeight)",
-                                      engine.sourceVideoCodecName?.uppercased(), rate]
-                .compactMap(\.self).joined(separator: " · ")))
-        }
-        if let decoder = engine.activeAudioDecoder { facts.append(("Sound", decoder)) }
-        if let telemetry {
-            if let rate = telemetry.averageBitrateMbps ?? telemetry.instantBitrateMbps {
-                facts.append(("Bit rate", String(format: "%.1f Mbps", rate)))
-            }
-            if let buffer = telemetry.forwardBufferSeconds { facts.append(("Buffered", String(format: "%.1f seconds", buffer))) }
-            if let dropped = telemetry.droppedFrameCount { facts.append(("Dropped frames", "\(dropped)")) }
-            facts.append(("Stream restarts", "\(telemetry.producerRestartCount)"))
-        }
-        if let failureDetail { facts.append(("Last error", failureDetail)) }
-        return facts
+        var rows = TVLiveStreamFacts(engine: engine, route: route, telemetry: telemetry).rows
+        if let failureDetail { rows.append(("Last error", failureDetail)) }
+        return rows
     }
 
     // MARK: Pieces
 
-    private func section(_ title: String, symbol: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(KyroTheme.accentInk) }
-                .font(.siloHeadline)
-                .padding(.bottom, 6)
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title.uppercased())
+                .font(.system(size: 19, weight: .semibold))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.5))
+                .padding(.leading, 16)
+                .padding(.bottom, 4)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 25)).foregroundStyle(KyroTheme.textSecondary)
+        Text(text).font(.system(size: 20)).foregroundStyle(.white.opacity(0.5)).padding(.leading, 16).padding(.top, 4)
     }
 
-    private func row(_ title: String, detail: String? = nil, isSelected: Bool,
-                     action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            TVLiveChoiceRow(title: title, detail: detail, isSelected: isSelected)
+            HStack(spacing: 16) {
+                Text(title).font(.system(size: 26, weight: isSelected ? .semibold : .regular)).lineLimit(1)
+                Spacer(minLength: 0)
+                if isSelected { Image(systemName: "checkmark").font(.system(size: 22, weight: .bold)) }
+            }
         }
-        .buttonStyle(TVKyroRowStyle())
+        .buttonStyle(TVLiveSettingsRowStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-private struct TVLiveChoiceRow: View {
-    let title: String
-    let detail: String?
-    let isSelected: Bool
+/// A plain text choice: no surface at rest, a soft white pill with dark text under focus.
+struct TVLiveSettingsRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { StyledBody(configuration: configuration) }
 
-    var body: some View {
-        HStack(spacing: 24) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 29, weight: .semibold)).lineLimit(2)
-                if let detail { Text(detail).font(.system(size: 24)).opacity(0.75).lineLimit(2) }
-            }
-            .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
-            if isSelected { Image(systemName: "checkmark").font(.system(size: 29, weight: .bold)) }
+    private struct StyledBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isFocused ? TVKyroFocus.focusedInk : .white)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                .background(isFocused ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .focusEffectDisabled()
+                .animation(.easeOut(duration: TVKyroFocus.duration), value: isFocused)
+        }
+    }
+}
+
+extension TVLiveStreamFacts {
+    /// What the engine has measured for the playing stream.
+    @MainActor static func route(of engine: AetherEngine) -> LiveTVStatsSample.Route {
+        switch engine.videoRoute {
+        case .none: .none
+        case .remoteBypass: .remoteHLS
+        case .loopback: .loopbackHLS
+        case .software: .software
+        case .audio: .audioOnly
+        }
+    }
+
+    @MainActor init(engine: AetherEngine, route: LiveTVStatsSample.Route, telemetry: LiveTelemetry?) {
+        self.init()
+        width = Int(engine.sourceVideoWidth)
+        height = Int(engine.sourceVideoHeight)
+        frameRate = engine.sourceVideoFrameRate
+        videoCodec = engine.sourceVideoCodecName
+        if let index = engine.activeAudioTrackIndex, let track = engine.audioTracks.first(where: { $0.id == index })
+            ?? engine.audioTracks.first {
+            audioCodec = track.codec
+            audioChannels = track.channels
+            isAtmos = track.isAtmos
+        }
+        self.engine = switch route {
+        case .none: nil
+        case .remoteHLS: "Apple TV"
+        case .loopbackHLS: "Apple TV · Kyro"
+        case .software: "Kyro Decoder"
+        case .audioOnly: "Audio Only"
+        }
+        if let telemetry {
+            bitrateMbps = telemetry.averageBitrateMbps ?? telemetry.instantBitrateMbps
+            bufferSeconds = telemetry.forwardBufferSeconds
+            restarts = telemetry.producerRestartCount
+            droppedFrames = telemetry.droppedFrameCount
         }
     }
 }

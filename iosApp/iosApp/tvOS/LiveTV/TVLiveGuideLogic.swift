@@ -1,0 +1,340 @@
+#if os(tvOS) || KYRO_TV_GUIDE_HOST_CHECKS
+import Foundation
+
+// Experimental 6: the rules behind the guide-first Live TV page, the player shortcuts and the
+// category order. Free of SwiftUI and the engine so the host checks run them on the Mac.
+
+// MARK: - Category order
+
+/// Which audience a provider category is labelled for, read only from the label's leading region
+/// code ("USA | Sports", "US: Locals", "[UK] Sport", "EN | 4K UHD", a flag). A word elsewhere in the
+/// name never counts: "Replay | USA Network" is not a USA category, and "US Open" is not a code.
+enum LiveTVCategoryRegion: Int, Comparable, Sendable {
+    case usa = 0
+    case english = 1
+    case other = 2
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    private static let usaCodes: Set<String> = ["US", "USA", "UNITED STATES", "U S", "U S A"]
+    private static let englishCodes: Set<String> = [
+        "UK", "GB", "UNITED KINGDOM", "EN", "ENG", "ENGLISH", "CA", "CAN", "CANADA",
+        "AU", "AUS", "AUSTRALIA", "NZ", "IE", "IRL", "IRELAND",
+    ]
+    private static let usaFlags: Set<String> = ["US"]
+    private static let englishFlags: Set<String> = ["GB", "CA", "AU", "NZ", "IE"]
+    private static let delimiters: [Character] = ["|", ":", "│", "┃", "»", "▎", "•"]
+
+    static func classify(_ category: String) -> Self {
+        let name = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let flag = leadingFlag(name) {
+            if usaFlags.contains(flag) { return .usa }
+            if englishFlags.contains(flag) { return .english }
+            return .other
+        }
+        guard let code = leadingCode(name) else { return .other }
+        if usaCodes.contains(code) { return .usa }
+        if englishCodes.contains(code) { return .english }
+        return .other
+    }
+
+    /// The region code before the first delimiter, upper-cased, or nil when the label does not
+    /// start with one. At most three short words, letters only.
+    static func leadingCode(_ name: String) -> String? {
+        var prefix: Substring
+        if let open = name.first, open == "[" || open == "(" {
+            let close: Character = open == "[" ? "]" : ")"
+            guard let end = name.firstIndex(of: close) else { return nil }
+            prefix = name[name.index(after: name.startIndex)..<end]
+        } else if let index = name.firstIndex(where: delimiters.contains) {
+            prefix = name[..<index]
+        } else if let dash = name.range(of: " - ") {
+            prefix = name[..<dash.lowerBound]
+        } else if let dash = name.firstIndex(of: "-"), name.distance(from: name.startIndex, to: dash) <= 3 {
+            // "US-ESPN": a dash right after a two- or three-letter code.
+            prefix = name[..<dash]
+        } else {
+            return nil
+        }
+        let words = prefix.split(whereSeparator: { $0 == " " || $0 == "." }).map { $0.uppercased() }
+        guard !words.isEmpty, words.count <= 3,
+              words.allSatisfy({ !$0.isEmpty && $0.count <= 9 && $0.allSatisfy(\.isLetter) }) else { return nil }
+        return words.joined(separator: " ")
+    }
+
+    /// ISO region of a leading flag emoji (two regional indicator symbols).
+    static func leadingFlag(_ name: String) -> String? {
+        let scalars = Array(name.unicodeScalars.prefix(2))
+        guard scalars.count == 2, scalars.allSatisfy({ (0x1F1E6...0x1F1FF).contains($0.value) }) else { return nil }
+        return String(scalars.compactMap { UnicodeScalar($0.value - 0x1F1E6 + 65).map(Character.init) })
+    }
+}
+
+/// Live TV's default category order: the viewer's pinned categories in their order, then USA,
+/// then other English-language categories, then everything else. Each group keeps the provider's
+/// own order. Nothing is hidden or dropped.
+enum TVLiveCategoryDefaultOrder {
+    static func arranged(_ providerOrder: [String], pinned: [String]) -> [String] {
+        let available = Set(providerOrder)
+        var seen = Set<String>()
+        let first = pinned.filter { available.contains($0) && seen.insert($0).inserted }
+        let rest = providerOrder.filter { seen.insert($0).inserted }
+        let regions = rest.map(LiveTVCategoryRegion.classify)
+        let grouped = zip(rest, regions).enumerated()
+            .sorted { lhs, rhs in
+                lhs.element.1 != rhs.element.1 ? lhs.element.1 < rhs.element.1 : lhs.offset < rhs.offset
+            }
+            .map(\.element.0)
+        return first + grouped
+    }
+
+    /// Categories in the order the provider listed them: first appearance in the channel list.
+    static func providerOrder(of categories: some Sequence<String>) -> [String] {
+        var seen = Set<String>()
+        return categories.filter { seen.insert($0).inserted }
+    }
+}
+
+// MARK: - Previous channel
+
+/// The player's Previous Channel. Built from successful plays only (Live TV records a channel when
+/// it reaches playing), so a channel that failed to start never becomes "previous".
+enum TVLiveChannelHistory {
+    /// The most recent distinct channel other than the one playing.
+    static func previous(current: String?, recent: [String]) -> String? {
+        recent.first { $0 != current }
+    }
+
+    /// The label under the focused button: "Last · ESPN".
+    static func label(previousName: String?) -> String {
+        previousName.map { "Last · \($0)" } ?? "No Previous Channel"
+    }
+}
+
+// MARK: - Mute
+
+/// Mute keeps the stream and the connection; only the engine's output volume changes.
+struct TVLiveMuteState: Equatable {
+    private(set) var isMuted = false
+    private(set) var restoreVolume: Float = 1
+
+    /// The volume the engine should use after the toggle.
+    mutating func toggle(currentVolume: Float) -> Float {
+        if isMuted {
+            isMuted = false
+            return restoreVolume > 0 ? restoreVolume : 1
+        }
+        restoreVolume = currentVolume > 0 ? currentVolume : 1
+        isMuted = true
+        return 0
+    }
+
+    /// A new engine session starts at the remembered level, muted or not.
+    var volumeForNewSession: Float { isMuted ? 0 : restoreVolume }
+}
+
+// MARK: - Guide-first page
+
+/// Which sidebar entry the guide shows.
+enum TVLiveGuideFilter: Hashable, Sendable {
+    case favorites
+    case all
+    case category(String)
+
+    var title: String {
+        switch self {
+        case .favorites: "Favorites"
+        case .all: "All Channels"
+        case .category(let name): name
+        }
+    }
+
+    var category: String? {
+        if case .category(let name) = self { return name }
+        return nil
+    }
+}
+
+/// The guide page's navigation: which list is chosen, where focus returns on Back, and which
+/// channel the preview starts with. Browsing never retunes; only choosing a channel does.
+struct TVLiveGuideHomeState: Equatable {
+    private(set) var filter: TVLiveGuideFilter = .all
+    /// The sidebar entry focus returns to on Back.
+    private(set) var sidebarFocus: TVLiveGuideFilter = .all
+    /// The guide row focus returns to after full screen, per filter.
+    private(set) var rowFocus: [TVLiveGuideFilter: String] = [:]
+    /// The programme focused in that row, per filter, so re-entry lands on the same cell.
+    private(set) var programFocus: [TVLiveGuideFilter: String] = [:]
+    private(set) var isInGuide = false
+
+    init(filter: TVLiveGuideFilter = .all) {
+        self.filter = filter
+        sidebarFocus = filter
+    }
+
+    /// The viewer chose a sidebar entry: its channels fill the guide and focus moves there.
+    mutating func choose(_ next: TVLiveGuideFilter) {
+        filter = next
+        sidebarFocus = next
+        isInGuide = true
+    }
+
+    mutating func focusedRow(_ channelID: String) {
+        rowFocus[filter] = channelID
+        programFocus[filter] = nil
+        isInGuide = true
+    }
+
+    /// A programme cell in the guide has focus.
+    mutating func focusedProgram(_ programID: String, on channelID: String) {
+        rowFocus[filter] = channelID
+        programFocus[filter] = programID
+        isInGuide = true
+    }
+
+    /// The programme to restore in the remembered row, when one was focused there.
+    var restoredProgramID: String? { programFocus[filter] }
+
+    /// Moving through the sidebar shows that entry's channels in the guide. It never retunes.
+    mutating func focusedSidebar(_ entry: TVLiveGuideFilter) {
+        filter = entry
+        sidebarFocus = entry
+        isInGuide = false
+    }
+
+    /// Back from the guide returns to the sidebar entry it came from. False when already there,
+    /// so Back leaves Live TV.
+    mutating func back() -> Bool {
+        guard isInGuide else { return false }
+        isInGuide = false
+        sidebarFocus = filter
+        return true
+    }
+
+    /// The row the guide restores in `rowIDs`, or its first.
+    func restoredRow(in rowIDs: [String]) -> String? {
+        if let id = rowFocus[filter], rowIDs.contains(id) { return id }
+        return rowIDs.first
+    }
+
+    /// The channel the preview resumes on entry: the last one that really played, when it is
+    /// still in the catalog. Never an arbitrary channel.
+    static func resumeChannel(recent: [String], available: Set<String>) -> String? {
+        recent.first(where: available.contains)
+    }
+}
+
+// MARK: - Alternate feeds setting
+
+/// How many alternate feeds the player offers: five, or ten when the viewer asked for more. Moved
+/// from Player Settings to the main Settings; the stored value is the same key, so nothing is
+/// migrated and nothing is lost.
+enum TVAlternateFeedLimit {
+    static let storageKey = "kyro.tv.smartStream.expandedAlternates"
+    static let standard = 5
+    static let expanded = 10
+
+    static func limit(expanded: Bool) -> Int { expanded ? Self.expanded : standard }
+
+    static func limit(in defaults: UserDefaults) -> Int {
+        limit(expanded: defaults.bool(forKey: storageKey))
+    }
+}
+
+// MARK: - Stream facts
+
+/// Technical facts about the playing stream, in words a viewer reads at a glance. Only values the
+/// engine measured: anything unknown is left out, never guessed.
+struct TVLiveStreamFacts: Equatable {
+    var width = 0
+    var height = 0
+    var frameRate: Double?
+    var videoCodec: String?
+    var audioCodec: String?
+    var audioChannels = 0
+    var isAtmos = false
+    var bitrateMbps: Double?
+    var engine: String?
+    var bufferSeconds: Double?
+    var restarts: Int?
+    var droppedFrames: Int?
+
+    static func resolution(height: Int) -> String? {
+        switch height {
+        case ..<1: nil
+        case 2000...: "4K"
+        case 1000...: "1080p"
+        case 700...: "720p"
+        default: "\(height)p"
+        }
+    }
+
+    static func videoCodecName(_ codec: String?) -> String? {
+        guard let codec = codec?.lowercased(), !codec.isEmpty else { return nil }
+        switch codec {
+        case "h264", "avc", "avc1": return "H.264"
+        case "hevc", "h265", "hvc1", "hev1": return "HEVC"
+        case "mpeg2video", "mpeg2": return "MPEG-2"
+        case "av1": return "AV1"
+        case "vp9": return "VP9"
+        default: return codec.uppercased()
+        }
+    }
+
+    static func audioCodecName(_ codec: String?, isAtmos: Bool = false) -> String? {
+        guard let codec = codec?.lowercased(), !codec.isEmpty else { return nil }
+        if isAtmos { return "Dolby Atmos" }
+        switch codec {
+        case "ac3": return "Dolby Digital"
+        case "eac3": return "Dolby Digital Plus"
+        case "aac", "aac_latm": return "AAC"
+        case "mp2": return "MP2"
+        case "mp3", "mp3float": return "MP3"
+        case "dts", "dca": return "DTS"
+        case "opus": return "Opus"
+        case "flac": return "FLAC"
+        default: return codec.uppercased()
+        }
+    }
+
+    static func channelLayout(_ channels: Int) -> String? {
+        switch channels {
+        case ..<1: nil
+        case 1: "Mono"
+        case 2: "Stereo"
+        case 6: "5.1"
+        case 8: "7.1"
+        default: "\(channels) ch"
+        }
+    }
+
+    static func frameRateText(_ rate: Double?) -> String? {
+        guard let rate, rate.isFinite, rate > 1 else { return nil }
+        return String(format: "%.4g fps", rate)
+    }
+
+    /// Short chips for the player's technical row, in reading order.
+    var chips: [String] {
+        [engine, Self.resolution(height: height), Self.audioCodecName(audioCodec, isAtmos: isAtmos),
+         Self.channelLayout(audioChannels), Self.videoCodecName(videoCodec), Self.frameRateText(frameRate)]
+            .compactMap { $0 }
+    }
+
+    /// Label and value pairs for Player Settings' Stream section.
+    var rows: [(String, String)] {
+        var rows: [(String, String)] = []
+        if width > 0, height > 0 { rows.append(("Resolution", "\(width) × \(height)")) }
+        if let rate = Self.frameRateText(frameRate) { rows.append(("Frame rate", rate)) }
+        if let codec = Self.videoCodecName(videoCodec) { rows.append(("Video", codec)) }
+        let audio = [Self.audioCodecName(audioCodec, isAtmos: isAtmos), Self.channelLayout(audioChannels)].compactMap { $0 }
+        if !audio.isEmpty { rows.append(("Audio", audio.joined(separator: " · "))) }
+        if let bitrateMbps, bitrateMbps > 0 { rows.append(("Bit rate", String(format: "%.1f Mbps", bitrateMbps))) }
+        if let engine { rows.append(("Engine", engine)) }
+        if let bufferSeconds { rows.append(("Buffer", String(format: "%.1f s", bufferSeconds))) }
+        if let restarts { rows.append(("Reconnects", "\(restarts)")) }
+        if let droppedFrames { rows.append(("Dropped frames", "\(droppedFrames)")) }
+        return rows
+    }
+}
+
+#endif

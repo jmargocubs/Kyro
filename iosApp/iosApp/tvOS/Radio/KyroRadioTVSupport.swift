@@ -144,4 +144,21 @@ enum KyroRadioSourceFormInput {
         return url
     }
 }
+
+/// Radio page focus targets, free of SwiftUI so the host checks cover them. Each focus section
+/// names a default inside itself; the page entry is a programmatic write only.
+enum TVRadioFocusPlan {
+    static let heroEntry = "hero.open"
+    static let controlsEntry = "control.search"
+
+    static func pageEntry(hasSession: Bool) -> String { hasSession ? heroEntry : controlsEntry }
+
+    /// The section a focus ID belongs to: everything before its first dot.
+    static func section(of id: String) -> String { String(id.prefix { $0 != "." }) }
+
+    /// A section's default must name one of its own controls, or the focus engine returns focus
+    /// to wherever that target lives.
+    static func defaultStaysInside(section: String, target: String) -> Bool { Self.section(of: target) == section }
+}
+
 #endif

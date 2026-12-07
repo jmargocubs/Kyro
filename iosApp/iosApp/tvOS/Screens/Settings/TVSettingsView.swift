@@ -747,6 +747,7 @@ enum TVSettingsDetailFocus: Hashable {
     case playbackDeinterlaceMode
     case playbackDeinterlaceFieldRate
     case playbackNextUpPrompt
+    case playbackLiveTVAlternateFeeds
     case playbackIntroSkipMode
     case playbackAutoPlayNext
     case playbackSkipCredits
