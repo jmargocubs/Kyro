@@ -20,6 +20,7 @@ struct KyroTVRadioSocialHostChecks {
         activityGrid()
         musicIndex()
         homeRadioOrder()
+        radioLoungeShelf()
         try letterboxdFeed()
         letterboxdText()
         await letterboxdFeedback()
@@ -327,6 +328,52 @@ struct KyroTVRadioSocialHostChecks {
         let order = TVHomeRadioOrder.stations(playing: b, favorites: [a, b], recents: [c, a], limit: 14)
         check(order.map(\.id) == ["b", "a", "c"], "playing, then favorites, then recents, each once")
         check(TVHomeRadioOrder.stations(playing: nil, favorites: [a, b, c], recents: [], limit: 2).count == 2, "the row limit holds")
+    }
+
+    static func radioLoungeShelf() {
+        typealias Shelf = TVRadioLoungeShelf
+        let provider = UUID()
+        func iptv(_ id: String, _ collection: KyroMusicCollection) -> KyroRadioStation {
+            var station = KyroRadioStation(id: id, name: collection.title, streamURL: nil)
+            station.iptv = .init(providerID: provider, providerName: "Fixture", channelID: id,
+                                 collection: collection, category: "", guideID: nil)
+            return station
+        }
+        let sirius = iptv("sxm", .siriusXM)
+        let music = iptv("mc", .musicChoice)
+        let stingray = iptv("stingray", .stingray)
+        let publicRadio = KyroRadioStation(id: "public", name: "Public Radio", streamURL: nil)
+        let initial = Shelf.stations(favorites: [sirius, publicRadio], recents: [publicRadio, music, stingray],
+                                     preserving: [])
+        check(initial.map(\.id) == ["sxm", "public", "mc", "stingray"],
+              "the lounge merges favorite and recent stations across all radio sources without duplicates")
+        let context = Shelf.context(for: music.id, in: initial)
+        check(context.neighbor(of: music.id, offset: -1)?.id == publicRadio.id &&
+              context.neighbor(of: music.id, offset: 1)?.id == stingray.id,
+              "a selection uses the visible cross-provider shelf as its tuning context")
+        check(context.neighbor(of: sirius.id, offset: -1) == nil &&
+              context.neighbor(of: stingray.id, offset: 1) == nil,
+              "shelf tuning does not wrap at the ends")
+
+        var fresh = music
+        fresh.favicon = URL(string: "https://example.test/current-logo.png")
+        let newcomer = KyroRadioStation(id: "new", name: "New Station", streamURL: nil)
+        let refreshed = Shelf.stations(favorites: [publicRadio, sirius], recents: [newcomer, stingray, fresh],
+                                       preserving: initial.map(\.id))
+        check(refreshed.map(\.id) == ["sxm", "public", "mc", "stingray", "new"],
+              "a listening event or favorite reorder does not move existing cards during a session")
+        check(refreshed.first(where: { $0.id == music.id })?.favicon == fresh.favicon,
+              "retaining card order does not freeze station data")
+        check(Shelf.stations(favorites: [], recents: [stingray], preserving: initial.map(\.id)) == [stingray],
+              "removed stations are not kept in the carousel and history works without favorites")
+        check(Shelf.stations(favorites: [publicRadio], recents: [], preserving: []) == [publicRadio] &&
+              Shelf.stations(favorites: [], recents: [], preserving: initial.map(\.id)).isEmpty,
+              "the shelf also supports favorites only and a completely empty library")
+        let large = (0..<600).map { KyroRadioStation(id: String($0), name: "Station \($0)", streamURL: nil) }
+        let deep = Shelf.context(for: "550", in: large)
+        check(deep.neighbor(of: "550", offset: -1)?.id == "549" &&
+              deep.neighbor(of: "550", offset: 1)?.id == "551",
+              "a selection beyond the context capacity still includes its nearby stations")
     }
 
     // MARK: Letterboxd

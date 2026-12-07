@@ -161,4 +161,32 @@ enum TVRadioFocusPlan {
     static func defaultStaysInside(section: String, target: String) -> Bool { Self.section(of: target) == section }
 }
 
+enum TVRadioLoungeShelf {
+    static let title = "Favorites & Recently Played"
+
+    /// Start with favorites followed by recents. Keep existing cards in place while the
+    /// lounge is open: starting a station updates history and must not move a focused card.
+    /// Use the latest station data, rather than snapshotting stream or logo addresses.
+    static func stations(favorites: [KyroRadioStation], recents: [KyroRadioStation],
+                         preserving order: [String]) -> [KyroRadioStation] {
+        var byID: [String: KyroRadioStation] = [:]
+        var incoming: [String] = []
+        for station in favorites + recents where byID[station.id] == nil {
+            incoming.append(station.id)
+            byID[station.id] = station
+        }
+        return (order + incoming).compactMap { byID.removeValue(forKey: $0) }
+    }
+
+    /// Even a selection deep in a very large shelf needs its nearby Previous/Next stations.
+    static func context(for id: String, in stations: [KyroRadioStation]) -> KyroRadioStationContext {
+        let limit = KyroRadioStationContext.maxStations
+        guard stations.count > limit, let index = stations.firstIndex(where: { $0.id == id }) else {
+            return KyroRadioStationContext(title: title, stations: stations)
+        }
+        let start = max(0, min(index - limit / 2, stations.count - limit))
+        return KyroRadioStationContext(title: title, stations: Array(stations[start..<(start + limit)]))
+    }
+}
+
 #endif

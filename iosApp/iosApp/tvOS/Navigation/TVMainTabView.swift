@@ -258,7 +258,11 @@ struct TVMainTabView: View {
                 detailReturnFocusRequest += 1
             }
         }) {
-            TVRadioNowPlayingView()
+            if AppEdition.current == .marqueeTV {
+                TVRadioLounge()
+            } else {
+                TVRadioNowPlayingView()
+            }
         }
         // A movie or episode starting stops Radio (Marquee Experimental 4 exclusivity).
         .onChange(of: router.presentedPlayer?.id) { _, id in

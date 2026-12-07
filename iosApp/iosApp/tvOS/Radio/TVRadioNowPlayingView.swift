@@ -23,11 +23,8 @@ struct TVRadioNowPlayingView: View {
 
     var body: some View {
         ZStack {
-            background.ignoresSafeArea()
+            background
             if let station = player.station {
-                if AppEdition.current == .marqueeTV {
-                    marqueeLayout(station)
-                } else {
                 VStack(alignment: .leading, spacing: 44) {
                     Spacer(minLength: 0)
                     HStack(alignment: .center, spacing: 72) {
@@ -47,8 +44,6 @@ struct TVRadioNowPlayingView: View {
                 // Inside the safe area on every side, so the artwork is never clipped.
                 .padding(.horizontal, TVScreenLayout.pageHorizontalInset + 40)
                 .padding(.vertical, TVScreenLayout.overscan.top)
-                .ignoresSafeArea()
-                }
             } else {
                 VStack(spacing: 30) {
                     TVRadioStatus(symbol: "radio", title: "Nothing is playing")
@@ -58,6 +53,7 @@ struct TVRadioNowPlayingView: View {
                 }
             }
         }
+        .ignoresSafeArea()
         .defaultFocus($focus, player.station == nil ? "close" : "play")
         .onExitCommand { dismiss() }
         .onPlayPauseCommand { player.togglePlayPause() }
@@ -68,89 +64,6 @@ struct TVRadioNowPlayingView: View {
         } message: {
             Text("Radio pauses when the timer ends.")
         }
-    }
-
-    /// Artwork and buttons share a fixed left column; optional history occupies its own slot
-    /// instead of centering (and moving) the main player when the first song arrives.
-    private func marqueeLayout(_ station: KyroRadioStation) -> some View {
-        GeometryReader { geometry in
-            let inset: CGFloat = 36
-            let railHeight: CGFloat = 154
-            let left = min(560, max(1, (geometry.size.width - 2 * inset) * 0.42))
-            let side = min(left, max(1, geometry.size.height - railHeight - 158))
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .top, spacing: 64) {
-                    VStack(spacing: 22) {
-                        TVRadioArtwork(station: station, size: side, cornerRadius: 24,
-                                       override: player.trackArtwork, artworkScale: 0.94)
-                            .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
-                        controls(station)
-                    }
-                    .frame(width: left)
-
-                    marqueeDetails(station)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(.top, 20)
-                }
-                .frame(height: side + 110, alignment: .top)
-
-                stationSongs(station)
-                    .frame(height: railHeight, alignment: .topLeading)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.horizontal, inset)
-            .padding(.top, 28)
-        }
-    }
-
-    private func marqueeDetails(_ station: KyroRadioStation) -> some View {
-        let track = KyroRadioStationPresentation.track(player.track, station: station)
-        let programme = player.currentProgramme
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 14) {
-                TVRadioBrandPlate(brand: .of(station), cornerRadius: 8).frame(width: 48, height: 48)
-                Text(KyroRadioStationPresentation.source(station))
-                    .font(.system(size: 26, weight: .bold)).lineLimit(1)
-                if let position = navigator.positionText {
-                    Text("· " + position).font(.system(size: 22)).opacity(0.65).lineLimit(1)
-                }
-            }
-            Text(KyroRadioStationPresentation.title(station))
-                .font(.system(size: 32, weight: .semibold)).lineLimit(1)
-            VStack(alignment: .leading, spacing: 6) {
-                if let track {
-                    Text(track.title).font(.system(size: 50, weight: .bold))
-                        .lineLimit(2).minimumScaleFactor(0.75)
-                    if let artist = track.artist, !artist.isEmpty {
-                        Text(artist).font(.system(size: 29)).lineLimit(1)
-                    }
-                    if let album = track.album, !album.isEmpty {
-                        Text(album).font(.system(size: 25)).opacity(0.75).lineLimit(1)
-                    }
-                    Text(track.source.title).font(.system(size: 19)).opacity(0.55)
-                } else if let programme {
-                    Text(programme.title).font(.system(size: 44, weight: .bold)).lineLimit(2)
-                    Text("Until \(programme.endsAt.formatted(date: .omitted, time: .shortened))")
-                        .font(.system(size: 25)).opacity(0.75)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .frame(height: 216, alignment: .topLeading)
-            .padding(.top, 20)
-            Label(KyroRadioTVText.status(player.state, note: player.transportNote), systemImage: statusSymbol)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(player.isPlaying ? KyroTheme.accentInk : Color.white.opacity(0.65))
-                .lineLimit(2)
-            if let deadline = sleep.deadline {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Label("Sleep in " + KyroRadioSleepTimer.remaining(until: deadline, now: context.date),
-                          systemImage: "moon.zzz")
-                        .font(.system(size: 21)).opacity(0.65)
-                }
-            }
-        }
-        .foregroundStyle(.white)
     }
 
     // MARK: Background
