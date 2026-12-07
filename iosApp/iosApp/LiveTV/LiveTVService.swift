@@ -92,6 +92,9 @@ final class LiveTVService {
     private let defaults: UserDefaults
     #if os(tvOS)
     @ObservationIgnored private lazy var smartStreamHistory = TVSmartStreamHistory(defaults: defaults)
+    /// Experimental 8: bumped on every stored play observation, so open stream cards (Alternate
+    /// Feeds, Sports streams) re-read their summaries when a real measurement arrives.
+    private(set) var smartStreamRevision = 0
     #endif
     private let secretStore: LiveTVSecretStore
     @ObservationIgnored private let session: URLSession
@@ -130,8 +133,10 @@ final class LiveTVService {
             self?.recordPlayingReady(channelID: channelID, generation: generation)
         }
         #if os(tvOS)
-        session.controller.recordSmartStreamSample = { [weak self] id, sample in
-            self?.smartStreamHistory.record(sample, for: id)
+        session.controller.recordSmartStreamSample = { [weak self] id, sample, previous in
+            guard let self else { return }
+            self.smartStreamHistory.record(sample, for: id, replacing: previous)
+            self.smartStreamRevision &+= 1
         }
         #endif
         return session

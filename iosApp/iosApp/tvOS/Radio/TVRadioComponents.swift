@@ -130,7 +130,15 @@ struct TVRadioStationCard: View {
         let isCurrent = player.station?.id == station.id && player.hasSession
         VStack(alignment: .leading, spacing: 14) {
             Button {
-                if isCurrent { player.isShowingNowPlaying = true } else { KyroRadioStationNavigator.shared.play(station, in: context) }
+                if AppEdition.current == .marqueeTV {
+                    // Experimental 8: tune once and open the Lounge at once; the current station
+                    // opens without restarting. Back closes it and focus returns to this card.
+                    player.choose(station, in: context)
+                } else if isCurrent {
+                    player.isShowingNowPlaying = true
+                } else {
+                    KyroRadioStationNavigator.shared.play(station, in: context)
+                }
             } label: {
                 TVRadioArtwork(station: station)
                     .overlay(alignment: .topLeading) {

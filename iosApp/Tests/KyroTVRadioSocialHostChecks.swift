@@ -34,6 +34,10 @@ struct KyroTVRadioSocialHostChecks {
         experimental6Streams()
         experimental6WatchLiveChain()
         experimental6Letterboxd()
+        experimental8Measurement()
+        experimental8Scoring()
+        experimental8Radio()
+        experimental8SidebarFocus()
         print("\(passed) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
     }
@@ -540,10 +544,11 @@ struct KyroTVRadioSocialHostChecks {
         let feed = Selection.Feed(id: "p:a", url: URL(string: "https://example.test/a")!, streamID: 1,
                                   name: "ESPN 4K", favorite: false)
         let cold = Selection.summary(for: feed, samples: [], now: now)
-        check(cold.state == .notMeasured && Selection.scoreText(cold) == "Not measured", "cold start is honest")
+        // Experimental 8: an advertised resolution with no play is an explicit estimate, never a number.
+        check(cold.state == .estimated && Selection.scoreText(cold) == "Estimated", "cold start is honest")
         check(Selection.qualityText(cold.quality) == "Advertised 4K", "an advertised quality is labeled advertised")
         let one = Selection.summary(for: feed, samples: [.init(date: now, started: true, secondsToStart: 2, stable: true, height: 1080)], now: now)
-        check(Selection.scoreText(one) == "Learning", "one play is learning, not a score")
+        check(Selection.scoreText(one).hasPrefix("Preliminary "), "one real play gives a labelled preliminary score")
         check(Selection.qualityText(one.quality) == "Measured 1080p", "a measured height wins over the name")
         let good = Selection.Sample(date: now, started: true, secondsToStart: 2, stable: true, height: 1080)
         let scored = Selection.summary(for: feed, samples: [good, good, good], now: now)
@@ -629,6 +634,212 @@ struct KyroTVRadioSocialHostChecks {
         check(Selection.statsText(summary) == "3 plays · starts in 2 s · 1 failed", "cards show measured statistics")
         check(Selection.statsText(Selection.summary(for: feed(strict[1]), samples: [], now: now)) == nil,
               "no statistics before a play")
+    }
+
+    // MARK: Experimental 8
+
+    @MainActor static func experimental8Measurement() {
+        typealias Observation = TVSmartStreamObservation
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let hd = Observation.Measurement(height: 720, frameRate: 59.94)
+
+        // The playing feed is measured while it plays (IMG_9167: 720p, 59.94 fps, yet "Not measured").
+        var play = Observation(channelID: "p:nhl", requestedAt: 100)
+        let first = play.firstPicture(at: 102.5, measurement: nil, day: day)
+        check(first?.replacing == nil && first?.sample.started == true && first?.sample.secondsToStart == 2.5
+              && first?.sample.height == nil && first?.sample.stable == nil,
+              "first picture stores a provisional start with its startup time; unknown height stays unknown")
+        check(play.firstPicture(at: 103, measurement: hd, day: day) == nil, "a second picture event adds nothing")
+        check(play.refine(.init(height: 0, frameRate: 30), day: day) == nil, "zero dimensions are not a measurement")
+        let refined = play.refine(hd, day: day)
+        check(refined?.replacing == first?.sample && refined?.sample.height == 720 && refined?.sample.frameRate == 59.94,
+              "a later engine measurement refines the same sample")
+        check(play.refine(hd, day: day) == nil, "an unchanged measurement writes nothing")
+        check(play.checkpoint(at: 120, day: day) == nil, "no stability verdict before 30 seconds")
+        play.bufferAt = 131
+        check(play.checkpoint(at: 133, day: day) == nil, "no verdict during a stall")
+        play.bufferAt = nil
+        let verdict = play.checkpoint(at: 133, day: day)
+        check(verdict?.sample.stable == true && verdict?.replacing == refined?.sample, "a clean 30 s earns a stable verdict")
+        let background = play.finish(at: 200, failure: false, includeStability: false, measurement: nil, day: day)
+        check(background?.sample.stable == true && background?.sample.height == 720 && background?.replacing == verdict?.sample,
+              "leaving for the background keeps the earned verdict and measurement")
+
+        var zap = Observation(channelID: "p:a", requestedAt: 0)
+        check(zap.finish(at: 4, failure: false, includeStability: true, measurement: nil, day: day) == nil,
+              "zapping before the first picture is not a failure")
+        var refused = Observation(channelID: "p:a", requestedAt: 0)
+        let failed = refused.finish(at: 15, failure: true, includeStability: true, measurement: nil, day: day)
+        check(failed?.sample.started == false && failed?.sample.stable == nil && failed?.sample.height == nil,
+              "a failed start is recorded as a failure with no invented metrics")
+        var stalled = Observation(channelID: "p:a", requestedAt: 0)
+        _ = stalled.firstPicture(at: 3, measurement: hd, day: day)
+        stalled.bufferAt = 10
+        check(stalled.finish(at: 14, failure: false, includeStability: true, measurement: nil, day: day)?.sample.stable == false,
+              "a long stall makes the play unstable")
+
+        // Persistence: one play is one observation, and it survives a relaunch.
+        let suite = "kyro.hostchecks.smartStream.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let feed = TVSmartStreamSelection.Feed(id: "p:nhl", url: URL(string: "https://example.test/nhl")!,
+                                               streamID: 1, name: "NHL Network HD", favorite: false)
+        let other = TVSmartStreamSelection.Feed(id: "q:nhl", url: URL(string: "https://example.test/q")!,
+                                                streamID: 1, name: "NHL Network HD", favorite: false)
+        let history = TVSmartStreamHistory(defaults: defaults)
+        var writes = Observation(channelID: feed.id, requestedAt: 0)
+        for write in [writes.firstPicture(at: 2, measurement: nil, day: day), writes.refine(hd, day: day),
+                      writes.finish(at: 40, failure: false, includeStability: true, measurement: nil, day: day)]
+            .compactMap({ $0 }) {
+            history.record(write.sample, for: feed.id, replacing: write.replacing)
+        }
+        let relaunched = TVSmartStreamHistory(defaults: defaults).observations(for: [feed, other])
+        check(relaunched[feed.id]?.count == 1 && relaunched[feed.id]?.first?.height == 720
+              && relaunched[feed.id]?.first?.stable == true, "one play persists as one complete observation across launches")
+        check(relaunched[other.id] == nil, "another provider's channel never shares the observation")
+        let stranger = TVSmartStreamSelection.Sample(date: day, started: false)
+        history.record(.init(date: day, started: true, secondsToStart: 1), for: feed.id, replacing: stranger)
+        check(TVSmartStreamHistory(defaults: defaults).observations(for: [feed])[feed.id]?.count == 2,
+              "a write never replaces a sample it did not write")
+        let old = TVSmartStreamSelection.Sample(date: day, started: true, secondsToStart: 1, stable: true, height: 1080)
+        let legacy = try? JSONDecoder().decode(TVSmartStreamSelection.Sample.self,
+                                               from: JSONEncoder().encode(old).replacingFrameRate())
+        check(legacy?.frameRate == nil && legacy?.height == 1080, "Experimental 7 samples still decode")
+    }
+
+    static func experimental8Scoring() {
+        typealias Selection = TVSmartStreamSelection
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let provider = UUID()
+        func feed(_ name: String, _ id: String, favorite: Bool = false) -> Selection.Feed {
+            .init(id: "\(provider.uuidString):\(id)", url: URL(string: "https://example.test/\(id)")!,
+                  streamID: nil, name: name, favorite: favorite)
+        }
+        let plain = feed("NHL Network HD", "nhl")
+        let cold = Selection.summary(for: plain, samples: [], now: now)
+        check(cold.state == .notMeasured && cold.factors.isEmpty && Selection.statsText(cold) == nil
+              && Selection.qualityText(cold.quality) == nil, "no evidence: nothing scored, nothing invented")
+        let estimate = Selection.summary(for: feed("ESPN FHD", "espn"), samples: [], now: now)
+        check(estimate.state == .estimated && Selection.qualityText(estimate.quality) == "Advertised 1080p"
+              && Selection.basisText(estimate) == nil, "an advertised resolution is an estimate with no number")
+
+        let firstPlay = Selection.Sample(date: now, started: true, secondsToStart: 2, height: 720, frameRate: 59.94)
+        let preliminary = Selection.summary(for: plain, samples: [firstPlay], now: now)
+        guard case .scored(let first, .preliminary) = preliminary.state else {
+            return check(false, "the first legitimate playback gives a preliminary score")
+        }
+        check(preliminary.factors == [.reliability, .quality, .startup], "stability is unknown, not assumed")
+        check(Selection.basisText(preliminary) == "3 of 4 factors measured", "the card says what the score rests on")
+        check(Selection.qualityText(preliminary.quality, frameRate: preliminary.frameRate) == "Measured 720p · 59.94 fps",
+              "measured resolution and frame rate are shown as measured")
+        check(Selection.cardLine(preliminary).hasPrefix("Preliminary \(first) · Measured 720p"), "Sports rows read the same line")
+        let noStartup = Selection.summary(for: plain, samples: [.init(date: now, started: true)], now: now)
+        check(noStartup.factors == [.reliability], "missing metrics are left out, not zero")
+
+        let failure = Selection.summary(for: plain, samples: [.init(date: now, started: false)], now: now)
+        if case .scored(let low, .preliminary) = failure.state {
+            check(low < first && failure.failures == 1, "a failure is a measured, lower, preliminary score")
+        } else { check(false, "a failure to start is evidence") }
+
+        let clean = Selection.Sample(date: now, started: true, secondsToStart: 2, stable: true, height: 1080)
+        let verified = Selection.summary(for: plain, samples: Array(repeating: clean, count: 4), now: now)
+        if case .scored(let score, .verified) = verified.state {
+            check(score > 60 && verified.factors.count == 4 && Selection.basisText(verified) == nil,
+                  "four fresh, measured, stable plays are verified")
+        } else { check(false, "enough evidence verifies") }
+        let unverifiedStability = Selection.summary(
+            for: plain, samples: Array(repeating: Selection.Sample(date: now, started: true, secondsToStart: 2, height: 1080), count: 5), now: now)
+        if case .scored(_, .preliminary) = unverifiedStability.state {} else {
+            check(false, "plays without stability verdicts stay preliminary")
+        }
+        let stale = now.addingTimeInterval(-20 * 86_400)
+        let staleSummary = Selection.summary(
+            for: plain, samples: Array(repeating: Selection.Sample(date: stale, started: true, secondsToStart: 2, stable: true, height: 1080),
+                                       count: 6), now: now)
+        if case .scored(_, .preliminary) = staleSummary.state {
+            check(staleSummary.lastPlayedDaysAgo == 20, "stale evidence is not verified")
+        } else { check(false, "stale evidence is not verified") }
+        let expired = Selection.summary(for: plain, samples: [.init(date: now.addingTimeInterval(-40 * 86_400), started: false)], now: now)
+        check(expired.state == .notMeasured, "observations older than 30 days no longer count")
+        check(Selection.qualityValue(720, frameRate: 59.94) > Selection.qualityValue(720, frameRate: nil)
+              && Selection.qualityValue(720, frameRate: 59.94) < Selection.qualityValue(1080, frameRate: nil),
+              "60 fps helps a little, never past the next resolution; unknown adds nothing")
+
+        // Sports' Watch Live queue and Alternate Feeds read one engine and one history.
+        let a = feed("NHL Network HD", "a"), b = feed("US: NHL Network", "b"), c = feed("US: MSGSN", "c")
+        let history = [a.id: [Selection.Sample(date: now, started: false)], b.id: [clean, clean], c.id: [firstPlay]]
+        let alternates = Selection.rank([a, b, c], provider: provider, history: history, now: now).map(\.id)
+        let sports = Selection.watchLiveQueue([a, b, c], feed: { $0 }, provider: provider, history: history, now: now, limit: 3).map(\.id)
+        check(alternates == sports && alternates.first == b.id && alternates.last == a.id,
+              "Sports and Alternate Feeds rank identically from shared measurements; got \(alternates)")
+        let duplicate = Selection.Feed(id: "\(provider.uuidString):dup", url: b.url, streamID: nil, name: "copy", favorite: true)
+        check(Selection.rank([b, duplicate], provider: provider, history: [:], now: now).count == 1,
+              "one address is offered once: no duplicate connections")
+    }
+
+    static func experimental8Radio() {
+        typealias Choice = KyroRadioSelection
+        check(Choice.decide(selected: "sxm", sessionStationID: "mc", hasSession: true, pendingStationID: nil) == .tuneAndOpen,
+              "another station tunes and opens the Lounge in one action")
+        check(Choice.decide(selected: "sxm", sessionStationID: nil, hasSession: false, pendingStationID: nil) == .tuneAndOpen,
+              "the first station tunes and opens")
+        check(Choice.decide(selected: "sxm", sessionStationID: "sxm", hasSession: true, pendingStationID: nil) == .openPlayer
+              && !Choice.openPlayer.startsTune, "the current station opens without restarting")
+        check(Choice.decide(selected: "sxm", sessionStationID: "mc", hasSession: true, pendingStationID: "sxm") == .openPending
+              && !Choice.openPending.startsTune, "choosing it again while it tunes starts no second look-up or connection")
+        check(Choice.decide(selected: "mc", sessionStationID: "mc", hasSession: true, pendingStationID: "sxm") == .tuneAndOpen,
+              "a newer choice supersedes a look-up in progress")
+        check(KyroRadioTuningText.resolving == "Tuning…" && KyroRadioTVText.status(.connecting) != "Playing",
+              "tuning is never described as playing")
+    }
+
+    static func experimental8SidebarFocus() {
+        typealias Sidebar = TVLiveGuideSidebarFocus
+        let entries = Sidebar.entries(categories: ["USA | NFL", "USA | NHL", "UK | Sports"])
+        let nhl = TVLiveGuideFilter.category("USA | NHL")
+        check(entries.first == .favorites && entries[1] == .all && entries.count == 5, "sidebar order")
+        check(Sidebar.route(.down, gridHasFocus: true, isInGuide: true, current: nhl, entries: entries) == .guide,
+              "inside the guide, Down moves channels as before")
+        check(Sidebar.route(.down, gridHasFocus: false, isInGuide: false, current: nhl, entries: entries) == .guide,
+              "nothing is redirected when the sidebar really has focus")
+        check(Sidebar.route(.down, gridHasFocus: true, isInGuide: false, current: nhl, entries: entries)
+              == .focusSidebar(.category("UK | Sports")), "after Back, Down moves to the next category, not a channel")
+        check(Sidebar.route(.up, gridHasFocus: true, isInGuide: false, current: nhl, entries: entries)
+              == .focusSidebar(.category("USA | NFL")), "after Back, Up moves to the previous category")
+        check(Sidebar.route(.left, gridHasFocus: true, isInGuide: false, current: nhl, entries: entries) == .focusSidebar(nhl),
+              "Left lands on the category the guide came from")
+        check(Sidebar.route(.right, gridHasFocus: true, isInGuide: false, current: nhl, entries: entries) == .enterGuide
+              && Sidebar.route(.select, gridHasFocus: true, isInGuide: false, current: nhl, entries: entries) == .enterGuide,
+              "Right or Select re-enters the guide")
+        check(Sidebar.neighbor(of: .favorites, offset: -1, in: entries) == .favorites
+              && Sidebar.neighbor(of: .category("UK | Sports"), offset: 1, in: entries) == .category("UK | Sports"),
+              "held at either end")
+        check(Sidebar.neighbor(of: .category("Hidden"), offset: 1, in: entries) == .favorites, "a list no longer shown goes to the first")
+
+        var claim = Sidebar.Claim(target: nhl)
+        check(claim.next(gridHasFocus: true, bindingNamesTarget: false) == .write(clearFirst: false), "first attempt writes")
+        check(claim.next(gridHasFocus: true, bindingNamesTarget: true) == .write(clearFirst: true),
+              "a binding that already names the entry is cleared first, so the write reaches the focus engine")
+        check(claim.next(gridHasFocus: false, bindingNamesTarget: true) == .done, "done once the grid lets go")
+        var exhausted = Sidebar.Claim(target: nhl)
+        for _ in Sidebar.Claim.delays { _ = exhausted.next(gridHasFocus: true, bindingNamesTarget: true) }
+        check(exhausted.next(gridHasFocus: true, bindingNamesTarget: true) == .giveUp, "attempts are bounded")
+
+        var state = TVLiveGuideHomeState()
+        state.choose(nhl)
+        state.focusedRow("p:7")
+        check(state.back() && !state.isInGuide && state.sidebarFocus == nhl && state.rowFocus[nhl] == "p:7",
+              "Back returns to the chosen category and keeps the guide row for re-entry")
+        check(!state.back(), "a second Back leaves Live TV")
+    }
+}
+
+private extension Data {
+    /// An Experimental 7 sample: the same JSON without the frame rate key.
+    func replacingFrameRate() -> Data {
+        guard var object = (try? JSONSerialization.jsonObject(with: self)) as? [String: Any] else { return self }
+        object["frameRate"] = nil
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? self
     }
 }
 #endif

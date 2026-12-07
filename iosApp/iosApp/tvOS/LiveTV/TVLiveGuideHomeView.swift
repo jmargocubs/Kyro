@@ -55,6 +55,12 @@ struct TVLiveGuideHomeView: View {
     @State private var guideTime: [TVLiveGuideFilter: TVLiveGuideTime] = [:]
     @State private var viewportAnchor = Date.now
     @State private var firstVisibleRow = 0
+    /// Experimental 8: whether the guide grid holds real focus, as the focus engine reports it.
+    /// The focus binding alone can name a sidebar entry while the grid still has focus.
+    @State private var gridHasRealFocus = false
+    /// The sidebar entry Back is giving focus to, with its bounded attempts.
+    @State private var sidebarClaim: TVLiveGuideSidebarFocus.Claim?
+    @State private var sidebarClaimID = 0
 
     private var usesTimeCursor: Bool { AppEdition.current == .marqueeTV }
 
@@ -116,6 +122,14 @@ struct TVLiveGuideHomeView: View {
             .focusSection()
         }
         .animation(.easeOut(duration: 0.2), value: state.isInGuide)
+        .onChange(of: state.isInGuide) { _, inGuide in
+            // Back (or anything else) put the page in sidebar mode while the grid still holds
+            // real focus: claim the remembered entry once the sidebar is really enabled.
+            guard usesTimeCursor, !inGuide, gridHasRealFocus else { return }
+            sidebarClaim = .init(target: state.sidebarFocus)
+            sidebarClaimID &+= 1
+        }
+        .task(id: sidebarClaimID) { await runSidebarClaim() }
         .onAppear {
             windowAnchor = .now
             now = .now
@@ -624,6 +638,7 @@ struct TVLiveGuideHomeView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
+            .background { TVGuideFocusReporter { gridHasRealFocus = $0 } }
             .focusable()
             .focusEffectDisabled()
             .focused(focus, equals: .guideGrid)
@@ -755,6 +770,14 @@ struct TVLiveGuideHomeView: View {
     }
 
     private func moveGuide(_ direction: MoveCommandDirection, capacity: Int) {
+        let move: TVLiveGuideSidebarFocus.Move? = switch direction {
+        case .up: .up
+        case .down: .down
+        case .left: .left
+        case .right: .right
+        @unknown default: nil
+        }
+        if let move, followSidebarRoute(move) { return }
         guard focus.wrappedValue == .guideGrid, let channel = selectedGuideChannel,
               let index = rowIndex[channel.id] else { return }
         switch direction {
@@ -775,6 +798,65 @@ struct TVLiveGuideHomeView: View {
         }
     }
 
+    // MARK: Back to the sidebar (Experimental 8)
+
+    /// Remote input that reached the grid while the page is in sidebar mode goes to the sidebar.
+    /// True when it was handled here.
+    private func followSidebarRoute(_ move: TVLiveGuideSidebarFocus.Move) -> Bool {
+        guard usesTimeCursor else { return false }
+        let action = TVLiveGuideSidebarFocus.route(
+            move, gridHasFocus: gridHasRealFocus, isInGuide: state.isInGuide, current: state.sidebarFocus,
+            entries: TVLiveGuideSidebarFocus.entries(categories: categories))
+        switch action {
+        case .guide:
+            return false
+        case .focusSidebar(let entry):
+            TVFocusDiagnostics.value("request", "Guide", "sidebarRouted", entry.title)
+            KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=routed_from_grid move=\(move)")
+            if state.filter != entry { state.focusedSidebar(entry) }
+            sidebarClaim = .init(target: entry)
+            sidebarClaimID &+= 1
+            return true
+        case .enterGuide:
+            TVFocusDiagnostics.value("request", "Guide", "sidebarRouted", "enterGuide")
+            sidebarClaim = nil
+            state.choose(state.filter)
+            focus.wrappedValue = .guideGrid
+            return true
+        }
+    }
+
+    /// Gives real focus to the claimed sidebar entry, checking real focus before every attempt.
+    private func runSidebarClaim() async {
+        guard var claim = sidebarClaim else { return }
+        let delays = TVLiveGuideSidebarFocus.Claim.delays + [200]
+        for delay in delays {
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard !Task.isCancelled, sidebarClaim?.target == claim.target, !state.isInGuide else { return }
+            let target = TVLiveTVBrowseFocus.guideFilter(claim.target)
+            switch claim.next(gridHasFocus: gridHasRealFocus, bindingNamesTarget: focus.wrappedValue == target) {
+            case .done:
+                TVFocusDiagnostics.value("state", "Guide", "sidebarClaim", "done attempts=\(claim.attempts)")
+                KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=claimed attempts=\(claim.attempts)")
+                sidebarClaim = nil
+                return
+            case .giveUp:
+                TVFocusDiagnostics.value("state", "Guide", "sidebarClaim", "gaveUp")
+                KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=gave_up attempts=\(claim.attempts)")
+                sidebarClaim = nil
+                return
+            case .write(let clearFirst):
+                sidebarClaim = claim
+                if clearFirst {
+                    focus.wrappedValue = nil
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard !Task.isCancelled, !state.isInGuide else { return }
+                }
+                focus.wrappedValue = target
+            }
+        }
+    }
+
     private func returnToLiveGuide() {
         let instant = Date.now
         now = instant
@@ -784,6 +866,7 @@ struct TVLiveGuideHomeView: View {
     }
 
     private func activateGuideSelection() {
+        if followSidebarRoute(.select) { return }
         guard let channel = selectedGuideChannel else { return }
         if let listing = anchoredRow(channel).listing(at: cursor.instant(now: .now)) {
             select(listing, on: channel)
@@ -1069,6 +1152,19 @@ private struct TVLiveGuideProgramSheet: View {
 }
 
 // MARK: - Styles
+
+/// Reports the focus engine's own answer for the view it sits in (Experimental 8).
+private struct TVGuideFocusReporter: View {
+    let report: (Bool) -> Void
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        Color.clear
+            .onAppear { report(isFocused) }
+            .onChange(of: isFocused) { _, value in report(value) }
+            .accessibilityHidden(true)
+    }
+}
 
 private struct TVGuideSidebarStyle: ButtonStyle {
     let isSelected: Bool

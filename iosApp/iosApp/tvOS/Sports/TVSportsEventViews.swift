@@ -392,6 +392,11 @@ struct TVSportsEventDetailView: View {
             HStack(spacing: 14) { ProgressView(); Text("Searching your Live TV channels…") }
                 .font(.system(size: 25)).foregroundStyle(Color.siloSecondaryText)
         } else if let result = streamResult, !result.matches.isEmpty {
+            // Experimental 8: the same measurements and confidence states as Alternate Feeds.
+            // Reading the revision re-evaluates this list when a play is measured.
+            let _ = service.smartStreamRevision
+            let summaries = AppEdition.current == .marqueeTV
+                ? service.tvStreamSummaries(for: result.matches.map(\.channel)) : [:]
             ForEach(result.matches) { match in
                 Button {
                     service.playSportsStream(match, for: game, result: result)
@@ -401,6 +406,11 @@ struct TVSportsEventDetailView: View {
                             Text(match.channel.name).font(.system(size: 26, weight: .semibold))
                             if let reason = match.reasons.first {
                                 Text(reason).font(.system(size: 23)).foregroundStyle(Color.siloSecondaryText)
+                            }
+                            if let summary = summaries[match.channel.id] {
+                                Text(TVSmartStreamSelection.cardLine(summary))
+                                    .font(.system(size: 21, weight: .medium)).foregroundStyle(Color.siloSecondaryText)
+                                    .lineLimit(1)
                             }
                         }
                         Spacer()

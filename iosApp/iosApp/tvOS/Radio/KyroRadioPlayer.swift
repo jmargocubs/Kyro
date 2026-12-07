@@ -32,6 +32,13 @@ final class KyroRadioPlayer {
     private(set) var trackArtwork: URL?
     /// The full-screen player is open.
     var isShowingNowPlaying = false
+    /// Marquee Experimental 8: the station just chosen while its address is still being looked up
+    /// (IPTV channel, custom source or a favorite saved without its stream). The Lounge shows it,
+    /// tuning, from the moment it is chosen; nil once the stream itself starts.
+    private(set) var pendingStation: KyroRadioStation?
+    /// The station the player should show: the one being tuned, otherwise the session's.
+    var displayStation: KyroRadioStation? { pendingStation ?? station }
+    var isResolving: Bool { pendingStation != nil }
 
     var station: KyroRadioStation? { status.station }
     var state: KyroRadioPlaybackState { status.state }
@@ -106,12 +113,26 @@ final class KyroRadioPlayer {
 
     // MARK: Listener actions
 
+    /// Marquee Experimental 8: a station chosen on any browsing surface tunes (once) and opens the
+    /// Lounge at once. The current station opens without restarting.
+    func choose(_ station: KyroRadioStation, in context: KyroRadioStationContext?) {
+        let decision = KyroRadioSelection.decide(selected: station.id, sessionStationID: self.station?.id,
+                                                 hasSession: hasSession, pendingStationID: pendingStation?.id)
+        KyroLifecycleJournal.record("radio", "station_chosen", "decision=\(decision)")
+        if decision.startsTune { KyroRadioStationNavigator.shared.play(station, in: context) }
+        isShowingNowPlaying = true
+    }
+
     func play(_ station: KyroRadioStation) {
         if self.station?.id == station.id, machine.isActive { isShowingNowPlaying = true; return }
+        // The same choice again while its look-up runs: no second look-up, no second connection.
+        if pendingStation?.id == station.id { return }
         transportNote = nil
         detailsTask?.cancel()
+        pendingStation = nil
         if station.customSourceID != nil {
             if let current = KyroRadioCustomSources.shared.resolve(station) { start(current); return }
+            pendingStation = station
             detailsTask = Task { [weak self] in
                 await KyroRadioCustomSources.shared.hydrate(refresh: false)
                 guard !Task.isCancelled, let self else { return }
@@ -121,9 +142,16 @@ final class KyroRadioPlayer {
         }
         guard station.playbackCandidates.isEmpty else { start(station); return }
         if station.iptv != nil {
+            pendingStation = station
+            let chosenAt = ProcessInfo.processInfo.systemUptime
             detailsTask = Task { [weak self] in
                 let resolved = await KyroIPTVMusicLibrary.shared.resolvePlayback(channelID: station.id)
                 guard !Task.isCancelled, let self else { return }
+                // Experimental 8: the channel look-up before the engine's own trace (whose tune_ms
+                // starts at engine load), so selection-to-audio can be split end to end.
+                let lookupMS = Int((ProcessInfo.processInfo.systemUptime - chosenAt) * 1000)
+                KyroLifecycleJournal.record("radio", "iptv_startup",
+                                            "stage=channel_lookup_finished lookup_ms=\(lookupMS) found=\(resolved != nil)")
                 if resolved == nil {
                     self.transportNote = "This channel isn’t in your provider’s current list. Refresh the provider in Live TV, then try again."
                 }
@@ -133,6 +161,7 @@ final class KyroRadioPlayer {
         }
         // A favorite with only its ID and name: get its stream from Radio Browser (one request).
         let client = client
+        pendingStation = station
         detailsTask = Task { [weak self] in
             let fresh = try? await client.stations(uuids: [station.id]).first { $0.id == station.id }
             guard let self, !Task.isCancelled else { return }
@@ -142,6 +171,7 @@ final class KyroRadioPlayer {
     }
 
     private func start(_ station: KyroRadioStation) {
+        pendingStation = nil
         let isIHeart = station.customSourceID.flatMap { KyroRadioCustomSources.shared.source($0)?.usesIHeartServices } ?? false
         let station = KyroIHeartStreamOverride.playbackStation(station, usesIHeartServices: isIHeart)
         setActivityPlaying(false)
@@ -159,6 +189,7 @@ final class KyroRadioPlayer {
 
     func stop() {
         detailsTask?.cancel()
+        pendingStation = nil
         artworkTask?.cancel()
         apply { $0.stop() }
         clearTrack(publish: false)
@@ -178,6 +209,7 @@ final class KyroRadioPlayer {
 
     private func yieldToOtherPlayback() {
         detailsTask?.cancel()
+        pendingStation = nil
         guard machine.isActive || isBoundToSystemMedia else { return }
         apply { $0.yieldToOtherPlayback() }
         isShowingNowPlaying = false

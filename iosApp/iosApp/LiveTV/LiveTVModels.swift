@@ -833,33 +833,59 @@ final class LiveTVPlaybackController {
     @ObservationIgnored private var foregroundIntent = TVLiveForegroundIntent()
     @ObservationIgnored private var systemPauseKeepsLiveIntent = false
     @ObservationIgnored private var parkedForBackground = false
-    @ObservationIgnored var recordSmartStreamSample: ((String, TVSmartStreamSelection.Sample) -> Void)?
-    @ObservationIgnored var smartStreamMeasuredHeight: (() -> Int?)?
-    @ObservationIgnored private var smartObservation: SmartObservation?
+    /// Stores one play's sample, replacing the provisional one this play wrote earlier.
+    @ObservationIgnored var recordSmartStreamSample: ((String, TVSmartStreamSelection.Sample, TVSmartStreamSelection.Sample?) -> Void)?
+    /// What the engine has measured for the playing source, nil before it knows.
+    @ObservationIgnored var smartStreamMeasurement: (() -> TVSmartStreamObservation.Measurement?)?
+    @ObservationIgnored private var smartObservation: TVSmartStreamObservation?
+    @ObservationIgnored private var smartTimers: [LiveTVTimerHandle] = []
 
-    private struct SmartObservation {
-        let channelID: String
-        let requestedAt: Double
-        var motionAt: Double?
-        var bufferAt: Double?
-        var stabilityFailed = false
-        var height: Int?
+    private func storeSmartWrite(_ write: TVSmartStreamObservation.Write?, channelID: String) {
+        guard let write else { return }
+        recordSmartStreamSample?(channelID, write.sample, write.replacing)
+    }
+
+    private var smartDay: Date { TVSmartStreamObservation.day(.now) }
+
+    private func cancelSmartTimers() {
+        smartTimers.forEach { $0.cancel() }
+        smartTimers = []
+    }
+
+    /// The first picture of a live play: store a provisional sample now, then refine it when the
+    /// engine reports the source's dimensions and when the stability verdict is known.
+    private func smartFirstPicture() {
+        guard var observation = smartObservation, !observation.hasStarted else { return }
+        let write = observation.firstPicture(at: scheduler.now, measurement: smartStreamMeasurement?(), day: smartDay)
+        smartObservation = observation
+        storeSmartWrite(write, channelID: observation.channelID)
+        let channelID = observation.channelID
+        let requestedAt = observation.requestedAt
+        cancelSmartTimers()
+        smartTimers.append(scheduler.schedule(after: TVSmartStreamObservation.measurementDelaySeconds) { [weak self] in
+            guard let self, var current = self.smartObservation, current.channelID == channelID,
+                  current.requestedAt == requestedAt else { return }
+            let write = current.refine(self.smartStreamMeasurement?(), day: self.smartDay)
+            self.smartObservation = current
+            self.storeSmartWrite(write, channelID: current.channelID)
+        })
+        smartTimers.append(scheduler.schedule(after: TVSmartStreamObservation.stableAfterSeconds + 0.5) { [weak self] in
+            guard let self, var current = self.smartObservation, current.channelID == channelID,
+                  current.requestedAt == requestedAt else { return }
+            _ = current.measure(self.smartStreamMeasurement?())
+            let write = current.checkpoint(at: self.scheduler.now, day: self.smartDay)
+            self.smartObservation = current
+            self.storeSmartWrite(write, channelID: current.channelID)
+        })
     }
 
     func finishSmartObservation(failure: Bool = false, includeStability: Bool = true) {
-        guard let observation = smartObservation else { return }
+        cancelSmartTimers()
+        guard var observation = smartObservation else { return }
         smartObservation = nil
-        let started = observation.motionAt != nil
-        guard started || failure else { return } // Cancel, background, and zapping are not failures.
-        let unstable = observation.stabilityFailed || failure
-            || observation.bufferAt.map { scheduler.now - $0 >= 3 } == true
-        let longEnough = observation.motionAt.map { scheduler.now - $0 >= 30 } ?? false
-        let day = Date(timeIntervalSince1970: floor(Date.now.timeIntervalSince1970 / 86_400) * 86_400)
-        recordSmartStreamSample?(observation.channelID, .init(
-            date: day, started: started,
-            secondsToStart: observation.motionAt.map { $0 - observation.requestedAt },
-            stable: started && includeStability && (unstable || longEnough) ? !unstable : nil,
-            height: observation.height))
+        let write = observation.finish(at: scheduler.now, failure: failure, includeStability: includeStability,
+                                       measurement: smartStreamMeasurement?(), day: smartDay)
+        storeSmartWrite(write, channelID: observation.channelID)
     }
 
     /// Apple TV can suspend the live producer without a matching audio-interruption end.
@@ -1049,11 +1075,12 @@ final class LiveTVPlaybackController {
             if !hasStartedPlayback, let activeArchive { onArchiveEvent?(.started(activeArchive)) }
             #if os(tvOS)
             if let bufferedAt = smartObservation?.bufferAt {
-                if scheduler.now - bufferedAt >= 3 { smartObservation?.stabilityFailed = true }
+                if scheduler.now - bufferedAt >= TVSmartStreamObservation.stallSeconds {
+                    smartObservation?.stabilityFailed = true
+                }
                 smartObservation?.bufferAt = nil
             }
-            if smartObservation?.motionAt == nil { smartObservation?.motionAt = scheduler.now }
-            if let height = smartStreamMeasuredHeight?(), height > 0 { smartObservation?.height = height }
+            smartFirstPicture()
             #endif
             hasStartedPlayback = true
             isRetuneInFlight = false
@@ -1168,7 +1195,7 @@ final class LiveTVPlaybackController {
         state = .connecting
         #if os(tvOS)
         if archive == nil {
-            smartObservation = SmartObservation(channelID: channelID, requestedAt: scheduler.now)
+            smartObservation = TVSmartStreamObservation(channelID: channelID, requestedAt: scheduler.now)
         }
         #endif
         let current = generation
@@ -1241,6 +1268,8 @@ final class LiveTVPlaybackController {
         #if os(tvOS)
         switch failure {
         case .otherVideoActive, .engineUnavailable, .rateLimited, .refused, .authentication:
+            // Not the feed's fault: no observation, and no pending refinement of one.
+            cancelSmartTimers()
             smartObservation = nil
         default: finishSmartObservation(failure: true)
         }
@@ -1514,7 +1543,7 @@ final class LiveTVPlayerSession: LiveTVPlaybackOutput {
         guard let created = try? makeEngine() else { return nil }
         #if os(tvOS)
         if let aether = created as? AetherLiveTVEngine {
-            controller.smartStreamMeasuredHeight = { [weak aether] in aether?.measuredSourceHeight }
+            controller.smartStreamMeasurement = { [weak aether] in aether?.smartStreamMeasurement }
         }
         #endif
         created.onPhase = { [weak self] phase in

@@ -158,7 +158,7 @@ struct TVPlayerAlternateFeeds: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 16) {
                     ForEach(Tab.allCases) { item in
                         Button { tab = item } label: {
@@ -169,15 +169,23 @@ struct TVPlayerAlternateFeeds: View {
                     }
                     Spacer(minLength: 0)
                     if let notice {
-                        Text(notice).font(.system(size: 22, weight: .medium)).foregroundStyle(KyroTheme.accentInk)
+                        Text(notice).font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.6), radius: 3)
                     }
                 }
                 .focusSection()
                 row
             }
-            .padding(.horizontal, 34).padding(.vertical, 28)
-            .background(Color(white: 0.08).opacity(0.86), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Color.white.opacity(0.10)) }
+            .padding(.horizontal, 30).padding(.top, 22).padding(.bottom, 16)
+            // Experimental 8 (IMG_9167, bright ice): the game stays visible, but the panel blurs and
+            // darkens what is directly behind the text. Translucent, not opaque.
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+                shape.fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
+                shape.fill(LinearGradient(colors: [Color.black.opacity(0.50), Color.black.opacity(0.66)],
+                                          startPoint: .top, endPoint: .bottom))
+            }
+            .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Color.white.opacity(0.14)) }
             .padding(.horizontal, TVScreenLayout.overscan.leading)
             .padding(.bottom, TVScreenLayout.overscan.bottom)
         }
@@ -194,6 +202,8 @@ struct TVPlayerAlternateFeeds: View {
             if !Task.isCancelled { isLoading = false }
         }
         .onChange(of: tab) { _, _ in refreshSummaries(); notice = nil }
+        // A measurement of the playing feed (or any other) lands while the overlay is open.
+        .onChange(of: service.smartStreamRevision) { _, _ in refreshSummaries() }
         .task(id: selection) {
             guard let requested = selection else { return }
             defer { selection = nil }
@@ -215,38 +225,47 @@ struct TVPlayerAlternateFeeds: View {
     @ViewBuilder
     private var row: some View {
         if tab == .alternates, isLoading {
-            ProgressView("Checking the guide…").frame(height: 150)
+            ProgressView("Checking the guide…").frame(height: Self.cardHeight)
         } else if tab == .alternates, feeds.isEmpty {
             HStack(spacing: 24) {
                 card(current)
                 Text("No other feed is confirmed to carry what’s on now.")
-                    .font(.system(size: 24)).foregroundStyle(Color.white.opacity(0.7))
+                    .font(.system(size: 24, weight: .medium)).foregroundStyle(Color.white.opacity(0.85))
             }
             .focusSection()
         } else if cards.isEmpty {
             Text(tab == .favorites ? "No favorite channels yet." : "No recently watched channels yet.")
-                .font(.system(size: 24)).foregroundStyle(Color.white.opacity(0.7))
-                .frame(height: 150)
+                .font(.system(size: 24, weight: .medium)).foregroundStyle(Color.white.opacity(0.85))
+                .frame(height: Self.cardHeight)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 22) {
                     ForEach(cards) { card($0) }
                 }
-                .padding(.vertical, 18).padding(.horizontal, 6)
+                .padding(.vertical, 14).padding(.horizontal, 6)
             }
             .scrollClipDisabled()
+            // A horizontal scroll view is greedy vertically; without this the panel grew to fill
+            // the screen with empty space above the cards (IMG_9167).
+            .fixedSize(horizontal: false, vertical: true)
             .focusSection()
         }
     }
 
+    private static let cardHeight: CGFloat = 132
+
     private func card(_ channel: LiveTVChannel) -> some View {
         let isCurrent = channel.id == current.id
         let summary = tab == .alternates ? summaries[channel.id] : nil
+        let detail = summary.flatMap { summary in
+            [TVSmartStreamSelection.statsText(summary), TVSmartStreamSelection.basisText(summary)]
+                .compactMap(\.self).joined(separator: " · ").nilIfEmpty
+        }
         return Button { selection = channel.id } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 14) {
                     LiveTVChannelLogo(channel: channel, size: CGSize(width: 78, height: 44), placeholderStyle: .clear)
-                    Text(channel.name).font(.system(size: 23, weight: .semibold)).lineLimit(1)
+                    Text(channel.name).font(.system(size: 26, weight: .bold)).lineLimit(1)
                 }
                 HStack(spacing: 10) {
                     if isCurrent {
@@ -254,27 +273,28 @@ struct TVPlayerAlternateFeeds: View {
                             .foregroundStyle(KyroTheme.live)
                     }
                     if let summary {
-                        Text(TVSmartStreamSelection.scoreText(summary))
-                        if let quality = TVSmartStreamSelection.qualityText(summary.quality) {
-                            Text(quality).opacity(0.7)
+                        TVFeedScoreBadge(summary: summary)
+                        if let quality = TVSmartStreamSelection.qualityText(summary.quality, frameRate: summary.frameRate) {
+                            Text(quality).opacity(0.88)
                         }
                     } else if !isCurrent, !channel.category.isEmpty {
-                        Text(channel.category).opacity(0.7)
+                        Text(channel.category).opacity(0.85)
                     }
                 }
-                .font(.system(size: 19, weight: .medium))
+                .font(.system(size: 21, weight: .semibold))
                 .lineLimit(1)
-                // Measured on this Apple TV only: plays, typical start, failures.
-                if let summary, let stats = TVSmartStreamSelection.statsText(summary) {
-                    Text(stats).font(.system(size: 17, weight: .medium)).opacity(0.6).lineLimit(1)
-                }
+                // Measured on this Apple TV only: plays, typical start, failures, factors measured.
+                Text(detail ?? " ").font(.system(size: 19, weight: .medium)).opacity(0.78).lineLimit(1)
+                    .accessibilityHidden(detail == nil)
             }
-            .frame(width: 400, alignment: .leading)
+            .frame(width: 430, alignment: .leading)
         }
         .buttonStyle(TVFeedCardStyle(isCurrent: isCurrent))
         .focused($focus, equals: .card(channel.id))
         .accessibilityLabel([channel.name, isCurrent ? "Playing" : nil,
-                             summary.map(TVSmartStreamSelection.scoreText)].compactMap(\.self).joined(separator: ", "))
+                             summary.map(TVSmartStreamSelection.scoreText),
+                             summary.flatMap { TVSmartStreamSelection.qualityText($0.quality, frameRate: $0.frameRate) },
+                             detail].compactMap(\.self).joined(separator: ", "))
     }
 
     private func refreshSummaries() {
@@ -304,10 +324,16 @@ private struct TVFeedCardStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .padding(.horizontal, 22).padding(.vertical, 16)
+            .padding(.horizontal, 22).padding(.vertical, 14)
             .foregroundStyle(isFocused ? TVKyroFocus.focusedInk : .white)
-            .background(isFocused ? Color.white : Color.white.opacity(isCurrent ? 0.20 : 0.10),
+            .shadow(color: .black.opacity(isFocused ? 0 : 0.55), radius: 2, y: 1)
+            .background(isFocused ? Color.white : Color.black.opacity(isCurrent ? 0.50 : 0.42),
                         in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay {
+                if !isFocused, !isCurrent {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.16))
+                }
+            }
             .overlay {
                 if isCurrent, !isFocused {
                     RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(KyroTheme.live.opacity(0.8), lineWidth: 2)
@@ -317,6 +343,29 @@ private struct TVFeedCardStyle: ButtonStyle {
             .shadow(color: .black.opacity(isFocused ? 0.4 : 0), radius: 14, y: 8)
             .animation(.easeOut(duration: 0.15), value: isFocused)
     }
+}
+
+/// The card's confidence headline. Shape and colour say how much evidence there is; the words say
+/// it outright ("Estimated", "Preliminary 72", "Verified 88").
+private struct TVFeedScoreBadge: View {
+    let summary: TVSmartStreamSelection.Summary
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        let tint: Color = switch summary.state {
+        case .scored(_, .verified): Color(red: 0.30, green: 0.80, blue: 0.48)
+        case .scored(_, .preliminary): Color(red: 0.96, green: 0.72, blue: 0.28)
+        case .estimated, .notMeasured: Color.white.opacity(0.75)
+        }
+        Text(TVSmartStreamSelection.scoreText(summary))
+            .padding(.horizontal, 10).padding(.vertical, 3)
+            .background(tint.opacity(isFocused ? 0.30 : 0.22), in: Capsule())
+            .overlay { Capsule().strokeBorder(tint.opacity(0.8), lineWidth: 1.5) }
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
 private struct TVPlayerPickerPanel<Content: View>: View {

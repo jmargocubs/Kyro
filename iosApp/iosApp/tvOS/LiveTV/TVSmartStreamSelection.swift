@@ -21,12 +21,14 @@ enum TVSmartStreamSelection {
         let favorite: Bool
     }
 
-    struct Sample: Codable {
+    struct Sample: Codable, Equatable {
         let date: Date
         let started: Bool
         var secondsToStart: Double?
         var stable: Bool?
         var height: Int?
+        /// Experimental 8: the engine's measured source frame rate. Absent in older samples.
+        var frameRate: Double? = nil
     }
 
     enum Quality: Equatable {
@@ -60,7 +62,9 @@ enum TVSmartStreamSelection {
             }
             let quality: Double
             if samples.contains(where: { ($0.0.height ?? 0) > 0 }) {
-                quality = evidence { sample in sample.height.flatMap { $0 > 0 ? qualityValue($0) : nil } }
+                quality = evidence { sample in
+                    sample.height.flatMap { $0 > 0 ? qualityValue($0, frameRate: sample.frameRate) : nil }
+                }
             } else if case .advertised(let height) = Self.quality(name: feed.name, measuredHeight: nil) {
                 quality = (qualityValue(height) - 0.5) * 0.2
             } else {
@@ -111,45 +115,78 @@ enum TVSmartStreamSelection {
 
     // MARK: Displayed scores
 
-    /// What the Alternate Feeds overlay may say about one feed. A score appears only when real
-    /// plays on this Apple TV support it; otherwise the feed is Not Measured or Learning.
+    /// What the Alternate Feeds and Sports cards may say about one feed (Experimental 8). Every
+    /// state says how much evidence stands behind it; unknown factors stay unknown.
+    ///
+    /// - Not measured: no play of this feed on this Apple TV in 30 days, and its name advertises
+    ///   nothing. No score.
+    /// - Estimated: no play yet, but the provider's channel name advertises a resolution. The card
+    ///   says "Estimated" beside "Advertised 1080p" and shows no number: resolution alone says
+    ///   nothing about reliability, stability or startup.
+    /// - Preliminary: at least one real observation on this Apple TV (a start, including the one
+    ///   playing now, or a failure to start). The score uses only the factors measured so far,
+    ///   re-weighted among themselves, and the card says how many factors it rests on.
+    /// - Verified: at least four plays in 30 days, the newest within 14 days, at least two
+    ///   stability verdicts and a measured resolution.
     struct Summary: Equatable {
-        enum Confidence: Equatable { case low, medium, high }
+        enum Confidence: Equatable { case preliminary, verified }
+        /// Measured factors. Preference is the viewer's own choice and never counts as evidence.
+        enum Factor: String, CaseIterable, Equatable { case reliability, quality, stability, startup }
         enum State: Equatable {
-            /// Never played on this Apple TV within 30 days.
             case notMeasured
-            /// One play: shown, but not scored.
-            case learning(plays: Int)
-            /// 0-100 from the measured components only.
+            case estimated
+            /// 0-100 from the measured factors only.
             case scored(Int, confidence: Confidence)
         }
         let state: State
         let quality: Quality
+        /// The newest measured source frame rate, nil when never measured.
+        let frameRate: Double?
         let plays: Int
         let failures: Int
         /// Days since the newest play, nil when none.
         let lastPlayedDaysAgo: Int?
         /// Median seconds to first picture over successful plays, nil when none.
         let typicalStartSeconds: Double?
+        /// The measured factors a score rests on, in weight order.
+        let factors: [Factor]
     }
 
-    static let minimumScoredPlays = 2
+    static let verifiedPlays = 4
+    static let verifiedStabilityVerdicts = 2
+    static let verifiedFreshness: TimeInterval = 14 * 86_400
 
-    /// The card's headline: a score only when measured plays support one.
+    /// The card's headline, always naming its confidence.
     static func scoreText(_ summary: Summary) -> String {
         switch summary.state {
         case .notMeasured: "Not measured"
-        case .learning: "Learning"
-        case .scored(let score, _): "Score \(score)"
+        case .estimated: "Estimated"
+        case .scored(let score, .preliminary): "Preliminary \(score)"
+        case .scored(let score, .verified): "Verified \(score)"
         }
     }
 
+    /// One line for a list row (Sports streams): "Preliminary 72 · Measured 720p · 59.94 fps · 1 play".
+    static func cardLine(_ summary: Summary) -> String {
+        [scoreText(summary), qualityText(summary.quality, frameRate: summary.frameRate), statsText(summary)]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "2 of 4 factors measured", while a score rests on only some of them.
+    static func basisText(_ summary: Summary) -> String? {
+        guard case .scored = summary.state, summary.factors.count < Summary.Factor.allCases.count else { return nil }
+        return "\(summary.factors.count) of \(Summary.Factor.allCases.count) factors measured"
+    }
+
     /// Measured and advertised quality are labelled as such; unknown says nothing.
-    static func qualityText(_ quality: Quality) -> String? {
+    static func qualityText(_ quality: Quality, frameRate: Double? = nil) -> String? {
         switch quality {
-        case .measured(let height): resolutionName(height).map { "Measured \($0)" }
-        case .advertised(let height): resolutionName(height).map { "Advertised \($0)" }
-        case .unknown: nil
+        case .measured(let height):
+            guard let name = resolutionName(height) else { return nil }
+            guard let frameRate, frameRate.isFinite, frameRate > 1 else { return "Measured \(name)" }
+            return "Measured \(name) · " + String(format: "%.4g fps", frameRate)
+        case .advertised(let height): return resolutionName(height).map { "Advertised \($0)" }
+        case .unknown: return nil
         }
     }
 
@@ -168,19 +205,18 @@ enum TVSmartStreamSelection {
         let weighted = weightedSamples(samples, now: now)
         let plays = weighted.count
         let failures = weighted.filter { !$0.0.started }.count
-        let heights = weighted.compactMap { $0.0.height }.filter { $0 > 0 }
-        let quality = Self.quality(name: feed.name, measuredHeight: measuredHeight ?? heights.max())
+        // The newest measurement describes the feed as it is now, not its best day.
+        let newestMeasured = weighted.map(\.0).filter { ($0.height ?? 0) > 0 }.max { $0.date < $1.date }
+        let quality = Self.quality(name: feed.name, measuredHeight: measuredHeight ?? newestMeasured?.height)
+        let frameRate = newestMeasured?.frameRate.flatMap { $0.isFinite && $0 > 1 ? $0 : nil }
         let starts = weighted.compactMap { $0.0.started ? $0.0.secondsToStart : nil }.sorted()
         let typical = starts.isEmpty ? nil : starts[starts.count / 2]
         let newest = weighted.map(\.0.date).max()
         let days = newest.map { max(0, Int(now.timeIntervalSince($0) / 86_400)) }
         guard plays > 0 else {
-            return Summary(state: .notMeasured, quality: quality, plays: 0, failures: 0,
-                           lastPlayedDaysAgo: nil, typicalStartSeconds: nil)
-        }
-        guard plays >= minimumScoredPlays else {
-            return Summary(state: .learning(plays: plays), quality: quality, plays: plays, failures: failures,
-                           lastPlayedDaysAgo: days, typicalStartSeconds: typical)
+            let state: Summary.State = if case .unknown = quality { .notMeasured } else { .estimated }
+            return Summary(state: state, quality: quality, frameRate: frameRate, plays: 0, failures: 0,
+                           lastPlayedDaysAgo: nil, typicalStartSeconds: nil, factors: [])
         }
         func average(_ value: (Sample) -> Double?) -> Double? {
             var total = 0.0, weight = 0.0
@@ -191,21 +227,27 @@ enum TVSmartStreamSelection {
             }
             return weight > 0 ? total / weight : nil
         }
-        // Only components with measurements count; their weights are renormalised. Advertised
-        // resolution never contributes to a displayed score.
-        var parts: [(Double, Double)] = []
-        if let value = average({ $0.started ? 1 : 0 }) { parts.append((value, weights.reliability)) }
-        if case .measured(let height) = quality { parts.append((qualityValue(height), weights.quality)) }
-        if let value = average({ $0.stable.map { $0 ? 1 : 0 } }) { parts.append((value, weights.stability)) }
-        if let value = average({ $0.secondsToStart.map { 1 - min(max($0, 0) / 12, 1) } }) {
-            parts.append((value, weights.startup))
+        // Only measured factors count; their weights are renormalised. Advertised resolution never
+        // contributes to a displayed score.
+        var parts: [(factor: Summary.Factor?, value: Double, weight: Double)] = []
+        if let value = average({ $0.started ? 1 : 0 }) { parts.append((.reliability, value, weights.reliability)) }
+        if case .measured(let height) = quality {
+            parts.append((.quality, qualityValue(height, frameRate: frameRate), weights.quality))
         }
-        parts.append((feed.favorite ? 1 : 0.5, weights.preference))
-        let total = parts.reduce(0) { $0 + $1.1 }
-        let score = Int((parts.reduce(0) { $0 + $1.0 * $1.1 } / max(total, 1) * 100).rounded())
-        let confidence: Summary.Confidence = plays >= 6 ? .high : plays >= 3 ? .medium : .low
-        return Summary(state: .scored(min(100, max(0, score)), confidence: confidence), quality: quality,
-                       plays: plays, failures: failures, lastPlayedDaysAgo: days, typicalStartSeconds: typical)
+        if let value = average({ $0.stable.map { $0 ? 1 : 0 } }) { parts.append((.stability, value, weights.stability)) }
+        if let value = average({ $0.secondsToStart.map { 1 - min(max($0, 0) / 12, 1) } }) {
+            parts.append((.startup, value, weights.startup))
+        }
+        parts.append((nil, feed.favorite ? 1 : 0.5, weights.preference))
+        let total = parts.reduce(0) { $0 + $1.weight }
+        let score = Int((parts.reduce(0) { $0 + $1.value * $1.weight } / max(total, 1) * 100).rounded())
+        let verdicts = weighted.filter { $0.0.stable != nil }.count
+        let fresh = newest.map { now.timeIntervalSince($0) <= verifiedFreshness } ?? false
+        let measuredQuality: Bool = if case .measured = quality { true } else { false }
+        let verified = plays >= verifiedPlays && verdicts >= verifiedStabilityVerdicts && fresh && measuredQuality
+        return Summary(state: .scored(min(100, max(0, score)), confidence: verified ? .verified : .preliminary),
+                       quality: quality, frameRate: frameRate, plays: plays, failures: failures,
+                       lastPlayedDaysAgo: days, typicalStartSeconds: typical, factors: parts.compactMap(\.factor))
     }
 
     // MARK: Event identity
@@ -290,6 +332,14 @@ enum TVSmartStreamSelection {
         return 0.15
     }
 
+    /// Experimental 8: a measured 50/60 fps source (sports motion) adds a small step, never past
+    /// the next resolution tier. An unknown rate adds nothing.
+    static func qualityValue(_ height: Int, frameRate: Double?) -> Double {
+        let base = qualityValue(height)
+        guard let frameRate, frameRate.isFinite, frameRate >= 49 else { return base }
+        return min(1, base + 0.1)
+    }
+
     /// Title and time alone may describe unrelated episodes or two games on adjacent stations.
     /// Across distinct guide keys require corroborating episode, subtitle or descriptive text.
     static func sameProgramme(title: String, subtitle: String?, episode: String?, summary: String?,
@@ -355,6 +405,109 @@ enum TVSmartStreamDiagnostics {
     #endif
 }
 
+/// Experimental 8: one live play's measurement, from the tune request to its end. Before this, a
+/// play was written only when it ended, and the engine's resolution hook was never connected, so
+/// the feed on screen always read "Not measured" while the player showed 720p, H.264, 59.94 fps.
+///
+/// Now the first picture writes a provisional sample at once (it survives a relaunch), a later
+/// engine measurement refines that same sample, and the end of the play completes it. Each write
+/// names the sample it replaces, so one play never adds more than one observation.
+struct TVSmartStreamObservation: Equatable {
+    struct Measurement: Equatable {
+        var height: Int
+        var frameRate: Double?
+    }
+
+    struct Write: Equatable {
+        let sample: TVSmartStreamSelection.Sample
+        let replacing: TVSmartStreamSelection.Sample?
+    }
+
+    /// A stall at least this long makes the play unstable.
+    static let stallSeconds: Double = 3
+    /// A play this long with no long stall earns a stability verdict.
+    static let stableAfterSeconds: Double = 30
+    /// The engine reports source dimensions shortly after the first frame; check again then.
+    static let measurementDelaySeconds: Double = 6
+
+    let channelID: String
+    let requestedAt: Double
+    private(set) var motionAt: Double?
+    var bufferAt: Double?
+    var stabilityFailed = false
+    private(set) var measurement: Measurement?
+    /// The sample this play last stored, nil before its first picture.
+    private(set) var recorded: TVSmartStreamSelection.Sample?
+
+    init(channelID: String, requestedAt: Double) {
+        self.channelID = channelID
+        self.requestedAt = requestedAt
+    }
+
+    var hasStarted: Bool { motionAt != nil }
+
+    /// Takes a measurement only when it reports real dimensions; zero means not known yet.
+    mutating func measure(_ value: Measurement?) -> Bool {
+        guard let value, value.height > 0 else { return false }
+        let rate = value.frameRate.flatMap { $0.isFinite && $0 > 1 ? $0 : nil }
+        let next = Measurement(height: value.height, frameRate: rate ?? measurement?.frameRate)
+        guard next != measurement else { return false }
+        measurement = next
+        return true
+    }
+
+    /// The first picture: a provisional, successful sample with its startup time.
+    mutating func firstPicture(at now: Double, measurement value: Measurement?, day: Date) -> Write? {
+        guard motionAt == nil else { return nil }
+        motionAt = now
+        _ = measure(value)
+        return store(sample(day: day, stable: nil, started: true))
+    }
+
+    /// A measurement that arrived after the first picture refines the provisional sample.
+    mutating func refine(_ value: Measurement?, day: Date) -> Write? {
+        guard let recorded, measure(value) else { return nil }
+        return store(sample(day: day, stable: recorded.stable, started: recorded.started))
+    }
+
+    /// Thirty seconds into a play the stability verdict is known; the card need not wait for the
+    /// viewer to leave. A stall in progress gives no verdict yet.
+    mutating func checkpoint(at now: Double, day: Date) -> Write? {
+        guard let motionAt, let recorded, recorded.stable == nil, bufferAt == nil,
+              now - motionAt >= Self.stableAfterSeconds else { return nil }
+        return store(sample(day: day, stable: !stabilityFailed, started: true))
+    }
+
+    /// The play ended. Cancelling before the first picture is not a failure and writes nothing.
+    mutating func finish(at now: Double, failure: Bool, includeStability: Bool,
+                         measurement value: Measurement?, day: Date) -> Write? {
+        let started = motionAt != nil
+        guard started || failure else { return nil }
+        _ = measure(value)
+        let unstable = stabilityFailed || failure || bufferAt.map { now - $0 >= Self.stallSeconds } == true
+        let longEnough = motionAt.map { now - $0 >= Self.stableAfterSeconds } ?? false
+        let verdict: Bool? = started && includeStability && (unstable || longEnough) ? !unstable : nil
+        // A verdict already earned at the checkpoint stands when this end gives none (background).
+        return store(sample(day: day, stable: verdict ?? recorded?.stable, started: started))
+    }
+
+    private func sample(day: Date, stable: Bool?, started: Bool) -> TVSmartStreamSelection.Sample {
+        .init(date: day, started: started, secondsToStart: motionAt.map { $0 - requestedAt },
+              stable: stable, height: measurement?.height, frameRate: measurement?.frameRate)
+    }
+
+    private mutating func store(_ sample: TVSmartStreamSelection.Sample) -> Write? {
+        let write = Write(sample: sample, replacing: recorded)
+        recorded = sample
+        return write
+    }
+
+    /// Samples are stored by day only: no viewing timestamps.
+    static func day(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: floor(date.timeIntervalSince1970 / 86_400) * 86_400)
+    }
+}
+
 /// Device-local bounded observations. Keys are salted digests; no programmes, names, URLs,
 /// account IDs, credentials or viewing timestamps beyond the sample's day are stored.
 @MainActor
@@ -379,10 +532,16 @@ final class TVSmartStreamHistory {
         return observations
     }
 
-    func record(_ sample: TVSmartStreamSelection.Sample, for id: String) {
+    /// Adds `sample`, or (Experimental 8) updates the provisional sample written when this play's
+    /// first picture arrived. `previous` must be exactly the stored newest sample, so a play can
+    /// only ever refine its own observation, never another play's.
+    func record(_ sample: TVSmartStreamSelection.Sample, for id: String,
+                replacing previous: TVSmartStreamSelection.Sample? = nil) {
         let digest = key(id)
         let cutoff = sample.date.addingTimeInterval(-TVSmartStreamSelection.historyLifetime)
-        values[digest] = Array(((values[digest] ?? []) + [sample]).suffix(TVSmartStreamSelection.samplesPerFeed))
+        var samples = values[digest] ?? []
+        if let previous, samples.last == previous { samples.removeLast() }
+        values[digest] = Array((samples + [sample]).suffix(TVSmartStreamSelection.samplesPerFeed))
         values = values.filter { $0.value.last.map { $0.date > cutoff } ?? false }
         if values.count > 256 {
             let recent = values.sorted { ($0.value.last?.date ?? .distantPast) > ($1.value.last?.date ?? .distantPast) }

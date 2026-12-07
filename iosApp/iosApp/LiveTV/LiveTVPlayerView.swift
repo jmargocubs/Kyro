@@ -91,9 +91,10 @@ final class AetherLiveTVEngine: LiveTVEngineDriving {
     func pause() { engine.pause() }
 
     #if os(tvOS)
-    var measuredSourceHeight: Int? {
+    /// The source's measured height and frame rate, nil until the engine knows the height.
+    var smartStreamMeasurement: TVSmartStreamObservation.Measurement? {
         let height = Int(engine.sourceVideoHeight)
-        return height > 0 ? height : nil
+        return height > 0 ? .init(height: height, frameRate: engine.sourceVideoFrameRate) : nil
     }
     #endif
 

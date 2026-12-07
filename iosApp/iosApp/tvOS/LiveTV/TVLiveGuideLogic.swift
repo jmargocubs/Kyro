@@ -317,6 +317,84 @@ struct TVLiveGuideHomeState: Equatable {
     }
 }
 
+// MARK: - Back to the sidebar (Experimental 8)
+
+/// Experimental 7 physical test: Back from a category's guide unfolded the sidebar but the remote
+/// still drove the guide; the viewer had to press Left. Cause: Back cleared `isInGuide` (which
+/// re-enables the sidebar) and wrote the sidebar focus one main-queue turn later. The run loop
+/// can drain the main queue before SwiftUI commits that update, so the write named a row that was
+/// still disabled. The binding then held the sidebar entry while real focus stayed on the grid;
+/// writing the same value again changes nothing.
+///
+/// The fix has two parts, both driven by where real focus is (the grid reports its own focus):
+/// a claim that re-checks after the update and clears the binding before re-writing it, and a
+/// router so remote input that still reaches the grid while the page is in sidebar mode moves
+/// through categories instead of channels.
+enum TVLiveGuideSidebarFocus {
+    enum Move: Equatable { case up, down, left, right, select }
+
+    enum Action: Equatable {
+        /// Give real focus to this sidebar entry.
+        case focusSidebar(TVLiveGuideFilter)
+        /// Re-enter the guide on the chosen list.
+        case enterGuide
+        /// Not sidebar mode: the guide handles the input itself.
+        case guide
+    }
+
+    /// Favorites, All Channels, then the visible categories: the sidebar's order.
+    static func entries(categories: [String]) -> [TVLiveGuideFilter] {
+        [.favorites, .all] + categories.map(TVLiveGuideFilter.category)
+    }
+
+    /// Input that reached the grid. Only while the grid holds real focus and the page is in
+    /// sidebar mode is it redirected; then Up and Down move through categories from the one the
+    /// guide came from, Left stays on it, and Right or Select re-enter the guide.
+    static func route(_ move: Move, gridHasFocus: Bool, isInGuide: Bool,
+                      current: TVLiveGuideFilter, entries: [TVLiveGuideFilter]) -> Action {
+        guard gridHasFocus, !isInGuide else { return .guide }
+        switch move {
+        case .up: return .focusSidebar(neighbor(of: current, offset: -1, in: entries))
+        case .down: return .focusSidebar(neighbor(of: current, offset: 1, in: entries))
+        case .left: return .focusSidebar(entries.contains(current) ? current : entries.first ?? current)
+        case .right, .select: return .enterGuide
+        }
+    }
+
+    /// The entry `offset` away, held at either end. A list no longer shown goes to the first entry.
+    static func neighbor(of current: TVLiveGuideFilter, offset: Int, in entries: [TVLiveGuideFilter]) -> TVLiveGuideFilter {
+        guard let index = entries.firstIndex(of: current) else { return entries.first ?? current }
+        return entries[min(max(index + offset, 0), entries.count - 1)]
+    }
+
+    /// A bounded claim of the sidebar entry after Back. Each step looks at real focus first.
+    struct Claim: Equatable {
+        enum Step: Equatable {
+            /// Real focus has left the grid: the sidebar (or wherever the viewer went) has it.
+            case done
+            /// Write the target. `clearFirst` when the binding already names it, because the same
+            /// value would not reach the focus engine.
+            case write(clearFirst: Bool)
+            /// Attempts exhausted; the router still keeps Up and Down on categories.
+            case giveUp
+        }
+
+        let target: TVLiveGuideFilter
+        private(set) var attempts = 0
+        /// Milliseconds before each attempt: after SwiftUI's commit, then across the 0.2 s unfold.
+        static let delays: [Int] = [40, 120, 260, 450]
+
+        init(target: TVLiveGuideFilter) { self.target = target }
+
+        mutating func next(gridHasFocus: Bool, bindingNamesTarget: Bool) -> Step {
+            guard gridHasFocus else { return .done }
+            guard attempts < Self.delays.count else { return .giveUp }
+            attempts += 1
+            return .write(clearFirst: bindingNamesTarget)
+        }
+    }
+}
+
 // MARK: - Alternate feeds setting
 
 /// How many alternate feeds the player offers: five, or ten when the viewer asked for more. Moved

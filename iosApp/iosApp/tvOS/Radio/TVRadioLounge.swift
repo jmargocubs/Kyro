@@ -15,13 +15,15 @@ struct TVRadioLounge: View {
 
     var body: some View {
         ZStack {
-            TVLoungeBackdrop(station: player.station).ignoresSafeArea()
-            if let station = player.station {
+            // Experimental 8: the chosen station shows from the moment it is chosen, tuning, even
+            // while its address is still being looked up.
+            TVLoungeBackdrop(station: player.displayStation).ignoresSafeArea()
+            if let station = player.displayStation {
                 VStack(spacing: 0) {
                     hero(station)
                     TVLoungeStationRail(favorites: music.unifiedFavorites.map(\.station),
                                         recents: music.combinedRecentStations,
-                                        currentID: station.id, isPlaying: player.isPlaying,
+                                        currentID: station.id, isPlaying: player.isPlaying && !player.isResolving,
                                         tune: tune)
                 }
             } else {
@@ -33,7 +35,7 @@ struct TVRadioLounge: View {
                 }
             }
         }
-        .defaultFocus($focus, player.station == nil ? .close : .play)
+        .defaultFocus($focus, player.displayStation == nil ? .close : .play)
         .onExitCommand { dismiss() }
         .onPlayPauseCommand { player.togglePlayPause() }
         .confirmationDialog("Sleep Timer", isPresented: $showsSleep) {
@@ -59,7 +61,8 @@ struct TVRadioLounge: View {
             VStack(alignment: .leading, spacing: 26) {
                 TVLoungeStationDetails(
                     source: [source, provider].compactMap { $0 }.joined(separator: " · "),
-                    title: title, state: player.state, transportNote: player.transportNote,
+                    title: title, state: player.state, isResolving: player.isResolving,
+                    transportNote: player.transportNote,
                     metadataTitle: track?.title ?? programme?.title,
                     metadataDetail: track.map { [$0.artist, $0.album].compactMap { $0 }.joined(separator: " · ") }
                         ?? programme.map { "Until \($0.endsAt.formatted(date: .omitted, time: .shortened))" },
@@ -82,9 +85,12 @@ struct TVRadioLounge: View {
                             available: navigator.neighbor(-1) != nil,
                             accessibilityTitle: "Previous Station") { navigator.step(-1) }
                 .focused($focus, equals: .previous)
-            TVLoungeControl(player.isActive ? "Pause" : (player.state.isFailure ? "Retry" : "Play"),
-                            symbol: player.isActive ? "pause.fill" : "play.fill",
-                            isPrimary: true) { player.togglePlayPause() }
+            // While the chosen station is looked up there is nothing to pause yet; the control
+            // stays in place (no layout shift) and does nothing. A failure offers Retry.
+            TVLoungeControl(player.isResolving ? "Tuning" : player.isActive ? "Pause" : (player.state.isFailure ? "Retry" : "Play"),
+                            symbol: player.isResolving ? "antenna.radiowaves.left.and.right"
+                                : player.isActive ? "pause.fill" : (player.state.isFailure ? "arrow.clockwise" : "play.fill"),
+                            isPrimary: true, available: !player.isResolving) { player.togglePlayPause() }
                 .focused($focus, equals: .play)
             TVLoungeControl("Next", symbol: "forward.fill",
                             available: navigator.neighbor(1) != nil,
@@ -105,7 +111,8 @@ struct TVRadioLounge: View {
     }
 
     private func tune(_ station: KyroRadioStation, in context: KyroRadioStationContext) {
-        guard station.id != player.station?.id else { return }
+        // The station on screen (playing or still tuning) is never tuned twice.
+        guard station.id != player.displayStation?.id else { return }
         navigator.play(station, in: context)
     }
 
@@ -123,6 +130,7 @@ private struct TVLoungeStationDetails: View {
     let source: String
     let title: String
     let state: KyroRadioPlaybackState
+    let isResolving: Bool
     let transportNote: String?
     let metadataTitle: String?
     let metadataDetail: String?
@@ -142,7 +150,11 @@ private struct TVLoungeStationDetails: View {
                 .accessibilityAddTraits(.isHeader)
                 .frame(height: 86, alignment: .leading)
             HStack(spacing: 18) {
-                if state == .playing {
+                if isResolving {
+                    Text(KyroRadioTuningText.resolving)
+                        .font(.system(size: 23, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                } else if state == .playing {
                     Label("LIVE", systemImage: "circle.fill")
                         .font(.system(size: 21, weight: .bold))
                         .padding(.horizontal, 13)

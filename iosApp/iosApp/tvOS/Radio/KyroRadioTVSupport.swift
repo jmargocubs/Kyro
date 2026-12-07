@@ -17,6 +17,35 @@ enum KyroRadioTransport: Equatable, Sendable {
     }
 }
 
+
+/// Marquee Experimental 8: what choosing a station while browsing does. Every choice opens the
+/// Modern Radio Lounge at once; only a station that is not already this session's starts a tune.
+enum KyroRadioSelection: Equatable, Sendable {
+    /// The station already holds the session (playing, connecting, paused or failed): open its
+    /// player as it is. Never restart it; a failed station offers Retry there.
+    case openPlayer
+    /// This same station is still being looked up: open the player and start nothing new.
+    case openPending
+    /// Another station: tune it once and open the player in its tuning state.
+    case tuneAndOpen
+
+    static func decide(selected: String, sessionStationID: String?, hasSession: Bool,
+                       pendingStationID: String?) -> Self {
+        if pendingStationID == selected { return .openPending }
+        // A look-up for another station is superseded by this choice.
+        if pendingStationID == nil, hasSession, sessionStationID == selected { return .openPlayer }
+        return .tuneAndOpen
+    }
+
+    var startsTune: Bool { self == .tuneAndOpen }
+}
+
+/// What the Lounge's status line says while a chosen station's address is still being looked up,
+/// before the stream itself connects. Never "Playing".
+enum KyroRadioTuningText {
+    static let resolving = "Tuning…"
+}
+
 #if os(tvOS)
 extension KyroRadioTransport {
     static func plan(for url: URL, isHLS: Bool) -> Self {

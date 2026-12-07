@@ -177,6 +177,18 @@ struct TVMainTabView: View {
                     }
             }
 
+            if router.path.isEmpty, AppEdition.current == .marqueeTV {
+                // Experimental 8 (IMG_9168/9169): bright posters scrolled under the bar made its
+                // labels hard to read. A soft top-edge shade, never an opaque band: it draws
+                // nothing focusable, takes no hits and changes no layout.
+                LinearGradient(colors: [Color.black.opacity(0.50), Color.black.opacity(0.22), .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 170)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
             if router.path.isEmpty {
                 TVTopMenuBar(
                     roots: visibleRoots,
