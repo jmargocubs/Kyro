@@ -276,11 +276,8 @@ struct TVMainTabView: View {
                 TVRadioNowPlayingView()
             }
         }
-        // A movie or episode starting stops Radio (Marquee Experimental 4 exclusivity).
-        .onChange(of: router.presentedPlayer?.id) { _, id in
-            guard id != nil else { return }
-            KyroPlaybackExclusivity.shared.begin(TVVideoPlaybackToken.shared, source: .video)
-        }
+        // A movie or episode starting stops Radio: `PlayerView` claims ownership itself
+        // (`TVVideoPlaybackOwnership`, Experimental 11), so pushed player routes are covered too.
         // Letterboxd choices belong to the signed-in Silo profile on this Apple TV.
         .onChange(of: currentProfile?.id, initial: true) { _, _ in
             LetterboxdSocialStore.shared.selectScope(.currentTV)

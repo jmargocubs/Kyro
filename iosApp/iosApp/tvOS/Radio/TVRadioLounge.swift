@@ -54,7 +54,7 @@ struct TVRadioLounge: View {
         let track = KyroRadioStationPresentation.track(player.track, station: station)
         let programme = player.currentProgramme
         return HStack(alignment: .center, spacing: 56) {
-            TVLoungeStationLogo(station: station)
+            TVLoungeStationLogo(station: station, albumArtwork: track == nil ? nil : player.trackArtwork)
                 .frame(width: 604, height: 406)
                 .shadow(color: .black.opacity(0.38), radius: 24, y: 12)
 
@@ -264,36 +264,60 @@ private struct TVLoungeBackdrop: View {
 /// artwork is missing or its host fails; the replacement doesn't affect geometry.
 private struct TVLoungeStationLogo: View {
     let station: KyroRadioStation
+    /// Experimental 11: the current song's album cover, once the player has a confident match.
+    /// It takes the logo's place only after it has loaded; until then, and whenever there is none,
+    /// the station's own artwork stays (no layout change).
+    var albumArtwork: URL? = nil
     @State private var loadedAddress: URL?
+    @State private var loadedAlbum: URL?
 
     var body: some View {
         let brand = KyroRadioSourceBrand.of(station)
         let address = station.favicon.flatMap(KyroRadioArtworkAddress.secure)
+        let album = albumArtwork.flatMap(KyroRadioArtworkAddress.secure)
+        let showsAlbum = album != nil && album == loadedAlbum
         GeometryReader { geometry in
             let size = CGSize(width: max(1, geometry.size.width - 52), height: max(1, geometry.size.height - 52))
             ZStack {
-                if address == nil || address != loadedAddress {
-                    if let asset = brand.assetName {
-                        Image(asset).resizable().scaledToFit().padding(10)
-                            .background(brand.usesLightPlate ? .white : .clear,
-                                        in: RoundedRectangle(cornerRadius: 14))
-                    } else {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .font(.system(size: min(size.width, size.height) * 0.38, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.78))
-                    }
-                }
-                if let address {
-                    AsyncImageView(url: address.absoluteString, targetSize: size, contentMode: .fit,
+                stationArtwork(brand: brand, address: address, size: size)
+                    .opacity(showsAlbum ? 0 : 1)
+                if let album {
+                    AsyncImageView(url: album.absoluteString, targetSize: size, contentMode: .fit,
                                    placeholderStyle: .clear, placeholderSymbol: nil,
-                                   onImageLoaded: { loadedAddress = address })
-                        .id(address)
+                                   onImageLoaded: { loadedAlbum = album })
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .opacity(showsAlbum ? 1 : 0)
+                        .id(album)
                 }
             }
             .frame(width: size.width, height: size.height)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeOut(duration: 0.3), value: showsAlbum)
         }
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func stationArtwork(brand: KyroRadioSourceBrand, address: URL?, size: CGSize) -> some View {
+        ZStack {
+            if address == nil || address != loadedAddress {
+                if let asset = brand.assetName {
+                    Image(asset).resizable().scaledToFit().padding(10)
+                        .background(brand.usesLightPlate ? .white : .clear,
+                                    in: RoundedRectangle(cornerRadius: 14))
+                } else {
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: min(size.width, size.height) * 0.38, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.78))
+                }
+            }
+            if let address {
+                AsyncImageView(url: address.absoluteString, targetSize: size, contentMode: .fit,
+                               placeholderStyle: .clear, placeholderSymbol: nil,
+                               onImageLoaded: { loadedAddress = address })
+                    .id(address)
+            }
+        }
     }
 }
 

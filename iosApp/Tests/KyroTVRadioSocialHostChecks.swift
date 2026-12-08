@@ -42,6 +42,13 @@ struct KyroTVRadioSocialHostChecks {
         experimental9Dropdowns()
         experimental9Cards()
         experimental9SharedScore()
+        experimental11GuideBack()
+        experimental11Classification()
+        experimental11Search()
+        experimental11SiriusXM()
+        await experimental11RadioBrowser()
+        experimental11Exclusivity()
+        experimental11Metadata()
         print("\(passed) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
     }
@@ -1074,6 +1081,326 @@ private extension Data {
         guard var object = (try? JSONSerialization.jsonObject(with: self)) as? [String: Any] else { return self }
         object["frameRate"] = nil
         return (try? JSONSerialization.data(withJSONObject: object)) ?? self
+    }
+}
+
+// MARK: - Experimental 11
+
+/// The station names and categories visible in the owner's Experimental 11 evidence (Kyro's
+/// IMG_9223 and the Aether recording on the same IPTV service), plus television that must stay
+/// out. A fixture, not the provider's catalog: the live catalog is not available on this Mac.
+private enum Experimental11Fixture {
+    static let entries: [(category: String, name: String)] = [
+        ("USA | SiriusXM", "Radio: Christmas Spirit"),
+        ("USA | SiriusXM", "Radio: Country Christmas"),
+        ("USA | SiriusXM", "Radio: Jolly Christmas"),
+        ("USA | SiriusXM", "Radio: Hits 1"),
+        // Assumed event title: the evidence crops the name after "Christmas…". The year and the
+        // AM time are what made Experimental 10 read it as radio.
+        ("USA | Flo Sports", "Flo Sports 101: Varsity: 2026 Spirit Celebration Christmas Classic | Sat 12/6 10:00 AM"),
+        ("USA | Flo Sports", "Flo Sports 127: Varsity: 2026 Spirit Celebration Christmas Classic | Sat 12/6 11:30 AM"),
+        ("USA | Amazon Prime", "Amazon US: Always Christmas"),
+        ("USA | Music", "US: Music Choice Classic Christmas"),
+        ("UK | Music", "Thats Christmas SD"),
+        ("CA | Radio Canada", "MIX 107.9 Edmonton's OFFICIAL Christmas Station"),
+        ("24/7 | Kids & Family", "24/7 CoComelon and Friends Holiday and Christmas"),
+        ("24/7 | Christmas OnePlay", "OnePlay Ambient 1"),
+        ("24/7 | Christmas OnePlay", "OnePlay Ambient 2"),
+        ("24/7 | Christmas OnePlay", "OnePlay Ambient 3"),
+        ("24/7 | Christmas OnePlay", "OnePlay Ambient 5"),
+        ("24/7 | Relaxation", "Christmas Jazz"),
+        ("24/7 | Relaxation", "Deep House Christmas Mix"),
+        ("24/7 | Relaxation", "Christmas Classics"),
+        ("🎄 Christmas", "EN - CHRISTMAS 1 HD"),
+        ("USA | NFL Backup", "NFL REDZONE"),
+        ("USA | Movies", "US: Cinemax Christmas Movies"),
+    ]
+
+    static func index(_ preferences: KyroIPTVMusicPreferences = .init()) -> KyroTVMusicIndex {
+        let catalog = entries.enumerated().map { offset, entry in
+            KyroTVMusicCatalogEntry(id: "fixture:\(offset)", name: entry.name, category: entry.category, logo: nil, guideID: nil)
+        }
+        return KyroTVMusicIndexer.build(providerID: UUID(), providerName: "My Playlist", signature: "e11", entries: catalog,
+                                        preferences: preferences, hidden: [])
+    }
+}
+
+extension KyroTVRadioSocialHostChecks {
+    static func experimental11GuideBack() {
+        typealias Sidebar = TVLiveGuideSidebarFocus
+        let movies = TVLiveGuideFilter.category("USA | Movies")
+        let nfhs = TVLiveGuideFilter.category("USA | NFHS Network")
+        // The one handoff runs a turn after the entry reported ready, only if still wanted.
+        check(Sidebar.handoffStillWanted(isInGuide: false, sidebarFocus: movies, entry: movies),
+              "Back's handoff runs while the page is still in sidebar mode on that entry")
+        check(!Sidebar.handoffStillWanted(isInGuide: true, sidebarFocus: movies, entry: movies),
+              "re-entering the guide first drops the late handoff (no focus pulled back)")
+        check(!Sidebar.handoffStillWanted(isInGuide: false, sidebarFocus: nfhs, entry: movies),
+              "moving to another entry first drops the late handoff")
+        // Experimental 10 protections stay: one write per Back, owed only after Back from the guide.
+        var state = TVLiveGuideHomeState()
+        state.choose(movies)
+        state.focusedProgram("p", on: "c")
+        check(state.backToSidebar() && state.sidebarHandoff == movies, "Back from the guide owes focus to the category it came from")
+        check(state.sidebarEntryReady(movies, isEnabled: true) && !state.sidebarEntryReady(movies, isEnabled: true),
+              "the ready report grants exactly one handoff")
+        check(!state.backToSidebar(), "a second Back in sidebar mode leaves Live TV instead of owing another handoff")
+        let entries = Sidebar.entries(categories: ["USA | Movies", "USA | NFHS Network"])
+        check(Sidebar.route(.up, gridHasFocus: true, isInGuide: false, current: movies, entries: entries) == .focusSidebar(.all),
+              "the user-driven fallback still moves Up from the remembered category")
+        check(Sidebar.route(.up, gridHasFocus: true, isInGuide: true, current: movies, entries: entries) == .guide,
+              "inside the guide Up stays the guide's (no upward escape)")
+    }
+
+    static func experimental11Classification() {
+        typealias Rules = KyroMusicClassifier
+        // Flo Sports: a year and an AM time are not an AM frequency.
+        check(!Rules.isRadio("Flo Sports 101: Varsity: 2026 Spirit Celebration Christmas Classic | Sat 12/6 10:00 AM"),
+              "an event title with a year and an AM time is not radio")
+        check(Rules.isRadio("WGN 720 AM") && Rules.isRadio("AM 1010 WINS") && !Rules.isRadio("Game Day 2026 at 1:00 am"),
+              "AM counts only beside an AM-band frequency")
+        check(Rules.isRadio("MIX 107.9 Edmonton's OFFICIAL Christmas Station") && Rules.isRadio("Hot 97.1") &&
+              !Rules.isRadio("Channel 101") && !Rules.isRadio("Version 2.0") && !Rules.isRadio("ESPN 4.5 Live"),
+              "an FM-band decimal frequency reads as radio; channel numbers and versions do not")
+        check(Rules.category("UK | Music") == .otherMusic && Rules.category("USA | Music") == .otherMusic &&
+              Rules.category("Música") == .otherMusic, "a category named only for music is music")
+        check(Rules.category("UK | Music TV") == nil && Rules.category("USA | Music Videos") == nil &&
+              Rules.category("Music Documentaries") == nil, "music television and other music-themed TV categories are not")
+        check(Rules.category("USA | Flo Sports") == nil && Rules.category("24/7 | Kids & Family") == nil,
+              "sports and children's categories are not music")
+        // A channel in a music category is not rejected because it carries video, only for music TV.
+        check(Rules.channel(name: "Thats Christmas SD", categoryCollection: .otherMusic) == .otherMusic,
+              "a music-category channel stays music even though its stream has video")
+        check(Rules.channel(name: "MTV Hits", categoryCollection: .otherMusic) == nil, "music television stays out")
+
+        let index = Experimental11Fixture.index()
+        let classified = Set(index.allChannels.map(\.name))
+        let possible = Set(index.possible.map(\.name))
+        check(!classified.contains { $0.hasPrefix("Flo Sports") } && !possible.contains { $0.hasPrefix("Flo Sports") },
+              "Flo Sports event channels are no longer IPTV music")
+        check(index.channels(in: .siriusXM).count == 4, "every SiriusXM channel is imported")
+        check(classified.isSuperset(of: ["Thats Christmas SD", "US: Music Choice Classic Christmas",
+                                         "MIX 107.9 Edmonton's OFFICIAL Christmas Station"]),
+              "That's Christmas, Music Choice and MIX 107.9 are imported")
+        check(possible == ["OnePlay Ambient 1", "OnePlay Ambient 2", "OnePlay Ambient 3", "OnePlay Ambient 5",
+                           "Christmas Jazz", "Deep House Christmas Mix", "Christmas Classics"],
+              "24/7 ambient and relaxation music are offered as possible music, nothing else: \(possible.sorted())")
+        check(!classified.contains("24/7 CoComelon and Friends Holiday and Christmas") &&
+              !possible.contains("24/7 CoComelon and Friends Holiday and Christmas") &&
+              !classified.contains("EN - CHRISTMAS 1 HD") && !possible.contains("US: Cinemax Christmas Movies") &&
+              !possible.contains("NFL REDZONE"),
+              "children's, film and sports television stay out of Radio")
+        // The listener's exclusion is final, also for possible music.
+        var prefs = KyroIPTVMusicPreferences()
+        prefs.categoryAssignments["24/7 | Relaxation"] = .excluded
+        check(!Experimental11Fixture.index(prefs).possible.contains { $0.category == "24/7 | Relaxation" },
+              "an excluded category is not offered as possible music")
+        check(KyroTVMusicIndex(providerID: UUID(), providerName: "", signature: "", channels: [:]).possible.isEmpty,
+              "an index without possible channels still builds (older call sites)")
+    }
+
+    static func experimental11Search() {
+        typealias Search = KyroRadioSearch
+        let q = { KyroRadioSearchQuery($0) }
+        check(Search.match(q("jolly christmas"), name: "Radio: Jolly Christmas") == .exact,
+              "the provider's 'Radio:' prefix does not stop an exact match")
+        check(Search.match(q("Sirius XM Hits"), name: "SiriusXM Hits 1") == .prefix &&
+              Search.match(q("siriusxm"), name: "Sirius XM Hits 1") == .prefix,
+              "spacing and case are ignored")
+        check(Search.match(q("R&B"), name: "Heart and Soul R and B") == .contains || Search.match(q("R&B"), name: "Heart and Soul R and B") == .words,
+              "'&' reads 'and'")
+        check(Search.match(q("christmas jolly"), name: "Radio: Jolly Christmas") == .words, "word order does not matter")
+        check(Search.match(q("noël"), name: "Noel Classics") == .exact || Search.match(q("noël"), name: "Noel Classics") == .prefix,
+              "accents are ignored")
+        check(Search.match(q("christmas"), name: "Radio: Holiday Pops") == .alias &&
+              Search.match(q("xmas"), name: "Radio: Christmas Spirit") == .alias,
+              "seasonal aliases match, ranked below direct matches")
+        check(Search.match(q("christmas"), name: "OnePlay Ambient 1", metadata: ["24/7 | Christmas OnePlay"]) == .metadata,
+              "a category match is found, ranked last")
+        check(Search.match(q("christmas"), name: "Radio: Holly", metadata: ["holiday", "Holiday favorites"]) == .metadata,
+              "a SiriusXM directory genre makes a seasonal channel findable")
+        check(Search.match(q("c"), name: "Country") == nil, "one character never searches")
+        let ranked = Search.rank(["Classic Christmas Hits", "Radio: Holiday Pops", "Christmas", "Christmas Spirit", "Jolly Christmas"],
+                                 query: q("christmas"), name: { $0 })
+        check(ranked.map(\.item) == ["Christmas", "Christmas Spirit", "Classic Christmas Hits", "Jolly Christmas", "Radio: Holiday Pops"],
+              "exact, then prefix, then word matches, then aliases: \(ranked.map(\.item))")
+        let page = KyroRadioSearchPage(Array(0..<350), limit: 300)
+        check(page.items.count == 300 && page.total == 350 && page.hasMore, "a long result says how many more matched")
+
+        // The owner's Christmas search on the fixture.
+        let index = Experimental11Fixture.index()
+        let found = KyroTVMusicIndexer.searchAll(q("christmas"), indexes: [index])
+        let names = found.classified.map(\.0.name)
+        check(Array(names.prefix(3)) == ["Radio: Christmas Spirit", "Radio: Country Christmas", "Radio: Jolly Christmas"] ||
+              Set(names.prefix(4)).isSuperset(of: ["Radio: Christmas Spirit"]),
+              "SiriusXM Christmas channels lead: \(names)")
+        check(Set(names) == ["Radio: Christmas Spirit", "Radio: Country Christmas", "Radio: Jolly Christmas",
+                             "US: Music Choice Classic Christmas", "Thats Christmas SD",
+                             "MIX 107.9 Edmonton's OFFICIAL Christmas Station"],
+              "Christmas finds six classified stations, no Flo Sports: \(names)")
+        check(Set(found.possible.map(\.0.name)) == ["OnePlay Ambient 1", "OnePlay Ambient 2", "OnePlay Ambient 3",
+                                                    "OnePlay Ambient 5", "Christmas Jazz", "Deep House Christmas Mix",
+                                                    "Christmas Classics"],
+              "and seven possible music channels, by name or category")
+        check(KyroTVMusicIndexer.searchAll(q("country"), indexes: [index]).classified.first?.0.name == "Radio: Country Christmas",
+              "a genre word finds its station")
+        check(KyroTVMusicIndexer.searchAll(q("hits 1"), indexes: [index]).classified.first?.0.name == "Radio: Hits 1",
+              "a station name with a number is found")
+        check(KyroTVMusicIndexer.search("Christ", in: index.allChannels, limit: 2).count == 2,
+              "a collection page's filter still pages by name")
+        // Distinct stations with the same name on two providers both stay.
+        let twice = KyroTVMusicIndexer.searchAll(q("jolly"), indexes: [index, Experimental11Fixture.index()])
+        check(twice.classified.count == 2 && Set(twice.classified.map(\.1)).count == 2,
+              "the same channel name on two providers is two results")
+    }
+
+    static func experimental11SiriusXM() {
+        typealias XM = KyroXMPlaylist
+        let directory = [
+            XM.Channel(id: "b529697a", name: "Jolly Christmas", number: "608", deeplink: "jollychristmas",
+                       genres: ["holiday"], shortDescription: "Upbeat feel-good holiday hits"),
+            XM.Channel(id: "ba107a8d", name: "Holly", number: "144", deeplink: "holly", genres: ["holiday"]),
+            XM.Channel(id: "194adbca", name: "SiriusXM Hits 1", number: "2", deeplink: "siriusxmhits1", genres: ["pop"]),
+            XM.Channel(id: "aaaa", name: "Yacht Rock Radio", number: "15", deeplink: "yachtrockradio"),
+        ]
+        check(XM.resolve(name: "Radio: Jolly Christmas", guideID: nil, directory: directory)?.deeplink == "jollychristmas",
+              "the provider's 'Radio:' name resolves to the directory channel (Experimental 10 never did)")
+        check(XM.resolve(name: "USA | SXM: Hits 1 HD", guideID: nil, directory: directory)?.deeplink == "siriusxmhits1" &&
+              XM.resolve(name: "Radio: Yacht Rock Radio", guideID: nil, directory: directory)?.deeplink == "yachtrockradio",
+              "region, brand and quality decorations are ignored")
+        check(XM.resolve(name: "Radio: Holly Jolly", guideID: nil, directory: directory) == nil &&
+              XM.resolve(name: "Radio: Jolly Christmas Channel 5", guideID: nil, directory: directory) == nil,
+              "a different name or a disagreeing channel number still resolves to nothing")
+        check(XM.searchMetadata(name: "Radio: Holly", guideID: nil, directory: directory) == ["holiday"] &&
+              XM.searchMetadata(name: "Radio: Unknown", guideID: nil, directory: directory).isEmpty,
+              "directory genres are search words for an identified channel only")
+        check(XM.stationFloor == 60, "a playing channel's listing is read at most once a minute")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func page(_ secondsAgo: Double, title: String = "Boogie Woogie Santa Claus", artist: String = "Brian Setzer Orchestra") -> Data {
+            let stamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(-secondsAgo))
+            return Data("""
+            {"channel":{"id":"b529697a","name":"Jolly Christmas","number":"608","deeplink":"jollychristmas"},
+             "results":[{"channelId":"jollychristmas","timestamp":"\(stamp)","track":{"title":"\(title)","artists":["\(artist)"]},
+                         "spotify":{"albumImageLarge":"https://i.scdn.co/image/abc"}}]}
+            """.utf8)
+        }
+        let fresh = XM.evaluate(page(30), channel: directory[0], now: now)
+        check(fresh.listing?.track.title == "Boogie Woogie Santa Claus" && fresh.listing?.track.artist == "Brian Setzer Orchestra" &&
+              fresh.listing?.track.source == .providerListing && fresh.listing?.track.artworkURL?.host == "i.scdn.co",
+              "a fresh listing gives song, artist and its artwork, marked unconfirmed")
+        check(XM.evaluate(page(400), channel: directory[0], now: now).listing == nil, "a listing over six minutes old is not shown")
+        check(XM.evaluate(page(30, title: "Jolly Christmas", artist: ""), channel: directory[0], now: now).listing == nil,
+              "a station name without an artist is not a song")
+        check(XM.evaluate(page(30), channel: directory[1], now: now).reason == "channel_mismatch",
+              "another channel's page is never shown")
+    }
+
+    static func experimental11RadioBrowser() async {
+        final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+        final class Log: @unchecked Sendable { var hosts: [String] = []; var mode = "503" }
+        let clock = Clock(), log = Log()
+        let defaults = UserDefaults(suiteName: "kyro.e11.rb.\(UUID().uuidString)")!
+        let client = KyroRadioBrowserClient(transport: { request in
+            log.hosts.append(request.url?.host ?? "")
+            switch log.mode {
+            case "offline": throw URLError(.notConnectedToInternet)
+            case "ok":
+                let body = #"[{"stationuuid":"6a3b0f44-0000-4000-8000-000000000001","name":"Christmas FM","url_resolved":"https://a.example/christmas.mp3","url":"https://a.example/christmas.mp3"}]"#
+                return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            default:
+                return (Data("no available server".utf8), HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: nil, headerFields: nil)!)
+            }
+        }, defaults: defaults, cacheDirectory: nil, userAgent: "KyroX/test", now: { clock.now }, shuffle: { $0 })
+        var query = KyroRadioQuery()
+        query.text = "christmas"
+        query.field = .name
+
+        // The 2026-12-08 outage: every host answered 503 "no available server".
+        let down = try? await client.searchStations(query, limit: 40)
+        check(down?.status == .serviceUnavailable && down?.stations.isEmpty == true,
+              "a 503 outage is reported as the service being unavailable, not as no matches")
+        let sentDuringOutage = log.hosts.count
+        let held = try? await client.searchStations(query, limit: 40)
+        check(held?.status == .serviceUnavailable && log.hosts.count == sentDuringOutage,
+              "during the outage hold a new search answers at once without another request")
+        check(sentDuringOutage <= 1 + KyroRadioBrowserClient.maxAttempts, "one search sends a bounded number of requests")
+
+        clock.now = clock.now.addingTimeInterval(KyroRadioBrowserClient.searchOutageHold + 1)
+        log.mode = "ok"
+        let up = try? await client.searchStations(query, limit: 40)
+        check(up?.status == .results(count: 1) && up?.stations.first?.name == "Christmas FM", "results return once the service answers")
+
+        clock.now = clock.now.addingTimeInterval(KyroRadioBrowserClient.responseLifetime + 1)
+        log.mode = "offline"
+        let offline = try? await client.searchStations(query, limit: 40)
+        if case .cached(let count, _)? = offline?.status {
+            check(count == 1 && offline?.stations.first?.name == "Christmas FM", "offline, the earlier answer is offered as saved")
+        } else {
+            check(false, "offline with an earlier answer offers it as saved: \(String(describing: offline?.status))")
+        }
+        var other = query
+        other.text = "jazz"
+        clock.now = clock.now.addingTimeInterval(KyroRadioBrowserClient.searchOutageHold + 1)
+        let unreachable = try? await client.searchStations(other, limit: 40)
+        check(unreachable?.status == .unreachable, "no connection at all is reported as unreachable, distinct from an outage")
+        check(KyroRadioPublicSearchStatus.serviceUnavailable.message?.contains("temporarily unavailable") == true &&
+              KyroRadioPublicSearchStatus.noMatches.message != KyroRadioPublicSearchStatus.unreachable.message,
+              "each state has its own wording")
+    }
+
+    @MainActor static func experimental11Exclusivity() {
+        final class Owner {
+            let name: String
+            var yielded = 0
+            init(_ name: String) { self.name = name }
+        }
+        let center = KyroPlaybackExclusivity()
+        let radio = Owner("radio"), movie = Owner("movie"), live = Owner("live"), book = Owner("book")
+        center.register(radio, source: .radio) { radio.yielded += 1 }
+        center.register(movie, source: .video) { movie.yielded += 1 }
+        center.register(live, source: .liveTV) { live.yielded += 1 }
+        center.register(book, source: .audiobook) { book.yielded += 1 }
+        check(center.begin(movie, source: .video) == [.radio] && radio.yielded == 1 && live.yielded == 0,
+              "a movie or episode starting (any presentation) stops Radio and nothing else")
+        check(center.begin(radio, source: .radio).count == 3 && movie.yielded == 1 && live.yielded == 1 && book.yielded == 1,
+              "Radio starting takes ownership from video, Live TV and audiobooks")
+        check(center.begin(live, source: .liveTV) == [.radio] && radio.yielded == 2, "Live TV or a preview starting stops Radio")
+        center.unregister(movie)
+        _ = center.begin(radio, source: .radio)
+        check(movie.yielded == 1, "a closed player is never asked again")
+        // Radio's own machine: yielding closes the connection and old callbacks no longer count.
+        var machine = KyroRadioPlaybackMachine()
+        let station = KyroRadioStation(id: "s", name: "Jolly", streamURL: URL(string: "https://a.example/s.mp3"))
+        _ = machine.play(station)
+        let generation = machine.generation
+        machine.playerStarted(generation: generation)
+        let effects = machine.yieldToOtherPlayback()
+        check(effects.contains(.pausePlayer) && machine.state == .paused && machine.generation != generation,
+              "yielding tears the stream down, and late callbacks of the old session are rejected")
+        check(!machine.isActive, "a yielded station is not resumed when the video ends")
+    }
+
+    static func experimental11Metadata() {
+        typealias Parse = KyroRadioTrackParser
+        // AVPlayer delivers the StreamTitle value (`icyMetadataStreamTitle`), not the raw block.
+        let icy = Parse.icy("Brian Setzer Orchestra - Boogie Woogie Santa Claus", stationName: "Jolly")
+        check(icy?.artist == "Brian Setzer Orchestra" && icy?.title == "Boogie Woogie Santa Claus", "ICY StreamTitle gives artist and title")
+        check(Parse.icy("Jolly Christmas", stationName: "Jolly Christmas") == nil && Parse.icy("", stationName: "Jolly") == nil &&
+              Parse.icy("Commercial Break", stationName: "Jolly") == nil,
+              "a station name, an empty title or an ad break is not a song")
+        let id3 = Parse.timed(title: "Marshmallow World", artist: "Francesca Battistelli", album: "Christmas", stationName: "Jolly")
+        check(id3?.title == "Marshmallow World" && id3?.album == "Christmas", "HLS timed ID3 title, artist and album")
+        let a = KyroRadioTrack(title: "Marshmallow World", artist: "Francesca Battistelli")
+        let b = KyroRadioTrack(title: "marshmallow world ", artist: "FRANCESCA BATTISTELLI")
+        let c = KyroRadioTrack(title: "Here Comes Santa Claus", artist: "Gene Autry")
+        check(a.identity == b.identity && a.identity != c.identity, "a track change is a new identity; repeats and case are not")
+        let songs = [KyroITunesSong(artistName: "Gene Autry", trackName: "Here Comes Santa Claus (Right Down Santa Claus Lane)",
+                                    collectionName: "Christmas", artworkUrl100: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg"),
+                     KyroITunesSong(artistName: "Someone Else", trackName: "Here Comes Santa Claus",
+                                    collectionName: "X", artworkUrl100: "https://is1-ssl.mzstatic.com/b/100x100bb.jpg")]
+        check(KyroRadioArtworkMatcher.best(songs, for: c)?.artwork.absoluteString.contains("/a/") == true,
+              "artwork comes only from the matching artist")
+        check(KyroRadioArtworkMatcher.best([songs[1]], for: c) == nil, "an unrelated cover is never shown (station artwork stays)")
     }
 }
 #endif

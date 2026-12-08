@@ -61,6 +61,10 @@ struct TVLiveGuideHomeView: View {
     /// Experimental 8: whether the guide grid holds real focus, as the focus engine reports it.
     /// The focus binding alone can name a sidebar entry while the grid still has focus.
     @State private var gridHasRealFocus = false
+    /// Experimental 11: the sidebar's focus scope. Back's single handoff asks the focus engine to
+    /// re-evaluate default focus here, the native path Settings' rail Back uses on the device.
+    @Namespace private var sidebarFocusScope
+    @Environment(\.resetFocus) private var resetFocus
 
     private var usesTimeCursor: Bool { AppEdition.current == .marqueeTV }
 
@@ -376,6 +380,7 @@ struct TVLiveGuideHomeView: View {
         .frame(width: Self.sidebarWidth)
         .defaultFocus(focus, .guideFilter(state.sidebarFocus), priority: .userInitiated)
         .focusSection()
+        .focusScope(sidebarFocusScope)
     }
 
     @ViewBuilder
@@ -422,6 +427,7 @@ struct TVLiveGuideHomeView: View {
         }
         .buttonStyle(TVGuideSidebarStyle(isSelected: state.filter == filter, prominent: false))
         .focused(focus, equals: .guideFilter(filter))
+        .prefersDefaultFocus(usesTimeCursor && state.sidebarFocus == filter, in: sidebarFocusScope)
         .background {
             if usesTimeCursor {
                 TVGuideSidebarEntryReadiness(entry: filter, ready: sidebarEntryReady)
@@ -811,17 +817,30 @@ struct TVLiveGuideHomeView: View {
     }
 
     /// A sidebar row reports that it is enabled in the committed tree. The entry Back is returning
-    /// to gets the single focus write, one turn later, after this update has been committed.
+    /// to gets the single focus handoff, one turn later, after this update has been committed.
+    ///
+    /// Experimental 11 (IMG_9222): after Back the entry showed only its muted selection until the
+    /// first Up/Down, which is exactly how the page draws while real focus is still on the grid in
+    /// sidebar mode (the grid draws nothing, the entry draws `isSelected`); the press then reached
+    /// the grid's router, whose write landed. So the Experimental 10 binding write alone did not
+    /// move real focus. The handoff now also asks the engine to re-evaluate default focus in the
+    /// sidebar scope, where the entry is the preferred default: the same pair (binding write plus
+    /// `resetFocus`) that Settings' rail Back uses on the device. Both name one target, once.
     private func sidebarEntryReady(_ entry: TVLiveGuideFilter, isEnabled: Bool) {
         guard state.sidebarEntryReady(entry, isEnabled: isEnabled) else { return }
         let target = TVLiveTVBrowseFocus.guideFilter(entry)
         TVFocusDiagnostics.value("request", "Guide", "backHandoff", entry.title)
         DispatchQueue.main.async {
-            guard !state.isInGuide else { return }
+            guard TVLiveGuideSidebarFocus.handoffStillWanted(isInGuide: state.isInGuide,
+                                                            sidebarFocus: state.sidebarFocus, entry: entry) else {
+                KyroLifecycleJournal.record("livetv", "guide_focus", "event=back_handoff_dropped to=\(entry.journalName)")
+                return
+            }
             let binding = focus.wrappedValue
             KyroLifecycleJournal.record("livetv", "guide_focus",
-                                        "event=back_handoff_write to=\(entry.journalName) binding=\(Self.journalName(binding)) grid_real=\(gridHasRealFocus)")
+                                        "event=back_handoff_write to=\(entry.journalName) binding=\(Self.journalName(binding)) grid_real=\(gridHasRealFocus) native_reset=true")
             focus.wrappedValue = target
+            resetFocus(in: sidebarFocusScope)
         }
     }
 

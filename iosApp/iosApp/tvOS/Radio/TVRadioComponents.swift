@@ -329,9 +329,29 @@ struct TVRadioTabGlyph: View {
 #endif
 
 #if os(tvOS)
-/// Stands for the movie and episode player in `KyroPlaybackExclusivity`: presenting the player
-/// begins `.video`, which asks Radio to stop.
-@MainActor final class TVVideoPlaybackToken {
-    static let shared = TVVideoPlaybackToken()
+/// The movie and episode player's place in `KyroPlaybackExclusivity` (Experimental 11).
+///
+/// Experimental 4 began `.video` only when `router.presentedPlayer` changed. Episodes, version
+/// picks and extras push `Route.player` / `.playerWithFile` onto the navigation path instead, so
+/// Radio was never asked to yield and both played at once (owner report, Experimental 10). Every
+/// `PlayerView` (cover, pushed route, Play on TV) now claims ownership itself when it appears, so
+/// no screen needs its own Radio stop call. Radio yields by closing its connection; it is never
+/// resumed when the video ends. If Radio starts while a video player is up (for example from
+/// the remote's Now Playing), the video pauses.
+@MainActor enum TVVideoPlaybackOwnership {
+    static func begin(_ player: PlayerViewModel) {
+        KyroPlaybackExclusivity.shared.register(player, source: .video) { [weak player] in
+            guard let player, player.isPlaying else { return }
+            KyroLifecycleJournal.record("playback", "owner_yield", "source=video to=radio")
+            player.togglePlayPause()
+        }
+        let yielded = KyroPlaybackExclusivity.shared.begin(player, source: .video)
+        KyroLifecycleJournal.record("playback", "owner_begin",
+                                    "source=video yielded=\(yielded.map { "\($0)" }.joined(separator: ","))")
+    }
+
+    static func end(_ player: PlayerViewModel) {
+        KyroPlaybackExclusivity.shared.unregister(player)
+    }
 }
 #endif

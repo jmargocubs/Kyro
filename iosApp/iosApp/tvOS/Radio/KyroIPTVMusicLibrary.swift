@@ -72,10 +72,16 @@ struct KyroTVMusicIndex: Equatable, Sendable {
     let providerName: String
     let signature: String
     let channels: [KyroMusicCollection: [KyroTVMusicChannel]]
+    /// Experimental 11: channels the rules left out whose name or category names music
+    /// (`KyroMusicClassifier.isPossibleMusic`). Offered only in search, labelled apart; never in a
+    /// collection, Home or counts. Bounded by `KyroTVMusicIndexer.possibleLimit`.
+    var possible: [KyroTVMusicChannel] = []
 
     func channels(in collection: KyroMusicCollection) -> [KyroTVMusicChannel] { channels[collection] ?? [] }
     func count(_ collection: KyroMusicCollection) -> Int { channels[collection]?.count ?? 0 }
     var total: Int { channels.values.reduce(0) { $0 + $1.count } }
+    /// Every classified channel, in collection order then catalog order: what search reads.
+    var allChannels: [KyroTVMusicChannel] { KyroMusicCollection.allCases.flatMap { channels(in: $0) } }
 }
 
 enum KyroTVMusicIndexer {
@@ -84,36 +90,58 @@ enum KyroTVMusicIndexer {
     static func build(providerID: UUID, providerName: String, signature: String, entries: [KyroTVMusicCatalogEntry],
                       preferences: KyroIPTVMusicPreferences, hidden: Set<String>) -> KyroTVMusicIndex {
         var grouped: [KyroMusicCollection: [KyroTVMusicChannel]] = [:]
+        var possible: [KyroTVMusicChannel] = []
         var seen = Set<String>()
         for entry in entries where !hidden.contains(entry.category) && seen.insert(entry.id).inserted {
+            let logo = KyroIPTVHistoryEntry.safeLogo(entry.logo)
             guard let collection = KyroMusicClassifier.catalogCollection(channelID: entry.id, name: entry.name,
                                                                           category: entry.category, preferences: preferences)
-            else { continue }
+            else {
+                // A listener's exclusion is final; otherwise a channel that names music is kept for search.
+                if preferences.channelOverrides[entry.id] != .excluded,
+                   preferences.categoryAssignments[entry.category] != .excluded,
+                   possible.count < possibleLimit,
+                   KyroMusicClassifier.isPossibleMusic(name: entry.name, category: entry.category) {
+                    possible.append(.init(id: entry.id, name: entry.name, category: entry.category, collection: .otherMusic,
+                                          logo: logo, guideID: entry.guideID))
+                }
+                continue
+            }
             grouped[collection, default: []].append(.init(id: entry.id, name: entry.name, category: entry.category,
-                                                          collection: collection,
-                                                          logo: KyroIPTVHistoryEntry.safeLogo(entry.logo),
-                                                          guideID: entry.guideID))
+                                                          collection: collection, logo: logo, guideID: entry.guideID))
         }
-        return KyroTVMusicIndex(providerID: providerID, providerName: providerName, signature: signature, channels: grouped)
+        return KyroTVMusicIndex(providerID: providerID, providerName: providerName, signature: signature, channels: grouped,
+                                possible: possible)
     }
 
-    /// Names that match `term`: names starting with it first, then names containing it, each in
-    /// catalog order. Diacritics and case are ignored.
+    /// Possible music channels kept per provider for search.
+    static let possibleLimit = 5_000
+
+    /// Names that match `term`, best match first (`KyroRadioSearch`), then catalog order. Used by a
+    /// collection page's filter.
     static func search(_ term: String, in channels: [KyroTVMusicChannel], limit: Int) -> [KyroTVMusicChannel] {
-        let needle = fold(term)
-        guard needle.count >= 2 else { return [] }
-        var prefix: [KyroTVMusicChannel] = []
-        var contains: [KyroTVMusicChannel] = []
-        for channel in channels {
-            let name = fold(channel.name)
-            if name.hasPrefix(needle) {
-                prefix.append(channel)
-                if prefix.count >= limit { break }
-            } else if contains.count < limit, name.contains(needle) {
-                contains.append(channel)
-            }
+        Array(KyroRadioSearch.rank(channels, query: KyroRadioSearchQuery(term), name: \.name).map(\.item).prefix(limit))
+    }
+
+    /// Both tiers of one search across provider indexes, best match first within each, classified
+    /// stations ahead of possible ones. `extra` adds search words for a channel (SiriusXM genres).
+    static func searchAll(_ query: KyroRadioSearchQuery, indexes: [KyroTVMusicIndex],
+                          extra: (KyroTVMusicChannel) -> [String] = { _ in [] })
+        -> (classified: [(KyroTVMusicChannel, UUID)], possible: [(KyroTVMusicChannel, UUID)]) {
+        func ranked(_ pick: (KyroTVMusicIndex) -> [KyroTVMusicChannel]) -> [(KyroTVMusicChannel, UUID)] {
+            let all = indexes.flatMap { index in pick(index).map { ($0, index.providerID) } }
+            return KyroRadioSearch.rank(all, query: query, name: { $0.0.name },
+                                        metadata: { [$0.0.category] + extra($0.0) }).map(\.item)
         }
-        return Array((prefix + contains).prefix(limit))
+        return (ranked(\.allChannels), ranked(\.possible))
+    }
+
+    /// Experimental 11: every channel that matches, by name first and then by its category or the
+    /// given extra words (a SiriusXM channel's genres). Experimental 10 matched names only, by
+    /// plain substring, and stopped at 40 across every provider.
+    static func rank(_ query: KyroRadioSearchQuery, in channels: [KyroTVMusicChannel],
+                     extra: (KyroTVMusicChannel) -> [String] = { _ in [] }) -> [KyroTVMusicChannel] {
+        KyroRadioSearch.rank(channels, query: query, name: \.name, metadata: { [$0.category] + extra($0) }).map(\.item)
     }
 
     static func fold(_ text: String) -> String {
@@ -253,17 +281,25 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
         return result
     }
 
-    /// Music channels whose names match, across every enabled provider and collection.
-    func search(_ term: String, limit: Int = 60) -> [KyroRadioStation] {
-        var result: [KyroRadioStation] = []
-        for index in activeIndexes {
-            let all = KyroMusicCollection.allCases.flatMap { index.channels(in: $0) }
-            result += KyroTVMusicIndexer.search(term, in: all, limit: limit - result.count)
-                .map { station($0, providerID: index.providerID) }
-            if result.count >= limit { break }
+    /// Experimental 11: IPTV music across every enabled provider and collection, ranked
+    /// (`KyroRadioSearch`), with full counts. SiriusXM channels the public directory identifies
+    /// also match on its genres and description ("holiday"), when the directory is already loaded.
+    /// Possible music channels come back separately.
+    func search(_ term: String, limit: Int, siriusXMDirectory: [KyroXMPlaylist.Channel]? = nil)
+        -> (classified: KyroRadioSearchPage<KyroRadioStation>, possible: KyroRadioSearchPage<KyroRadioStation>) {
+        let query = KyroRadioSearchQuery(term)
+        let found = KyroTVMusicIndexer.searchAll(query, indexes: activeIndexes, extra: { channel in
+            guard channel.collection == .siriusXM, let directory = siriusXMDirectory else { return [] }
+            return KyroXMPlaylist.searchMetadata(name: channel.name, guideID: channel.guideID, directory: directory)
+        })
+        func page(_ items: [(KyroTVMusicChannel, UUID)]) -> KyroRadioSearchPage<KyroRadioStation> {
+            KyroRadioSearchPage(items: items.prefix(limit).map { station($0.0, providerID: $0.1) }, total: items.count)
         }
-        return result
+        return (page(found.classified), page(found.possible))
     }
+
+    /// Whether any active provider has SiriusXM channels (search then reads the directory).
+    var hasSiriusXM: Bool { count(.siriusXM) > 0 }
 
     /// The playable station for a saved channel: the catalog's current address, with the
     /// provider's HLS variant as a fallback. Nil when the channel is gone, isn't music any more,
@@ -272,8 +308,7 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
         guard let providerID = Self.providerID(of: channelID) else { return nil }
         if service.radioChannel(id: channelID) == nil { _ = await service.radioCatalog(providerID: providerID) }
         guard let channel = service.radioChannel(id: channelID), service.radioChannelIsPlayable(channel),
-              let collection = KyroMusicClassifier.catalogCollection(channelID: channel.id, name: channel.name,
-                                                                      category: channel.category, preferences: preferences)
+              let collection = playableCollection(channelID: channel.id, name: channel.name, category: channel.category)
         else { return nil }
         let options = service.radioStreamOptions(providerID: providerID)
         let candidates = KyroIPTVAudioRoute.candidates(for: channel.streamURL, isXtream: options.isXtream,
@@ -288,6 +323,19 @@ final class KyroIPTVMusicLibrary: KyroRadioExternalStations {
                                              channelID: channel.id, collection: collection,
                                              category: channel.category, guideID: channel.guideID)
         return station
+    }
+
+    /// The collection a channel plays under: its classified collection, or Other Music for a
+    /// possible music channel chosen from search (Experimental 11). Nil for anything else, and
+    /// for a channel or category the listener excluded.
+    private func playableCollection(channelID: String, name: String, category: String) -> KyroMusicCollection? {
+        if let collection = KyroMusicClassifier.catalogCollection(channelID: channelID, name: name, category: category,
+                                                                  preferences: preferences) {
+            return collection
+        }
+        guard preferences.channelOverrides[channelID] != .excluded, preferences.categoryAssignments[category] != .excluded,
+              KyroMusicClassifier.isPossibleMusic(name: name, category: category) else { return nil }
+        return .otherMusic
     }
 
     /// The Live TV channel behind a station, for its guide entry.

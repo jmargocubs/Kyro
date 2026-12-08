@@ -428,6 +428,10 @@ struct PlayerView: View {
         // the player's whole lifetime). Does not affect playback.
         .onAppear { TVPlayerPresence.begin() }
         .onDisappear { TVPlayerPresence.end() }
+        // Experimental 11: every player (cover or pushed route) owns playback while it is up, so
+        // Radio and other audio yield no matter which screen started the video.
+        .onAppear { TVVideoPlaybackOwnership.begin(viewModel) }
+        .onDisappear { TVVideoPlaybackOwnership.end(viewModel) }
         // Menu button: step seek-session → HUD → buffering pill → (loading:
         // dismiss) → intro pill → overlay → dismiss.
         // Matches the Infuse / Apple TV pattern. Runs at the shell level

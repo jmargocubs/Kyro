@@ -349,81 +349,166 @@ struct TVRadioGenrePage: View {
 
 // MARK: - Search
 
+/// Marquee Experimental 11: one search across every enabled Radio source.
+///
+/// - Local sources (favorites, your sources, IPTV music) show as soon as they are searched; the
+///   public Radio Browser part loads after them and reports its own state, so one slow or failed
+///   service never hides or delays the rest.
+/// - IPTV music is ranked across the whole enabled catalog (`KyroRadioSearch`), not the first 40
+///   name matches. SiriusXM channels also match on the public directory's genres ("holiday").
+/// - Every section shows how many stations matched and can be expanded to all of them.
+/// - Channels the rules left out but whose name or category names music appear apart, labelled.
 struct TVRadioSearchPage: View {
     @State private var text = ""
-    @State private var internet: [KyroRadioStation] = []
-    @State private var sources: [KyroRadioStation] = []
-    @State private var iptv: [KyroRadioStation] = []
-    @State private var favorites: [KyroRadioStation] = []
-    @State private var searching = false
-    @State private var internetFailed = false
+    @State private var internet: KyroRadioSearchPage<KyroRadioStation> = .init(items: [], total: 0)
+    @State private var sources: KyroRadioSearchPage<KyroRadioStation> = .init(items: [], total: 0)
+    @State private var iptv: KyroRadioSearchPage<KyroRadioStation> = .init(items: [], total: 0)
+    @State private var possible: KyroRadioSearchPage<KyroRadioStation> = .init(items: [], total: 0)
+    @State private var favorites: KyroRadioSearchPage<KyroRadioStation> = .init(items: [], total: 0)
+    @State private var searchingLocal = false
+    @State private var publicStatus: KyroRadioPublicSearchStatus = .idle
+    @State private var expanded: Set<String> = []
     @FocusState private var focus: String?
+
+    /// Stations loaded per section. A section with more says so; nothing is cut silently.
+    static let sectionLimit = 300
+    /// Cards drawn in a collapsed row before "Show All".
+    static let rowLimit = 12
+    /// Radio Browser's page for a search.
+    static let publicLimit = 100
 
     var body: some View {
         TVRadioPushedPage(focusName: "RadioSearch") {
             VStack(alignment: .leading, spacing: 24) {
                 TVRadioPageHeader(title: "Search Radio", subtitle: "Internet Radio worldwide, your sources and IPTV music")
-                TVRadioFilterField(prompt: "Station, call sign or channel", text: $text, focus: $focus).focusSection()
+                TVRadioFilterField(prompt: "Station, call sign, channel or genre", text: $text, focus: $focus).focusSection()
             }
             .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
-            TVRadioStationShelf(title: "Your Favorites", stations: favorites, focus: $focus)
-            TVRadioStationShelf(title: "Your Sources", stations: sources, focus: $focus)
-            TVRadioStationShelf(title: "IPTV Music", stations: iptv, focus: $focus)
-            TVRadioStationShelf(title: "Internet Radio", stations: internet, focus: $focus)
-            Group {
-                if searching {
-                    TVRadioStatus(symbol: "magnifyingglass", title: "Searching…", isLoading: true)
-                } else if term.count >= 2, internet.isEmpty, sources.isEmpty, iptv.isEmpty, favorites.isEmpty {
-                    TVRadioStatus(symbol: "magnifyingglass", title: "No stations found",
-                                  message: internetFailed ? "Radio Browser didn’t answer; only your own sources were searched." : nil)
-                } else if internetFailed {
-                    Text("Radio Browser didn’t answer; only your own sources were searched.")
-                        .font(.system(size: 23)).foregroundStyle(KyroTheme.textSecondary)
-                }
-            }
-            .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
+            section("Your Favorites", favorites)
+            section("Your Sources", sources)
+            section("IPTV Music", iptv)
+            section("Possible Music Channels", possible,
+                    note: "Channels from your provider whose name or category mentions music. They play as audio.")
+            section("Internet Radio", internet)
+            statusBlock.padding(.horizontal, TVScreenLayout.pageHorizontalInset)
         }
         .defaultFocus($focus, "filter")
         .task(id: term) { await search() }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ page: KyroRadioSearchPage<KyroRadioStation>, note: String? = nil) -> some View {
+        if !page.items.isEmpty {
+            let heading = "\(title) · \(page.total.formatted())"
+            VStack(alignment: .leading, spacing: 8) {
+                if let note {
+                    Text(note).font(.system(size: 22)).foregroundStyle(KyroTheme.textSecondary)
+                        .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
+                }
+                if expanded.contains(title) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Text(heading).font(.siloHeadline).foregroundStyle(Color.siloOnSurface)
+                        TVRadioStationGrid(title: title, stations: page.items, focus: $focus)
+                        if page.hasMore {
+                            Text("Showing the best \(page.items.count.formatted()) of \(page.total.formatted()). Type more to narrow the search.")
+                                .font(.system(size: 22)).foregroundStyle(KyroTheme.textSecondary)
+                        }
+                    }
+                    .padding(.horizontal, TVScreenLayout.pageHorizontalInset)
+                } else {
+                    TVRadioStationShelf(title: heading, stations: Array(page.items.prefix(Self.rowLimit)), focus: $focus,
+                                        trailing: page.total > Self.rowLimit
+                                            ? ("Show All \(page.total.formatted())", { expanded.insert(title) }) : nil)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusBlock: some View {
+        let localEmpty = favorites.items.isEmpty && sources.items.isEmpty && iptv.items.isEmpty && possible.items.isEmpty
+        if term.count < 2 {
+            EmptyView()
+        } else if searchingLocal {
+            TVRadioStatus(symbol: "magnifyingglass", title: "Searching…", isLoading: true)
+        } else if publicStatus == .searching {
+            HStack(spacing: 16) {
+                ProgressView()
+                Text(localEmpty ? "Searching Internet Radio…" : "Still searching Internet Radio…")
+                    .font(.system(size: 23)).foregroundStyle(KyroTheme.textSecondary)
+            }
+        } else if localEmpty, internet.items.isEmpty {
+            TVRadioStatus(symbol: "magnifyingglass", title: "No stations found", message: publicStatus.message)
+        } else if let message = publicStatus.message, publicStatus != .noMatches {
+            Text(message).font(.system(size: 23)).foregroundStyle(KyroTheme.textSecondary)
+        }
     }
 
     private var term: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func search() async {
         let term = term
+        expanded = []
         guard term.count >= 2 else {
-            internet = []; sources = []; iptv = []; favorites = []; internetFailed = false
+            internet = .init(items: [], total: 0); sources = .init(items: [], total: 0)
+            iptv = .init(items: [], total: 0); possible = .init(items: [], total: 0); favorites = .init(items: [], total: 0)
+            publicStatus = .idle
             return
         }
         try? await Task.sleep(for: .milliseconds(400))
         guard !Task.isCancelled else { return }
-        searching = true
-        defer { searching = false }
-        let folded = KyroTVMusicIndexer.fold(term)
-        favorites = KyroIPTVMusicLibrary.shared.unifiedFavorites.map(\.station)
-            .filter { KyroTVMusicIndexer.fold(KyroRadioStationPresentation.title($0)).contains(folded) || KyroTVMusicIndexer.fold($0.name).contains(folded) }
-        await KyroIPTVMusicLibrary.shared.refresh()
-        iptv = KyroIPTVMusicLibrary.shared.search(term, limit: 40)
+        let started = ProcessInfo.processInfo.systemUptime
+        searchingLocal = true
+        publicStatus = .searching
+        let query = KyroRadioSearchQuery(term)
+        let saved = KyroIPTVMusicLibrary.shared.unifiedFavorites.map(\.station)
+        favorites = KyroRadioSearchPage(KyroRadioSearch.rank(saved, query: query, name: { KyroRadioStationPresentation.title($0) },
+                                                             metadata: { [$0.name] + $0.tags }).map(\.item),
+                                        limit: Self.sectionLimit)
+        let music = KyroIPTVMusicLibrary.shared
+        await music.refresh()
+        guard !Task.isCancelled else { return }
+        (iptv, possible) = music.search(term, limit: Self.sectionLimit)
         var found: [KyroRadioStation] = []
         let custom = KyroRadioCustomSources.shared
         for source in custom.sources where source.enabled {
             let index = await custom.index(for: source.id)
             var filter = KyroRadioCustomSourceIndex.Filter()
             filter.text = term
-            found += await Task.detached(priority: .userInitiated) { Array(index.stations(filter).prefix(40)) }.value
+            let limit = Self.sectionLimit
+            found += await Task.detached(priority: .userInitiated) { Array(index.stations(filter).prefix(limit)) }.value
         }
         guard !Task.isCancelled else { return }
-        sources = Array(found.prefix(40))
-        var query = KyroRadioQuery()
-        query.text = term
-        query.field = .name
-        do {
-            internet = try await KyroRadioBrowserClient.shared.stations(query, offset: 0, limit: 40)
-            internetFailed = false
-        } catch {
+        sources = KyroRadioSearchPage(KyroRadioSearch.rank(found, query: query, name: { KyroRadioStationPresentation.title($0) },
+                                                           metadata: { [$0.name] + $0.tags }).map(\.item),
+                                      limit: Self.sectionLimit)
+        searchingLocal = false
+        let localMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+        // SiriusXM genres: the directory is read at most once a day; a cached copy costs nothing.
+        if music.hasSiriusXM, let directory = await KyroXMPlaylistClient.shared.directoryForSearch() {
             guard !Task.isCancelled else { return }
-            internet = []
-            internetFailed = true
+            (iptv, possible) = music.search(term, limit: Self.sectionLimit, siriusXMDirectory: directory)
+        }
+        var publicQuery = KyroRadioQuery()
+        publicQuery.text = term
+        publicQuery.field = .name
+        guard let answer = try? await KyroRadioBrowserClient.shared.searchStations(publicQuery, limit: Self.publicLimit),
+              !Task.isCancelled else { return }
+        internet = KyroRadioSearchPage(answer.stations, limit: Self.sectionLimit)
+        publicStatus = answer.status
+        KyroLifecycleJournal.record("radio", "search",
+                                    "local_ms=\(localMs) iptv=\(iptv.total) possible=\(possible.total) sources=\(sources.total) favorites=\(favorites.total) public=\(Self.journalStatus(answer.status)) public_count=\(internet.total)")
+    }
+
+    private static func journalStatus(_ status: KyroRadioPublicSearchStatus) -> String {
+        switch status {
+        case .idle: "idle"
+        case .searching: "searching"
+        case .results: "results"
+        case .noMatches: "no_matches"
+        case .cached: "cached"
+        case .serviceUnavailable: "service_unavailable"
+        case .unreachable: "unreachable"
         }
     }
 }

@@ -162,14 +162,38 @@ enum KyroMusicClassifier {
         return words.contains(where: television.contains) || radioTelevisionPhrases.contains { joined.contains($0) }
     }
 
-    /// A radio name: "Radio", "Radios", an FM or AM frequency, "101.1 FM".
+    /// A radio name: "Radio", "Radios", an FM or AM frequency, "101.1 FM", "MIX 107.9".
     static func isRadio(_ text: String) -> Bool {
         let words = tokens(text)
         if words.contains("radio") || words.contains("radios") || words.contains("fm") { return true }
         if words.contains(where: { $0.count > 2 && $0.hasSuffix("fm") && $0.dropLast(2).allSatisfy(\.isNumber) }) { return true }
-        // "AM" only beside a frequency ("WGN 720 AM").
-        if words.contains("am"), words.contains(where: { $0.count >= 3 && $0.allSatisfy(\.isNumber) }) { return true }
-        return false
+        // Experimental 11: "AM" counts only directly beside an AM-band frequency ("WGN 720 AM",
+        // "AM 1010"). Experimental 10 accepted any three-digit number anywhere in the name, so an
+        // event title such as "Varsity: 2026 Spirit Celebration … 10:00 AM" read as radio.
+        for (index, word) in words.enumerated() where word == "am" {
+            let neighbours = [index > 0 ? words[index - 1] : nil, index + 1 < words.count ? words[index + 1] : nil]
+            if neighbours.contains(where: { $0.map(isAMFrequency) ?? false }) { return true }
+        }
+        return hasFMFrequency(text)
+    }
+
+    /// 530 to 1710 kHz, written as a whole number.
+    static func isAMFrequency(_ word: String) -> Bool {
+        guard (3...4).contains(word.count), word.allSatisfy(\.isNumber), let value = Int(word) else { return false }
+        return (530...1710).contains(value)
+    }
+
+    /// An FM-band frequency written with its decimal ("107.9", "88.5"), a station's usual name.
+    /// Whole numbers ("101") are not enough: channel numbers look the same.
+    static func hasFMFrequency(_ text: String) -> Bool {
+        let pattern = #"(?<![\d.])(\d{2,3})\.(\d)(?![\d.])"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, range: range).contains { match in
+            guard let whole = Range(match.range(at: 1), in: text), let tenth = Range(match.range(at: 2), in: text),
+                  let value = Double("\(text[whole]).\(text[tenth])") else { return false }
+            return (87.5...108.0).contains(value)
+        }
     }
 
     static func isAudioMusic(_ text: String) -> Bool {
@@ -187,8 +211,29 @@ enum KyroMusicClassifier {
         if isStingrayVideo(name) || isMusicTelevision(name) { return nil }
         if isRadio(name) && !isTelevision(name) { return .otherRadio }
         if isAudioMusic(name) && !isTelevision(name) { return .otherMusic }
+        if isPlainMusicCategory(name) { return .otherMusic }
         return nil
     }
+
+    /// Experimental 11: a category named only for music ("USA | Music", "UK | Music", "Música"),
+    /// with nothing else in it but a region. Experimental 10 needed an audio word as well, so the
+    /// owner's provider lost its "UK | Music" channels. Music television inside such a category is
+    /// still removed channel by channel (`channel(name:categoryCollection:)`), and a channel that
+    /// carries video is not rejected for that alone.
+    static func isPlainMusicCategory(_ name: String) -> Bool {
+        let words = tokens(name)
+        guard words.contains(where: { musicWords.contains($0) }), !isTelevision(name), !isMusicTelevision(name) else { return false }
+        let rest = words.filter { !musicWords.contains($0) && !regionWords.contains($0) && !$0.allSatisfy(\.isNumber) }
+        return rest.isEmpty
+    }
+
+    static let musicWords: Set<String> = ["music", "musica", "musique", "musik", "muziek", "musicas"]
+
+    /// Region and language prefixes providers put in front of category names.
+    static let regionWords: Set<String> = [
+        "us", "usa", "uk", "gb", "ca", "can", "au", "nz", "ie", "en", "eng", "es", "mx", "fr", "de", "it", "pt", "br",
+        "latino", "latin", "intl", "international", "world", "all",
+    ]
 
     /// One channel's collection. A brand in the channel's own name wins; music
     /// television is never included; otherwise the channel follows its
@@ -219,6 +264,41 @@ enum KyroMusicClassifier {
             if let manual = preferences.categoryAssignments[$0] { return manual.collection }
             return Self.category($0)
         })
+    }
+
+    // MARK: Possible music (Experimental 11)
+
+    /// Music genre and mood words. A channel with one of these in its own name or its category, and
+    /// no television marker, may be a 24/7 music channel even though the rules above did not place
+    /// it ("Christmas Jazz" in "24/7 | Relaxation", "OnePlay Ambient 1"). Such channels are offered in
+    /// Radio search, labelled apart, never added to a collection automatically.
+    static let musicGenreWords: Set<String> = [
+        "music", "musica", "musique", "musik", "jazz", "blues", "classical", "country", "rock", "hits", "oldies",
+        "soul", "gospel", "reggae", "ambient", "relax", "relaxation", "relaxing", "chill", "chillout", "lounge",
+        "lofi", "carols", "dance", "edm", "house", "techno", "trance", "disco", "funk", "rnb", "hiphop", "rap",
+        "metal", "punk", "indie", "acoustic", "piano", "orchestra", "symphony", "opera", "salsa", "bachata",
+        "merengue", "cumbia", "banda", "mariachi", "kpop", "mix", "songs", "jukebox", "unplugged", "instrumental",
+    ]
+
+    /// Words that mark television that is not a music service: sports, children's, news, films.
+    static let nonMusicMarkers: Set<String> = [
+        "sport", "sports", "nfl", "nba", "nhl", "mlb", "ncaa", "mls", "ppv", "espn", "flo", "dazn", "ufc", "wwe",
+        "golf", "tennis", "racing", "football", "soccer", "hockey", "baseball", "basketball", "varsity",
+        "kids", "kid", "children", "family", "junior", "cartoon", "cartoons", "toons", "cocomelon", "nick",
+        "news", "weather", "movie", "movies", "cinema", "film", "films", "vod", "series", "documentary",
+        "adult", "xxx", "shopping",
+    ]
+
+    /// A channel the rules left out of Radio that may still be a music service (see
+    /// `musicGenreWords`). Never music television, never with a non-music marker in its name or
+    /// category, and never one the listener excluded.
+    static func isPossibleMusic(name: String, category: String) -> Bool {
+        if isMusicTelevision(name) || isStingrayVideo(name) || isTelevision(name) { return false }
+        let nameWords = tokens(name), categoryWords = tokens(category)
+        if nameWords.contains(where: nonMusicMarkers.contains) || categoryWords.contains(where: nonMusicMarkers.contains) {
+            return false
+        }
+        return nameWords.contains(where: musicGenreWords.contains) || categoryWords.contains(where: musicGenreWords.contains)
     }
 
     /// Full-text terms searched once per catalog for channel-level brands.

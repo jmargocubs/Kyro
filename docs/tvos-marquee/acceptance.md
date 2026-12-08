@@ -181,3 +181,39 @@ Radio:
 Regression (Experimental 9 and earlier):
 - [ ] Movies and Series dropdowns: the Experimental 9 dropdown steps above still pass.
 - [ ] Alternate Feeds cards, the full-screen score, catch-up and Start Over look and behave as in Experimental 9.
+
+## Experimental 11 focus, Radio search, metadata and playback ownership
+Export the lifecycle journal (Play/Pause-hold) after this section. Research and findings:
+`docs/tvos-marquee/experimental-11-radio.md`.
+
+Live TV Back (the IMG_9222 failure):
+- [ ] Back from the guide: the category you came from is **bright white at once**, with no extra press, for a category at the top, middle and bottom of the list. Journal: `back_handoff_write … native_reset=true`, then `grid_real_focus value=false`, and **no** `routed_from_grid`.
+- [ ] Repeat the eight Experimental 10 checks that passed: entering categories, Back, Up/Down between categories, Right re-entry, repeated transitions, long-list bottoms, returning from full screen, browsing position, continuous preview.
+- [ ] Up from the guide never reaches the top menu; Up from the top of the sidebar does.
+
+Playback ownership (the simultaneous-audio report):
+- [ ] Play a Radio station, browse Home, Movies and Series, open a movie's details: Radio keeps playing.
+- [ ] From a movie's details press Play: Radio stops at once and only the movie is heard. Same for an **episode** from a series page, a version pick, and an extra. Journal: `playback owner_begin source=video yielded=radio`.
+- [ ] Close the movie: Radio does **not** start again by itself; the station shows paused.
+- [ ] Radio playing → open Live TV: the guide preview does not start by itself. Choose a channel: Radio stops, the preview plays.
+- [ ] Live TV preview or full screen playing → start a Radio station: Live TV stops, Radio plays.
+- [ ] Radio playing → start a Sports stream: Radio stops.
+- [ ] Rapid switching: Radio → movie → Back → Radio station → Live TV channel, quickly. Only one source is ever audible; the Playing badges follow.
+- [ ] A movie that fails to start still stops Radio, and Radio does not come back by itself.
+
+Radio search:
+- [ ] Search "christmas": the IPTV Music row shows a count and leads with Radio: Christmas Spirit, Country Christmas and Jolly Christmas; no Flo Sports channels.
+- [ ] Music Choice Classic Christmas, That's Christmas (UK | Music) and MIX 107.9 Edmonton appear if your provider carries them.
+- [ ] "Possible Music Channels" lists 24/7 music channels such as Christmas Jazz, Christmas Classics, Deep House Christmas Mix and OnePlay Ambient, labelled apart. One of them plays as audio.
+- [ ] A row with more than 12 stations offers "Show All N"; it expands to every match.
+- [ ] Search "holiday", "country", "rock", "jazz", "classical" and "sports talk", and an exact station name: the station named exactly leads.
+- [ ] If Radio Browser is down, your sources and IPTV results show first and the note says the service is temporarily unavailable (or unreachable). It is never "No stations found" while other results are shown.
+- [ ] Favorites and the Playing badge stay correct in search results.
+
+Live song metadata (SiriusXM through your provider):
+- [ ] Tune Radio: Jolly Christmas. Within about a minute the Lounge shows a song title and artist, and the album cover replaces the station logo. Journal: `radio xm_identity slug=jollychristmas`, `radio metadata_timing event=first_track ms=…`, `event=first_artwork ms=…`.
+- [ ] Leave it playing through a song change: title, artist and cover change within about a minute. Journal `event=track_change`.
+- [ ] Switch to another station while a cover is loading: the old cover never appears on the new station.
+- [ ] Music Choice, Stingray and other IPTV channels: the station logo and the guide entry stay; no song is invented.
+- [ ] Playback controls stay responsive while metadata and covers load.
+- [ ] Radio Previous and Next (untested in Experimental 10): step through stations from the Lounge; focus stays on the control.

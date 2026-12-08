@@ -435,6 +435,13 @@ enum TVLiveGuideSidebarFocus {
     /// The guide owns the remote's directions, and the top menu is inert, exactly while the grid
     /// reports real focus. Back does not change it; focus leaving the grid does.
     static func guideOwnsDirections(gridHasFocus: Bool) -> Bool { gridHasFocus }
+
+    /// Experimental 11: Back's one handoff still runs one turn after the entry reported ready only
+    /// if the page is still in sidebar mode on that entry. Re-entering the guide, or the viewer
+    /// already moving to another entry, drops it, so a late handoff never pulls focus back.
+    static func handoffStillWanted(isInGuide: Bool, sidebarFocus: TVLiveGuideFilter, entry: TVLiveGuideFilter) -> Bool {
+        !isInGuide && sidebarFocus == entry
+    }
 }
 
 // MARK: - Alternate feeds setting

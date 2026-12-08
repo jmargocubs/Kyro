@@ -504,3 +504,23 @@ this wrong three ways; the rules that replace them:
    write (Up/Down to the neighbouring entry, Left to the entry; Right or Select re-enter the guide).
 
 Evidence lines: `livetv guide_focus event=back_handoff_owed|back_handoff_write|binding|grid_real_focus|routed_from_grid`.
+
+### Experimental 11: the muted highlight after Back
+
+Physical result (IMG_9222): navigation passed in every direction, but after Back the category showed its
+muted selection (`isSelected`, white at 10 %) until the first Up or Down. That is exactly how the page draws
+while real focus is still on the grid in sidebar mode: the grid draws nothing outside the guide and the entry
+draws only its selection. A sidebar row with real focus is always solid white (`TVGuideSidebarStyle` reads
+`isFocused`), so a stale style is unlikely. The first press then reached the grid's router
+(`routed_from_grid`), whose write landed. So the single Experimental 10 binding write did not move real focus.
+
+The only structural difference from Settings' rail Back, which works on the device, is the native
+re-evaluation: Settings writes its binding *and* calls `resetFocus(in:)` on the rail's focus scope. The
+guide now does the same in its one handoff: the sidebar is a `focusScope`, the remembered entry is its
+`prefersDefaultFocus`, and the handoff writes the binding and calls `resetFocus(in: sidebarFocusScope)`. Both
+name one target, once, after the ready report. A handoff that is no longer wanted when it runs (the guide was
+re-entered, or the viewer moved on) is dropped (`handoffStillWanted`, journal `back_handoff_dropped`).
+
+Not changed: no timers, no retries, the grid is never disabled, the router fallback stays, and nothing paints
+white without real focus. Device evidence still decides: `back_handoff_write … native_reset=true` followed by
+`grid_real_focus value=false` (and no `routed_from_grid`) means the handoff landed.

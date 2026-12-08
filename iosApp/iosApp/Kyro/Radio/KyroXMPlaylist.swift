@@ -10,6 +10,10 @@ enum KyroXMPlaylist {
         let name: String
         let number: String
         let deeplink: String
+        /// Experimental 11: the directory's genres ("holiday") and one-line description, read for
+        /// Radio search. Optional, so an older or trimmed directory still decodes.
+        var genres: [String]? = nil
+        var shortDescription: String? = nil
     }
     struct Directory: Decodable { let results: [Channel] }
     struct Play: Decodable, Sendable {
@@ -27,8 +31,26 @@ enum KyroXMPlaylist {
         let expires: Date
     }
 
+    /// A channel name without the brand and the provider's decorations. Experimental 11: the owner's
+    /// provider names SiriusXM channels "Radio: Jolly Christmas", which read "radiojollychristmas"
+    /// against the directory's "jollychristmas", so no SiriusXM channel there ever resolved. "Radio"
+    /// and "SXM" are dropped everywhere (no two of the 180 directory channels collide without them,
+    /// checked 2026-12-08), a leading region ("US:", "USA |") and a trailing quality ("HD") too.
     static func key(_ value: String) -> String {
-        KyroMusicClassifier.tokens(value).filter { !["siriusxm", "sirius", "xm"].contains($0) }.joined()
+        var words = KyroMusicClassifier.tokens(value).filter { !brandWords.contains($0) }
+        while words.count > 1, let first = words.first, regionWords.contains(first) { words.removeFirst() }
+        while words.count > 1, let last = words.last, qualityWords.contains(last) { words.removeLast() }
+        return words.joined()
+    }
+
+    static let brandWords: Set<String> = ["siriusxm", "sirius", "xm", "sxm", "radio"]
+    static let regionWords: Set<String> = ["us", "usa", "ca", "uk", "en"]
+    static let qualityWords: Set<String> = ["hd", "fhd", "sd", "uhd", "4k", "hevc"]
+
+    /// Search words the directory gives a resolved channel: its genres and short description.
+    static func searchMetadata(name: String, guideID: String?, directory: [Channel]) -> [String] {
+        guard let channel = resolve(name: name, guideID: guideID, directory: directory) else { return [] }
+        return (channel.genres ?? []) + [channel.shortDescription ?? ""].filter { !$0.isEmpty }
     }
 
     /// Exact directory identity only. IPTV channel indices are NOT SiriusXM channel numbers.
@@ -97,6 +119,12 @@ enum KyroXMPlaylist {
     static func listing(_ data: Data, channel: Channel, now: Date) -> Listing? {
         evaluate(data, channel: channel, now: now).listing
     }
+
+    /// Experimental 11: the shortest wait between two listing requests for the playing channel. The
+    /// server's `Cache-Control: max-age` (45 s, measured 2026-12-08) still applies when it is longer.
+    /// Experimental 10 waited 120 s, so a new song could take two minutes to appear. One channel,
+    /// only while it plays: about 37 KB a minute, against 1.45 MB every two minutes for `/api/feed`.
+    static let stationFloor: TimeInterval = 60
 
     static func httpDate(_ value: String?) -> Date? {
         guard let value else { return nil }
@@ -191,7 +219,15 @@ actor KyroXMPlaylistClient {
         return .init(listing: result.listing, delay: delay(until: nextStationRequest), reason: result.reason)
     }
 
-    private func delay(until deadline: Date) -> TimeInterval { max(120, deadline.timeIntervalSince(now())) }
+    private func delay(until deadline: Date) -> TimeInterval {
+        max(KyroXMPlaylist.stationFloor, deadline.timeIntervalSince(now()))
+    }
+
+    /// The directory for Radio search: the cached copy, or one bounded read under the same
+    /// once-a-day floor and back-off as playback. Nil when it is unavailable; search goes on.
+    func directoryForSearch() async -> [KyroXMPlaylist.Channel]? {
+        await readDirectory()
+    }
 
     private func readDirectory() async -> [KyroXMPlaylist.Channel]? {
         let time = now()
@@ -238,14 +274,14 @@ actor KyroXMPlaylistClient {
         }
         stationLoading = true
         defer { stationLoading = false }
-        nextStationRequest = time.addingTimeInterval(120)
+        nextStationRequest = time.addingTimeInterval(KyroXMPlaylist.stationFloor)
         let response = await fetch(path, kind: "station")
         guard !Task.isCancelled else { return .init(listing: nil, reason: "cancelled") }
         let received = now()
         let result = response.reason == "ok" ? response.data.map { KyroXMPlaylist.evaluate($0, channel: channel, now: received) }
             ?? .init(listing: nil, reason: "station_decode") : .init(listing: nil, reason: response.reason)
         let accepted = response.reason == "ok" && !["station_decode", "channel_mismatch"].contains(result.reason)
-        let wait = KyroXMPlaylist.wait(response: response.http, now: received, floor: 120, accepted: accepted)
+        let wait = KyroXMPlaylist.wait(response: response.http, now: received, floor: KyroXMPlaylist.stationFloor, accepted: accepted)
         nextStationRequest = max(nextStationRequest, received.addingTimeInterval(wait))
         let freshness = response.http.map(KyroXMPlaylist.freshness) ?? 0
         if accepted, !response.noStore, freshness > 0, let data = response.data {

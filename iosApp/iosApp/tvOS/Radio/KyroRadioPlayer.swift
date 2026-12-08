@@ -85,6 +85,11 @@ final class KyroRadioPlayer {
     @ObservationIgnored private var providerOwnsTrack = false
     @ObservationIgnored private var trackVerified = false
     @ObservationIgnored private var activityCheckpoint: Task<Void, Never>?
+    /// Experimental 11 measurements: when the current tune started, and whether its first song
+    /// and first album cover were already timed. Journal only (`radio metadata_timing`).
+    @ObservationIgnored private var tuneStartedAt: TimeInterval?
+    @ObservationIgnored private var timedFirstTrack = false
+    @ObservationIgnored private var timedFirstArtwork = false
     /// Why the last start failed before the machine's own reasons apply (Apple TV transport rules).
     private(set) var transportNote: String?
     @ObservationIgnored private let logger = Logger(
@@ -179,6 +184,9 @@ final class KyroRadioPlayer {
         clearTrack(publish: false)
         artwork = nil
         stationArtwork = nil
+        tuneStartedAt = ProcessInfo.processInfo.systemUptime
+        timedFirstTrack = false
+        timedFirstArtwork = false
         apply { $0.play(station) }
         loadArtwork(for: station)
     }
@@ -593,6 +601,7 @@ final class KyroRadioPlayer {
         artwork = stationArtwork
         track = next
         logger.info("radio track source=\(next.source.rawValue, privacy: .public) artist=\(next.artist != nil) album=\(next.album != nil)")
+        recordMetadataTiming(first: &timedFirstTrack, event: "track", source: next.source.rawValue)
         trackEntryID = nil
         if verified { recordSong(next, station: station) }
         publishNowPlayingInfo()
@@ -629,6 +638,18 @@ final class KyroRadioPlayer {
               track?.identity == identity else { return }
         artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         publishNowPlayingInfo()
+        recordMetadataTiming(first: &timedFirstArtwork, event: "artwork", source: track?.source.rawValue ?? "unknown")
+    }
+
+    /// Journal: milliseconds from choosing the station to its first song or first album cover, and
+    /// each later track change. Source kind only; never a station, song or address.
+    private func recordMetadataTiming(first: inout Bool, event: String, source: String) {
+        guard let started = tuneStartedAt else { return }
+        let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+        let kind = station?.iptv.map { $0.collection.rawValue } ?? (station?.customSourceID != nil ? "custom" : "internet")
+        KyroLifecycleJournal.record("radio", "metadata_timing",
+                                    "event=\(first ? event + "_change" : "first_" + event) ms=\(ms) source=\(source) station_kind=\(kind)")
+        first = true
     }
 
     // MARK: Provider now playing

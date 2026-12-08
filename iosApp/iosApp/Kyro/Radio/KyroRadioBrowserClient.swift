@@ -10,6 +10,9 @@ enum KyroRadioBrowserError: Error, Equatable, Sendable {
     case badResponse
     /// The station's playlist had no playable stream.
     case emptyPlaylist
+    /// Experimental 11: a mirror answered, but only with server errors (503 "no available
+    /// server", other 5xx, 429). The service is down or overloaded, not the listener's network.
+    case serverError
 }
 
 /// Radio Browser access, following its integration guidance
@@ -106,6 +109,67 @@ actor KyroRadioBrowserClient {
         return try Self.decodeStations(data)
     }
 
+    // MARK: Search (Experimental 11)
+
+    /// Per-request timeout for interactive search: three mirrors stay well under 20 seconds.
+    static let searchTimeout: TimeInterval = 6
+    /// After every mirror failed, search does not ask again for this long; it answers at once from
+    /// saved results or with the failure. Bounded traffic while the service is down.
+    static let searchOutageHold: TimeInterval = 60
+    /// Saved answers older than this are not offered.
+    static let savedSearchLifetime: TimeInterval = 24 * 60 * 60
+
+    struct PublicSearch: Sendable {
+        let stations: [KyroRadioStation]
+        let status: KyroRadioPublicSearchStatus
+    }
+
+    private var searchOutage: (until: Date, error: KyroRadioBrowserError)?
+
+    /// Radio search's public part. Never throws: a failure is a status, never an empty success,
+    /// and an earlier answer for the same query is offered, marked as saved. Throws only on
+    /// cancellation, so a superseded search leaves quietly.
+    func searchStations(_ query: KyroRadioQuery, limit: Int) async throws -> PublicSearch {
+        let path = "/json/stations/search"
+        let items = query.queryItems(offset: 0, limit: limit)
+        let key = Self.cacheKey(path, items)
+        if let outage = searchOutage, now() < outage.until {
+            return saved(key) ?? .init(stations: [], status: Self.status(for: outage.error))
+        }
+        do {
+            let data = try await get(path, items, lifetime: Self.responseLifetime, timeout: Self.searchTimeout)
+            let stations = try Self.decodeStations(data)
+            searchOutage = nil
+            return .init(stations: stations, status: stations.isEmpty ? .noMatches : .results(count: stations.count))
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let failure = error as? KyroRadioBrowserError ?? .unavailable
+            if failure == .unavailable || failure == .serverError {
+                searchOutage = (now().addingTimeInterval(Self.searchOutageHold), failure)
+            }
+            return saved(key) ?? .init(stations: [], status: Self.status(for: failure))
+        }
+    }
+
+    static func status(for error: KyroRadioBrowserError) -> KyroRadioPublicSearchStatus {
+        error == .serverError ? .serviceUnavailable : .unreachable
+    }
+
+    /// An earlier answer to the same query from this session's bounded memory cache.
+    private func saved(_ key: String) -> PublicSearch? {
+        guard let entry = memory[key], now().timeIntervalSince(entry.date) <= Self.savedSearchLifetime,
+              let stations = try? Self.decodeStations(entry.data), !stations.isEmpty else { return nil }
+        return .init(stations: stations, status: .cached(count: stations.count, savedAt: entry.date))
+    }
+
+    static func cacheKey(_ path: String, _ items: [URLQueryItem]) -> String {
+        var components = URLComponents()
+        components.path = path
+        components.queryItems = items.isEmpty ? nil : items
+        return components.string ?? path
+    }
+
     /// The same coalesced directory endpoint; an on-disk cache lets the
     /// recommendations render before any network request, even offline.
     func recommendationPool(_ query: KyroRadioQuery, cachedOnly: Bool) async -> [KyroRadioStation] {
@@ -194,7 +258,8 @@ actor KyroRadioBrowserClient {
     // MARK: Requests
 
     private func get(_ path: String, _ items: [URLQueryItem], lifetime: TimeInterval,
-                     persistent: Bool = false, staleLimit: TimeInterval = .infinity) async throws -> Data {
+                     persistent: Bool = false, staleLimit: TimeInterval = .infinity,
+                     timeout: TimeInterval = KyroRadioBrowserClient.requestTimeout) async throws -> Data {
         var components = URLComponents()
         components.path = path
         components.queryItems = items.isEmpty ? nil : items
@@ -208,7 +273,7 @@ actor KyroRadioBrowserClient {
         if let running = inFlight[key] {
             shared = running
         } else {
-            shared = SharedRequest(Task { try await self.fetch(components) })
+            shared = SharedRequest(Task { try await self.fetch(components, timeout: timeout) })
             inFlight[key] = shared
         }
         shared.join()
@@ -236,16 +301,19 @@ actor KyroRadioBrowserClient {
         }
     }
 
-    private func fetch(_ components: URLComponents) async throws -> Data {
+    private func fetch(_ components: URLComponents, timeout: TimeInterval = KyroRadioBrowserClient.requestTimeout) async throws -> Data {
         let hosts = await candidateHosts()
         var lastError: Error = KyroRadioBrowserError.unavailable
+        // Experimental 11: one mirror answering with a server error means the service is down,
+        // even when the other attempts never connected (stale mirror names no longer in DNS).
+        var sawServerError = false
         for host in hosts.prefix(Self.maxAttempts) {
             try Task.checkCancellation()
             var parts = components
             parts.scheme = "https"
             parts.host = host
             guard let url = parts.url else { throw KyroRadioBrowserError.badResponse }
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.requestTimeout)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
             request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             sentRequests.append(url)
@@ -260,7 +328,8 @@ actor KyroRadioBrowserClient {
                 case 429, 500...599:
                     // Rate limited or down: rest this mirror and try another.
                     failedMirrors[host] = now()
-                    lastError = KyroRadioBrowserError.unavailable
+                    sawServerError = true
+                    lastError = KyroRadioBrowserError.serverError
                 default:
                     throw KyroRadioBrowserError.badResponse
                 }
@@ -272,10 +341,10 @@ actor KyroRadioBrowserClient {
                 throw KyroRadioBrowserError.badResponse
             } catch {
                 failedMirrors[host] = now()
-                lastError = KyroRadioBrowserError.unavailable
+                if !sawServerError { lastError = KyroRadioBrowserError.unavailable }
             }
         }
-        throw lastError
+        throw sawServerError ? KyroRadioBrowserError.serverError : lastError
     }
 
     /// The preferred mirror first, then the others in random order, mirrors
