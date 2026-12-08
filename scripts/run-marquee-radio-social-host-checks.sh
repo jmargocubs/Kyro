@@ -14,5 +14,5 @@ xcrun swiftc -D KYRO_STANDALONE_TESTS -D KYRO_TV_RADIO_HOST_CHECKS -D KYRO_SMART
   "$APP"/tvOS/Social/TVLetterboxdText.swift \
   "$APP"/Kyro/Sports/Playback/KyroSportsPlaybackCoordinator.swift \
   "$APP"/tvOS/LiveTV/TVSmartStreamSelection.swift "$APP"/tvOS/LiveTV/TVLiveForegroundIntent.swift \
-  "$APP"/tvOS/LiveTV/TVLiveGuideLogic.swift
+  "$APP"/tvOS/LiveTV/TVLiveGuideLogic.swift "$APP"/tvOS/Navigation/TVTopMenuPanelFocus.swift
 "$OUTPUT/checks"

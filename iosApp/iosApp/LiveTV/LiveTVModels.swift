@@ -862,18 +862,23 @@ final class LiveTVPlaybackController {
         let channelID = observation.channelID
         let requestedAt = observation.requestedAt
         cancelSmartTimers()
-        smartTimers.append(scheduler.schedule(after: TVSmartStreamObservation.measurementDelaySeconds) { [weak self] in
-            guard let self, var current = self.smartObservation, current.channelID == channelID,
-                  current.requestedAt == requestedAt else { return }
-            let write = current.refine(self.smartStreamMeasurement?(), day: self.smartDay)
-            self.smartObservation = current
-            self.storeSmartWrite(write, channelID: current.channelID)
-        })
+        // Two local reads of the engine's measurement (6 s, then 15 s for late sources). A read
+        // that finds nothing new writes nothing.
+        for delay in [TVSmartStreamObservation.measurementDelaySeconds,
+                      TVSmartStreamObservation.lateMeasurementDelaySeconds] {
+            smartTimers.append(scheduler.schedule(after: delay) { [weak self] in
+                guard let self, var current = self.smartObservation, current.channelID == channelID,
+                      current.requestedAt == requestedAt else { return }
+                let write = current.refine(self.smartStreamMeasurement?(), day: self.smartDay)
+                self.smartObservation = current
+                self.storeSmartWrite(write, channelID: current.channelID)
+            })
+        }
         smartTimers.append(scheduler.schedule(after: TVSmartStreamObservation.stableAfterSeconds + 0.5) { [weak self] in
             guard let self, var current = self.smartObservation, current.channelID == channelID,
                   current.requestedAt == requestedAt else { return }
-            _ = current.measure(self.smartStreamMeasurement?())
-            let write = current.checkpoint(at: self.scheduler.now, day: self.smartDay)
+            let write = current.checkpoint(at: self.scheduler.now, measurement: self.smartStreamMeasurement?(),
+                                           day: self.smartDay)
             self.smartObservation = current
             self.storeSmartWrite(write, channelID: current.channelID)
         })

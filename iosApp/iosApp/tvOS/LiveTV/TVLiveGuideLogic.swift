@@ -326,10 +326,9 @@ struct TVLiveGuideHomeState: Equatable {
 /// still disabled. The binding then held the sidebar entry while real focus stayed on the grid;
 /// writing the same value again changes nothing.
 ///
-/// The fix has two parts, both driven by where real focus is (the grid reports its own focus):
-/// a claim that re-checks after the update and clears the binding before re-writing it, and a
-/// router so remote input that still reaches the grid while the page is in sidebar mode moves
-/// through categories instead of channels.
+/// Experimental 8 added a router so remote input that still reaches the grid while the page is in
+/// sidebar mode moves through categories instead of channels. That router stays as the last
+/// resort. Its timed claim was replaced in Experimental 9 by `TVLiveGuideGridRelease`.
 enum TVLiveGuideSidebarFocus {
     enum Move: Equatable { case up, down, left, right, select }
 
@@ -367,31 +366,74 @@ enum TVLiveGuideSidebarFocus {
         return entries[min(max(index + offset, 0), entries.count - 1)]
     }
 
-    /// A bounded claim of the sidebar entry after Back. Each step looks at real focus first.
-    struct Claim: Equatable {
-        enum Step: Equatable {
-            /// Real focus has left the grid: the sidebar (or wherever the viewer went) has it.
-            case done
-            /// Write the target. `clearFirst` when the binding already names it, because the same
-            /// value would not reach the focus engine.
-            case write(clearFirst: Bool)
-            /// Attempts exhausted; the router still keeps Up and Down on categories.
-            case giveUp
-        }
+}
 
-        let target: TVLiveGuideFilter
-        private(set) var attempts = 0
-        /// Milliseconds before each attempt: after SwiftUI's commit, then across the 0.2 s unfold.
-        static let delays: [Int] = [40, 120, 260, 450]
+// MARK: - Back to the sidebar (Experimental 9)
 
-        init(target: TVLiveGuideFilter) { self.target = target }
+/// Experimental 8 physical test: one Back unfolded the sidebar, but the white
+/// selection stayed on the guide grid and the first Up or Down was needed before the sidebar
+/// looked focused.
+///
+/// Two things caused it:
+/// - **Focus never had a reason to leave the grid.** In sidebar mode the grid stayed an enabled,
+///   focusable view. Experimental 8 then asked the focus engine to move focus elsewhere with up to
+///   five timed `FocusState` writes. The engine kept focus on a view that was still a valid
+///   target, and the claim gave up. Only the next remote press, routed by the grid, moved focus.
+/// - **The white selection followed the binding, not the page.** Grid cells drew white whenever the
+///   focus binding named `.guideGrid`, which it still did after Back.
+///
+/// The fix makes the grid release focus instead of asking the engine to take it. Back starts a
+/// release while the grid really holds focus. During the release the grid is disabled and is not
+/// a focus target, so the engine moves focus itself, as it always does when the focused item goes
+/// away, to the content region's default: the remembered sidebar entry. The release ends the
+/// moment the grid reports that it lost focus, so Right enters the guide again at once. One
+/// corrective write covers a repair that landed elsewhere on the page. No timed retries.
+struct TVLiveGuideGridRelease: Equatable {
+    /// The sidebar entry focus is returning to, while the grid lets go.
+    private(set) var target: TVLiveGuideFilter?
 
-        mutating func next(gridHasFocus: Bool, bindingNamesTarget: Bool) -> Step {
-            guard gridHasFocus else { return .done }
-            guard attempts < Self.delays.count else { return .giveUp }
-            attempts += 1
-            return .write(clearFirst: bindingNamesTarget)
-        }
+    /// While true the grid is disabled and draws no selection.
+    var isReleasing: Bool { target != nil }
+
+    /// A release still running after this long ends without a write; the Experimental 8 router
+    /// still keeps Up and Down on categories. A safety net only, never a retry.
+    static let failSafeMilliseconds = 700
+
+    /// The page entered sidebar mode. Starts a release only while the grid really holds focus.
+    mutating func begin(target: TVLiveGuideFilter, gridHasFocus: Bool, isInGuide: Bool) -> Bool {
+        guard gridHasFocus, !isInGuide else { return false }
+        self.target = target
+        return true
+    }
+
+    enum Outcome: Equatable {
+        /// No release was running.
+        case none
+        /// Real focus reached the remembered entry.
+        case landed
+        /// The engine's repair landed on another place on the page: one write moves it.
+        case correct(TVLiveGuideFilter)
+        /// Focus went somewhere off the page, such as the top menu. Nothing is written.
+        case leftPage
+    }
+
+    /// The grid reported that real focus left it. `focusedEntry` is the sidebar entry the binding
+    /// names, if any; `focusOnPage` is whether the binding names any target on this page.
+    mutating func gridLostFocus(focusedEntry: TVLiveGuideFilter?, focusOnPage: Bool) -> Outcome {
+        guard let target else { return .none }
+        self.target = nil
+        if focusedEntry == target { return .landed }
+        return focusOnPage ? .correct(target) : .leftPage
+    }
+
+    /// The guide was entered again, or the fail-safe expired: the grid is a focus target again.
+    mutating func end() { target = nil }
+
+    /// Whether the grid draws its white selection. Only while the page is in the guide and the
+    /// binding names the grid, never during a release. A stale binding after Back, with the page
+    /// already in sidebar mode, draws nothing.
+    static func drawsSelection(bindingIsGrid: Bool, isInGuide: Bool, isReleasing: Bool) -> Bool {
+        bindingIsGrid && isInGuide && !isReleasing
     }
 }
 

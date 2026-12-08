@@ -476,7 +476,8 @@ struct TVLivePlayerView: View {
                                        archive: session.activeArchive, position: replayPosition(at: context.date),
                                        pendingSeek: pendingSeek, notice: notice,
                                        actions: layer == .controls ? actions : [], selected: action,
-                                       chips: layer == .controls ? streamChips : [], caption: caption(for:))
+                                       chips: layer == .controls ? streamChips : [],
+                                       score: layer == .controls ? streamScore : nil, caption: caption(for:))
                 }
                 .transition(.opacity)
             case .guide:
@@ -490,6 +491,15 @@ struct TVLivePlayerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+
+    /// Experimental 9: the playing stream's score from the same local summary as Sports and
+    /// Alternate Feeds. Re-read when a play's measurement lands (`smartStreamRevision`). A replay
+    /// is never sampled, so it shows no score.
+    private var streamScore: TVSmartStreamSelection.Summary? {
+        _ = service.smartStreamRevision
+        guard !isReplay else { return nil }
+        return service.tvStreamSummaries(for: [channel])[channel.id]
     }
 
     /// Facts the engine reports for this stream, never estimates.

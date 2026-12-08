@@ -992,8 +992,18 @@ struct TVMainTabView: View {
         }
         panelEntersFocus = false
         panelHasFocus = false
-        // The bar reports the panel again when focus lands back on its tab.
-        focusedBarPanel = nil
+        // Eligibility follows actual bar focus only (Experimental 9). A sideways move has already
+        // reported the new tab's dropdown before this stale preview closes, and the bar does not
+        // report again when focus returns to a tab whose binding never changed.
+        let eligible = TVTopMenuPanelFocusPolicy.focusedBarPanelAfterClose(focusedBarPanel,
+                                                                           closesForAction: action != nil)
+        if eligible != focusedBarPanel {
+            focusedBarPanel = eligible
+        }
+        TVFocusDiagnostics.value("state", "Shell", "panelClosed",
+                                 "closed=\(panel) eligible=\(eligible.map { "\($0)" } ?? "none")")
+        KyroLifecycleJournal.record("navigation", "dropdown_close",
+                                    "eligible_kept=\(eligible != nil) for_action=\(action != nil)")
 
         // Restore the panel's tab/avatar before the action so a route push
         // can take focus and dismissing a confirmation returns to the bar.
@@ -1016,6 +1026,7 @@ struct TVMainTabView: View {
         switch TVTopMenuPanelFocusPolicy.panelReportedFocus(hasFocus: hasFocus,
                                                             panelEntered: panelEntersFocus) {
         case .enter:
+            KyroLifecycleJournal.record("navigation", "dropdown_entered", "was_open=\(openPanel == panel)")
             panelEntersFocus = true
             panelHasFocus = true
             if openPanel != panel {

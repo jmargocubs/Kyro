@@ -442,6 +442,11 @@ struct TVTopMenuBar: View {
             }
             lastBarFocus = actualItem
             if openPanel != nil || refocusAfterClose {
+                // Experimental 9 evidence: a departure without a Down heading while this tab's own
+                // dropdown is open would pull focus back out of that dropdown.
+                if let openPanel, openPanel == dwellTarget(for: actualItem) {
+                    KyroLifecycleJournal.record("navigation", "dropdown_departure_reclaimed", "own_panel_open=true")
+                }
                 refocusAfterClose = false
                 claimBarFocus(actualItem)
             } else {

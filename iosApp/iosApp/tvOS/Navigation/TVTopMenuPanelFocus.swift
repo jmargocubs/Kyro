@@ -48,6 +48,24 @@ enum TVTopMenuPanelFocusPolicy {
         hasFocus && !panelEntered ? .enter : .none
     }
 
+    /// The focused bar element's dropdown after a dropdown closes (Experimental 9).
+    ///
+    /// Experimental 8 physical test: the Movies or Series dropdown opened, but Down often did not
+    /// enter it; it sometimes took about five tries. Cause: closing a dropdown always cleared the
+    /// eligible panel. Moving from Movies to Series with the Movies preview open runs two steps in
+    /// order: the bar reports Series as the eligible panel, then closes the stale Movies preview.
+    /// The close erased the Series report. After the dwell the Series dropdown opened and drew, but
+    /// its composite was not focusable, so Down could not enter it. It became eligible again only if
+    /// the close happened to disturb bar focus and the bar re-pinned its tab, which is intermittent.
+    ///
+    /// Eligibility belongs to actual bar focus alone. A close keeps it, because focus is still on, or
+    /// returning to, a bar element. Only a close followed by an action (a route push, a sheet) clears
+    /// it, since focus leaves the bar; reaching the page clears it as well (`markContentOwnsFocus`).
+    static func focusedBarPanelAfterClose<Panel: Equatable>(_ focusedBarPanel: Panel?,
+                                                            closesForAction: Bool) -> Panel? {
+        closesForAction ? nil : focusedBarPanel
+    }
+
     /// A dwell preview shown for another element closes when bar focus moves on. Evaluated on every
     /// actual bar focus change, never gated by menu ownership. `focusedElementPanel` is the
     /// dropdown the newly focused element offers, or nil (Home, Live TV, Search, Settings...).

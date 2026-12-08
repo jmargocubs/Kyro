@@ -38,6 +38,10 @@ struct KyroTVRadioSocialHostChecks {
         experimental8Scoring()
         experimental8Radio()
         experimental8SidebarFocus()
+        experimental9GuideRelease()
+        experimental9Dropdowns()
+        experimental9Cards()
+        experimental9SharedScore()
         print("\(passed) checks passed, \(failures) failed")
         if failures > 0 { exit(1) }
     }
@@ -816,21 +820,215 @@ struct KyroTVRadioSocialHostChecks {
               "held at either end")
         check(Sidebar.neighbor(of: .category("Hidden"), offset: 1, in: entries) == .favorites, "a list no longer shown goes to the first")
 
-        var claim = Sidebar.Claim(target: nhl)
-        check(claim.next(gridHasFocus: true, bindingNamesTarget: false) == .write(clearFirst: false), "first attempt writes")
-        check(claim.next(gridHasFocus: true, bindingNamesTarget: true) == .write(clearFirst: true),
-              "a binding that already names the entry is cleared first, so the write reaches the focus engine")
-        check(claim.next(gridHasFocus: false, bindingNamesTarget: true) == .done, "done once the grid lets go")
-        var exhausted = Sidebar.Claim(target: nhl)
-        for _ in Sidebar.Claim.delays { _ = exhausted.next(gridHasFocus: true, bindingNamesTarget: true) }
-        check(exhausted.next(gridHasFocus: true, bindingNamesTarget: true) == .giveUp, "attempts are bounded")
-
         var state = TVLiveGuideHomeState()
         state.choose(nhl)
         state.focusedRow("p:7")
         check(state.back() && !state.isInGuide && state.sidebarFocus == nhl && state.rowFocus[nhl] == "p:7",
               "Back returns to the chosen category and keeps the guide row for re-entry")
         check(!state.back(), "a second Back leaves Live TV")
+    }
+
+    // MARK: Experimental 9
+
+    static func experimental9GuideRelease() {
+        typealias Release = TVLiveGuideGridRelease
+        let nhl = TVLiveGuideFilter.category("USA | NHL")
+        var state = TVLiveGuideHomeState()
+        state.choose(nhl)
+        state.focusedProgram("prog:1", on: "p:7")
+        check(Release.drawsSelection(bindingIsGrid: true, isInGuide: state.isInGuide, isReleasing: false),
+              "the entered guide draws its white selection")
+
+        // One Back: the page is in sidebar mode while the binding still names the grid (Experimental 8 test).
+        check(state.back() && state.sidebarFocus == nhl, "Back returns to the category the guide came from")
+        check(!Release.drawsSelection(bindingIsGrid: true, isInGuide: state.isInGuide, isReleasing: false),
+              "a stale grid binding draws no white selection once the page is in sidebar mode")
+
+        var release = Release()
+        check(!release.begin(target: nhl, gridHasFocus: true, isInGuide: true), "no release while still in the guide")
+        check(!release.begin(target: nhl, gridHasFocus: false, isInGuide: false) && !release.isReleasing,
+              "no release when the sidebar already holds real focus")
+        check(release.begin(target: nhl, gridHasFocus: true, isInGuide: state.isInGuide) && release.isReleasing,
+              "Back with real focus on the grid starts the release: the grid stops being a focus target")
+        check(!Release.drawsSelection(bindingIsGrid: true, isInGuide: true, isReleasing: true),
+              "a releasing grid never draws a selection")
+        check(release.gridLostFocus(focusedEntry: nhl, focusOnPage: true) == .landed && !release.isReleasing,
+              "the engine's own move lands on the remembered category in one Back, and the grid is reachable again")
+        check(release.gridLostFocus(focusedEntry: nhl, focusOnPage: true) == .none, "a second loss report changes nothing")
+
+        var elsewhere = Release()
+        _ = elsewhere.begin(target: nhl, gridHasFocus: true, isInGuide: false)
+        check(elsewhere.gridLostFocus(focusedEntry: .all, focusOnPage: true) == .correct(nhl),
+              "a repair onto another sidebar entry gets exactly one corrective write")
+        var preview = Release()
+        _ = preview.begin(target: nhl, gridHasFocus: true, isInGuide: false)
+        check(preview.gridLostFocus(focusedEntry: nil, focusOnPage: true) == .correct(nhl),
+              "a repair onto the Now Playing card is corrected to the category")
+        var away = Release()
+        _ = away.begin(target: nhl, gridHasFocus: true, isInGuide: false)
+        check(away.gridLostFocus(focusedEntry: nil, focusOnPage: false) == .leftPage,
+              "focus that left the page (top menu) is never pulled back")
+        var reentered = Release()
+        _ = reentered.begin(target: nhl, gridHasFocus: true, isInGuide: false)
+        reentered.end()
+        check(!reentered.isReleasing && Release.drawsSelection(bindingIsGrid: true, isInGuide: true, isReleasing: false),
+              "re-entering the guide (or the fail-safe) ends the release")
+        check(Release.failSafeMilliseconds > 0 && Release.failSafeMilliseconds <= 1_000, "the fail-safe is a single bound")
+
+        // Category navigation and re-entry keep the remembered row (preview and guide unchanged).
+        state.focusedSidebar(.category("UK | Sports"))
+        check(!state.isInGuide && state.filter == .category("UK | Sports"), "Up and Down in the sidebar only change the list")
+        state.focusedSidebar(nhl)
+        state.choose(nhl)
+        check(state.restoredRow(in: ["p:1", "p:7"]) == "p:7" && state.restoredProgramID == "prog:1",
+              "re-entering the category returns to the same channel and programme")
+    }
+
+    static func experimental9Dropdowns() {
+        typealias Policy = TVTopMenuPanelFocusPolicy
+        let movies = "movies", series = "series"
+
+        // Movies preview open, then bar focus moves to Series: the bar reports Series, then the stale
+        // Movies preview closes. Experimental 8 cleared the report here.
+        var focusedBarPanel: String? = series
+        var openPanel: String? = movies
+        check(Policy.closesStalePreview(openPanel: openPanel, panelEntered: false, focusedElementPanel: series),
+              "moving to Series closes the Movies preview")
+        check(!Policy.isEligible(series, focusedBarPanel: nil, openPanel: series, panelEntered: false),
+              "root cause: with the report erased, the open Series dropdown is not a focus target")
+        openPanel = nil
+        focusedBarPanel = Policy.focusedBarPanelAfterClose(focusedBarPanel, closesForAction: false)
+        openPanel = series // the Series dwell
+        check(focusedBarPanel == series && Policy.isEligible(series, focusedBarPanel: focusedBarPanel,
+                                                             openPanel: openPanel, panelEntered: false),
+              "after switching tabs, the open Series dropdown is the native Down destination")
+        check(!Policy.participatesInFocus(movies, focusedBarPanel: focusedBarPanel, openPanel: openPanel, panelEntered: false),
+              "the closed Movies dropdown is out of the focus graph")
+
+        // Repeated entry, Back and re-entry, alternating tabs: no stale state.
+        var entered = false
+        for round in 0..<12 {
+            let tab = round.isMultiple(of: 2) ? movies : series
+            focusedBarPanel = tab          // bar focus on the tab
+            openPanel = tab                // dwell preview
+            check(Policy.isEligible(tab, focusedBarPanel: focusedBarPanel, openPanel: openPanel, panelEntered: entered),
+                  "round \(round): Down enters \(tab) on the first press")
+            check(Policy.panelReportedFocus(hasFocus: true, panelEntered: entered) == .enter, "round \(round): arrival enters")
+            entered = true
+            let other = tab == movies ? series : movies
+            check(!Policy.participatesInFocus(other, focusedBarPanel: focusedBarPanel, openPanel: openPanel, panelEntered: entered),
+                  "round \(round): only the entered dropdown takes focus")
+            check(Policy.panelReportedFocus(hasFocus: true, panelEntered: entered) == .none,
+                  "round \(round): a repeated report while entered changes nothing")
+            // Back (or Up past the first row): close with no follow-up action, focus returns to the tab.
+            openPanel = nil
+            entered = false
+            focusedBarPanel = Policy.focusedBarPanelAfterClose(focusedBarPanel, closesForAction: false)
+            check(Policy.isEligible(tab, focusedBarPanel: focusedBarPanel, openPanel: openPanel, panelEntered: entered),
+                  "round \(round): after Back, Down re-enters \(tab) without a dwell")
+        }
+        check(Policy.focusedBarPanelAfterClose(movies, closesForAction: true) == nil,
+              "a selection that leaves the bar clears eligibility, so no dropdown sits over the page")
+        check(Policy.focusedBarPanelAfterClose(String?.none, closesForAction: false) == nil,
+              "nothing becomes eligible without bar focus")
+    }
+
+    static func experimental9Cards() {
+        typealias Selection = TVSmartStreamSelection
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let provider = UUID()
+        func feed(_ name: String) -> Selection.Feed {
+            .init(id: "\(provider.uuidString):\(name)", url: URL(string: "https://example.test/\(name.count)")!,
+                  streamID: nil, name: name, favorite: false)
+        }
+        // ABC East from the physical test: Preliminary, 720p, 59.94 fps, one play, 2 s, 3 of 4.
+        let abc = Selection.summary(for: feed("ABC East"),
+                                    samples: [.init(date: now, started: true, secondsToStart: 2, height: 720, frameRate: 59.94)],
+                                    now: now)
+        let card = Selection.cardContent(abc)
+        check(card.score.hasPrefix("Preliminary ") && Int(card.score.dropFirst("Preliminary ".count)) != nil,
+              "the card shows the number with its confidence word; got \(card.score)")
+        check(card.quality == "Measured 720p · 59.94 fps", "resolution and frame rate have their own line")
+        check(card.evidence == "1 play · starts in 2 s · 3/4 factors", "compact evidence; got \(card.evidence ?? "nil")")
+        check(!card.score.contains("…") && !(card.quality ?? "").contains("Preliminary"),
+              "score and measurement never share a truncating line")
+
+        // Maximum length: a long channel name, 4K at 59.94 fps, twelve plays with failures.
+        let name = "USA | ESPN 4K UHD HEVC Alternate Broadcast Feed (Backup 2)"
+        var samples: [Selection.Sample] = []
+        for index in 0..<12 {
+            samples.append(.init(date: now, started: index % 3 != 0, secondsToStart: index % 3 != 0 ? 11.6 : nil,
+                                 height: index % 3 != 0 ? 2160 : nil, frameRate: index % 3 != 0 ? 59.94 : nil))
+        }
+        let long = Selection.cardContent(Selection.summary(for: feed(name), samples: samples, now: now))
+        check(long.score.hasPrefix("Preliminary ") && long.score.count <= "Preliminary 100".count,
+              "the score label is bounded whatever the name or history; got \(long.score)")
+        check(long.quality == "Measured 4K · 59.94 fps", "4K and its frame rate are stated in full")
+        check(long.evidence == "12 plays · starts in 12 s · 4 failed · 3/4 factors",
+              "the longest evidence line stays compact; got \(long.evidence ?? "nil")")
+
+        // Missing measurements and every confidence state.
+        let cold = Selection.cardContent(Selection.summary(for: feed("Local 4"), samples: [], now: now))
+        check(cold == .init(score: "Not measured", quality: nil, evidence: nil), "no evidence: no number, no measurement")
+        let estimate = Selection.cardContent(Selection.summary(for: feed("ESPN FHD"), samples: [], now: now))
+        check(estimate.score == "Estimated" && estimate.quality == "Advertised 1080p" && estimate.evidence == nil
+              && !estimate.score.contains(where: \.isNumber), "an estimate shows no number")
+        let clean = Selection.Sample(date: now, started: true, secondsToStart: 2, stable: true, height: 1080)
+        let verified = Selection.cardContent(Selection.summary(for: feed("NBC"), samples: Array(repeating: clean, count: 4), now: now))
+        check(verified.score.hasPrefix("Verified ") && verified.evidence == "4 plays · starts in 2 s",
+              "a verified card needs no factor count")
+        let failedOnly = Selection.cardContent(Selection.summary(for: feed("Fox"), samples: [.init(date: now, started: false)], now: now))
+        check(failedOnly.score.hasPrefix("Preliminary ") && failedOnly.quality == nil
+              && failedOnly.evidence == "1 play · 1 failed · 1/4 factors", "a failure is evidence; unknown quality stays unknown")
+    }
+
+    @MainActor static func experimental9SharedScore() {
+        typealias Observation = TVSmartStreamObservation
+        typealias Selection = TVSmartStreamSelection
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let uhd = Observation.Measurement(height: 2160, frameRate: 59.94)
+
+        // The measurement arrives late and the 30 s checkpoint meets a stall (the data gap).
+        var late = Observation(channelID: "p:espn4k", requestedAt: 0)
+        let first = late.firstPicture(at: 3, measurement: nil, day: day)
+        check(late.refine(nil, day: day) == nil, "6 s: the engine has no dimensions yet, nothing is written")
+        late.bufferAt = 30
+        let checkpoint = late.checkpoint(at: 33.5, measurement: uhd, day: day)
+        check(checkpoint?.sample.height == 2160 && checkpoint?.sample.frameRate == 59.94 && checkpoint?.sample.stable == nil
+              && checkpoint?.replacing == first?.sample,
+              "a measurement taken at a deferred checkpoint is stored, without inventing a verdict")
+        check(late.checkpoint(at: 34, measurement: uhd, day: day) == nil, "an unchanged measurement writes nothing")
+        late.bufferAt = nil
+        check(late.checkpoint(at: 40, measurement: uhd, day: day)?.sample.stable == true, "the verdict still follows")
+        check(Observation.lateMeasurementDelaySeconds > Observation.measurementDelaySeconds
+              && Observation.lateMeasurementDelaySeconds < Observation.stableAfterSeconds,
+              "the late read sits between the first read and the checkpoint")
+
+        // Every write changes what playback, Sports and Alternate Feeds read: one history, one summary.
+        let suite = "kyro.hostchecks.e9.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let history = TVSmartStreamHistory(defaults: defaults)
+        let feed = Selection.Feed(id: "p:espn4k", url: URL(string: "https://example.test/e")!, streamID: 4,
+                                  name: "ESPN 4K", favorite: false)
+        func shown() -> Selection.Summary {
+            Selection.summary(for: feed, samples: history.observations(for: [feed])[feed.id] ?? [], now: day)
+        }
+        check(shown().state == .estimated, "before the first picture the playing feed is only an estimate")
+        var play = Observation(channelID: feed.id, requestedAt: 0)
+        var seen: [Selection.Summary] = []
+        for write in [play.firstPicture(at: 2, measurement: nil, day: day), play.refine(uhd, day: day),
+                      play.checkpoint(at: 33, measurement: uhd, day: day)].compactMap({ $0 }) {
+            history.record(write.sample, for: feed.id, replacing: write.replacing)
+            seen.append(shown())
+        }
+        check(seen.count == 3 && Set(seen.map(\.factors.count)) == [2, 3, 4],
+              "each legitimate measurement adds a factor to the shared summary; got \(seen.map(\.factors.count))")
+        check(seen.allSatisfy { if case .scored(_, .preliminary) = $0.state { true } else { false } },
+              "one play stays preliminary")
+        check(Selection.cardContent(seen[0]).quality == "Advertised 4K" && Selection.cardContent(seen[1]).quality == "Measured 4K · 59.94 fps",
+              "measured replaces advertised as soon as the engine reports it")
+        check(history.observations(for: [feed])[feed.id]?.count == 1, "one play is still one observation")
     }
 }
 

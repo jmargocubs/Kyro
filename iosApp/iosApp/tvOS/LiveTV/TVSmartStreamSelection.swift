@@ -172,6 +172,34 @@ enum TVSmartStreamSelection {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Experimental 9: one Alternate Feeds card, line by line. In the Experimental 8 physical test,
+    /// ESPN 4K's card put the
+    /// badge, "Playing" and "Measured 4K · 59.94 fps" on one line and the plays, start time and
+    /// factors on another, each cut to one line; the badge read "Preliminar…". Now each fact has a
+    /// line of its own. The score line is never truncated, the measurement line names resolution
+    /// and frame rate only, and the evidence line is compact and may wrap.
+    struct CardContent: Equatable {
+        /// "Preliminary 76", "Verified 88", "Estimated" or "Not measured". Drawn at its full size.
+        let score: String
+        /// "Measured 4K · 59.94 fps" or "Advertised 1080p"; nil when nothing is known.
+        let quality: String?
+        /// "1 play · starts in 2 s · 3/4 factors"; nil before any play.
+        let evidence: String?
+    }
+
+    static func cardContent(_ summary: Summary) -> CardContent {
+        let evidence = [statsText(summary), compactBasisText(summary)].compactMap { $0 }
+        return CardContent(score: scoreText(summary),
+                           quality: qualityText(summary.quality, frameRate: summary.frameRate),
+                           evidence: evidence.isEmpty ? nil : evidence.joined(separator: " · "))
+    }
+
+    /// "3/4 factors", the card's short form of `basisText`.
+    static func compactBasisText(_ summary: Summary) -> String? {
+        guard case .scored = summary.state, summary.factors.count < Summary.Factor.allCases.count else { return nil }
+        return "\(summary.factors.count)/\(Summary.Factor.allCases.count) factors"
+    }
+
     /// "2 of 4 factors measured", while a score rests on only some of them.
     static func basisText(_ summary: Summary) -> String? {
         guard case .scored = summary.state, summary.factors.count < Summary.Factor.allCases.count else { return nil }
@@ -429,6 +457,9 @@ struct TVSmartStreamObservation: Equatable {
     static let stableAfterSeconds: Double = 30
     /// The engine reports source dimensions shortly after the first frame; check again then.
     static let measurementDelaySeconds: Double = 6
+    /// Experimental 9: a second local read for sources whose dimensions arrive later (some 4K
+    /// HEVC feeds). Reads the engine's own values only; never a probe or a connection.
+    static let lateMeasurementDelaySeconds: Double = 15
 
     let channelID: String
     let requestedAt: Double
@@ -467,6 +498,17 @@ struct TVSmartStreamObservation: Equatable {
     /// A measurement that arrived after the first picture refines the provisional sample.
     mutating func refine(_ value: Measurement?, day: Date) -> Write? {
         guard let recorded, measure(value) else { return nil }
+        return store(sample(day: day, stable: recorded.stable, started: recorded.started))
+    }
+
+    /// The 30 s checkpoint with the engine's current measurement (Experimental 9). Before this, the
+    /// measurement was absorbed first and then dropped whenever the checkpoint wrote nothing (a stall
+    /// in progress, or a verdict already stored). The absorbed value no longer counted as "new", so
+    /// no later refine stored it either, and the card kept an unmeasured sample until the play ended.
+    mutating func checkpoint(at now: Double, measurement value: Measurement?, day: Date) -> Write? {
+        let changed = measure(value)
+        if let write = checkpoint(at: now, day: day) { return write }
+        guard changed, let recorded else { return nil }
         return store(sample(day: day, stable: recorded.stable, started: recorded.started))
     }
 

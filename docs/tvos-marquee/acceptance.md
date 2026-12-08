@@ -139,3 +139,20 @@ Use an Xtream Codes channel that has catch-up.
 - [ ] A movie your friends rated shows Friends on Letterboxd on its details page.
 - [ ] Switch Silo profile: the other profile has its own Letterboxd usernames.
 - [ ] Nothing asks for a Letterboxd password, and nothing is posted to Letterboxd.
+
+## Experimental 9 focus and stream scores
+Export the lifecycle journal (Play/Pause-hold) after this section. The lines named below are the evidence.
+
+- [ ] Live TV: enter a category, move through several channels, press Back once. Real focus and the white highlight are on that category at once; no Up or Down is needed. The guide shows no white cell. Journal: `livetv guide_sidebar_focus result=release_started reason=back`, then `result=landed` (or `result=corrected`). Report any `result=release_timeout`.
+- [ ] Repeat with a category far below the fold: the sidebar keeps its scroll position.
+- [ ] After Back, Right re-enters the guide on the same channel and programme; Up and Down move between categories.
+- [ ] Preview playback continues through Back and category navigation (not yet tested physically).
+- [ ] Movies: rest on the tab until the dropdown opens, press Down once: focus enters it on the current library. Repeat ten times, opening, Back, re-entering.
+- [ ] Rest on Movies until it opens, move Right to Series, wait for its dropdown, press Down once: it enters. Then Left to Movies, Down once. Journal: `navigation dropdown_entered`. Report any `navigation dropdown_departure_reclaimed`.
+- [ ] Inside a dropdown, Up past the first row returns to the tab; Back closes it and focus is on the tab; Down then re-enters without waiting.
+- [ ] Choosing a library or section still opens the same destination.
+- [ ] Alternate Feeds on ESPN 4K: the active card shows the full "Preliminary NN" (or "Verified NN") and "Now Playing" with nothing cut off, a "Measured 4K · NN fps" line, and a compact evidence line.
+- [ ] A long channel name wraps to two lines without hiding the score.
+- [ ] Full-screen player controls: the technical row starts with the same score as the Alternate Feeds card for that channel. A channel never played before reads "Estimated" or "Not measured", with no number. A replay shows no score.
+- [ ] Keep a channel playing for 40 s with the controls open: the score updates when the measurement lands, without reopening.
+- [ ] Re-check the nine Experimental 8 passes: Radio Lounge, current station, Radio Back, category navigation, resolution and frame rate, Sports and Alternate Feeds agree, Alternate Feeds readability, Collections contrast, SiriusXM startup.

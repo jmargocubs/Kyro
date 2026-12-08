@@ -239,7 +239,7 @@ struct TVPlayerAlternateFeeds: View {
                 .frame(height: Self.cardHeight)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 22) {
+                LazyHStack(alignment: .top, spacing: 22) {
                     ForEach(cards) { card($0) }
                 }
                 .padding(.vertical, 14).padding(.horizontal, 6)
@@ -253,48 +253,55 @@ struct TVPlayerAlternateFeeds: View {
     }
 
     private static let cardHeight: CGFloat = 132
+    /// Experimental 9: 40 pt wider than Experimental 8, so the score and Now Playing share a line.
+    private static let cardWidth: CGFloat = 470
 
+    /// Experimental 9 hierarchy (`TVSmartStreamSelection.CardContent`): score and Now Playing, then
+    /// logo and name, then resolution and frame rate, then compact evidence. Score and Now Playing
+    /// are drawn at full size; when both do not fit on one line they stack instead of truncating.
     private func card(_ channel: LiveTVChannel) -> some View {
         let isCurrent = channel.id == current.id
         let summary = tab == .alternates ? summaries[channel.id] : nil
-        let detail = summary.flatMap { summary in
-            [TVSmartStreamSelection.statsText(summary), TVSmartStreamSelection.basisText(summary)]
-                .compactMap(\.self).joined(separator: " · ").nilIfEmpty
-        }
+        let content = summary.map(TVSmartStreamSelection.cardContent)
         return Button { selection = channel.id } label: {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 9) {
+                if summary != nil || isCurrent {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            if let summary { TVStreamScoreBadge(summary: summary) }
+                            Spacer(minLength: 8)
+                            if isCurrent { TVFeedNowPlaying() }
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            if isCurrent { TVFeedNowPlaying() }
+                            if let summary { TVStreamScoreBadge(summary: summary) }
+                        }
+                    }
+                }
                 HStack(spacing: 14) {
                     LiveTVChannelLogo(channel: channel, size: CGSize(width: 78, height: 44), placeholderStyle: .clear)
-                    Text(channel.name).font(.system(size: 26, weight: .bold)).lineLimit(1)
+                    Text(channel.name).font(.system(size: 26, weight: .bold))
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 10) {
-                    if isCurrent {
-                        Label("Playing", systemImage: "dot.radiowaves.left.and.right")
-                            .foregroundStyle(KyroTheme.live)
-                    }
-                    if let summary {
-                        TVFeedScoreBadge(summary: summary)
-                        if let quality = TVSmartStreamSelection.qualityText(summary.quality, frameRate: summary.frameRate) {
-                            Text(quality).opacity(0.88)
-                        }
-                    } else if !isCurrent, !channel.category.isEmpty {
-                        Text(channel.category).opacity(0.85)
-                    }
+                if let quality = content?.quality {
+                    Text(quality).font(.system(size: 21, weight: .semibold)).opacity(0.9)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                } else if summary == nil, !isCurrent, !channel.category.isEmpty {
+                    Text(channel.category).font(.system(size: 21, weight: .semibold)).opacity(0.85).lineLimit(1)
                 }
-                .font(.system(size: 21, weight: .semibold))
-                .lineLimit(1)
                 // Measured on this Apple TV only: plays, typical start, failures, factors measured.
-                Text(detail ?? " ").font(.system(size: 19, weight: .medium)).opacity(0.78).lineLimit(1)
-                    .accessibilityHidden(detail == nil)
+                if let evidence = content?.evidence {
+                    Text(evidence).font(.system(size: 19, weight: .medium)).opacity(0.78)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .frame(width: 430, alignment: .leading)
+            .frame(width: Self.cardWidth, alignment: .topLeading)
         }
         .buttonStyle(TVFeedCardStyle(isCurrent: isCurrent))
         .focused($focus, equals: .card(channel.id))
-        .accessibilityLabel([channel.name, isCurrent ? "Playing" : nil,
-                             summary.map(TVSmartStreamSelection.scoreText),
-                             summary.flatMap { TVSmartStreamSelection.qualityText($0.quality, frameRate: $0.frameRate) },
-                             detail].compactMap(\.self).joined(separator: ", "))
+        .accessibilityLabel([channel.name, isCurrent ? "Now playing" : nil, content?.score, content?.quality,
+                             content?.evidence].compactMap(\.self).joined(separator: ", "))
     }
 
     private func refreshSummaries() {
@@ -345,10 +352,23 @@ private struct TVFeedCardStyle: ButtonStyle {
     }
 }
 
-/// The card's confidence headline. Shape and colour say how much evidence there is; the words say
-/// it outright ("Estimated", "Preliminary 72", "Verified 88").
-private struct TVFeedScoreBadge: View {
+/// The card's separate Now Playing indicator (Experimental 9).
+private struct TVFeedNowPlaying: View {
+    var body: some View {
+        Label("Now Playing", systemImage: "dot.radiowaves.left.and.right")
+            .font(.system(size: 19, weight: .heavy))
+            .foregroundStyle(KyroTheme.live)
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// A stream's confidence headline, shared by the Alternate Feeds cards and the full-screen
+/// player's technical row. Shape and colour say how much evidence there is; the words say it
+/// outright ("Estimated", "Preliminary 72", "Verified 88"). Always drawn at full size.
+struct TVStreamScoreBadge: View {
     let summary: TVSmartStreamSelection.Summary
+    var fontSize: CGFloat = 21
     @Environment(\.isFocused) private var isFocused
 
     var body: some View {
@@ -358,14 +378,13 @@ private struct TVFeedScoreBadge: View {
         case .estimated, .notMeasured: Color.white.opacity(0.75)
         }
         Text(TVSmartStreamSelection.scoreText(summary))
-            .padding(.horizontal, 10).padding(.vertical, 3)
+            .font(.system(size: fontSize, weight: .bold).monospacedDigit())
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 12).padding(.vertical, 4)
             .background(tint.opacity(isFocused ? 0.30 : 0.22), in: Capsule())
             .overlay { Capsule().strokeBorder(tint.opacity(0.8), lineWidth: 1.5) }
     }
-}
-
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
 private struct TVPlayerPickerPanel<Content: View>: View {

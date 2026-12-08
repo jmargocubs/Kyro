@@ -20,12 +20,15 @@ struct TVLivePlayerChrome: View {
     let selected: TVLivePlayerAction
     /// Measured stream facts (`TVLiveStreamFacts.chips`), shown with the controls. Never invented.
     var chips: [String] = []
+    /// Experimental 9: the playing stream's score from the shared summary (the same one as Sports
+    /// and Alternate Feeds), nil during a replay. Never a number without measurements.
+    var score: TVSmartStreamSelection.Summary? = nil
     /// The focused control's caption, such as "Last · ESPN" for Previous Channel.
     var caption: (TVLivePlayerAction) -> String = { $0.title }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if !actions.isEmpty, !chips.isEmpty { chipRow }
+            if !actions.isEmpty, !chips.isEmpty || score != nil { chipRow }
             HStack(alignment: .center, spacing: 28) {
                 LiveTVChannelLogo(channel: channel, size: CGSize(width: 132, height: 74), placeholderStyle: .clear)
                     .padding(.horizontal, 14).padding(.vertical, 10)
@@ -88,11 +91,37 @@ struct TVLivePlayerChrome: View {
         return [aired, position?.behindLiveText].compactMap(\.self).joined(separator: " · ")
     }
 
+    /// The score leads the technical row. When the row is too wide, the score takes a line of its
+    /// own above the facts instead of anything being cut (Experimental 9).
     private var chipRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                scoreChip
+                factChips
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                scoreChip
+                factChips
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var scoreChip: some View {
+        if let score {
+            TVStreamScoreBadge(summary: score)
+                .padding(.vertical, 3)
+                .background(Color.black.opacity(0.55), in: Capsule())
+        }
+    }
+
+    private var factChips: some View {
         HStack(spacing: 12) {
             ForEach(chips, id: \.self) { chip in
                 Text(chip)
                     .font(.system(size: 21, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 16).padding(.vertical, 7)
                     .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
