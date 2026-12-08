@@ -38,7 +38,7 @@ struct KyroTVRadioSocialHostChecks {
         experimental8Scoring()
         experimental8Radio()
         experimental8SidebarFocus()
-        experimental9GuideRelease()
+        experimental10GuideBack()
         experimental9Dropdowns()
         experimental9Cards()
         experimental9SharedScore()
@@ -830,58 +830,94 @@ struct KyroTVRadioSocialHostChecks {
 
     // MARK: Experimental 9
 
-    static func experimental9GuideRelease() {
-        typealias Release = TVLiveGuideGridRelease
+    // MARK: Experimental 10
+
+    /// The Live TV Back contract after IMG_9207: one owner, one write, no timers.
+    static func experimental10GuideBack() {
+        typealias Sidebar = TVLiveGuideSidebarFocus
+        let nfl = TVLiveGuideFilter.category("USA | NFL")
         let nhl = TVLiveGuideFilter.category("USA | NHL")
+        let uk = TVLiveGuideFilter.category("UK | Sports")
+        let entries = Sidebar.entries(categories: ["USA | NFL", "USA | NHL", "UK | Sports"])
+
+        // Entering: Select on a category enters the guide; the grid draws white only with real focus.
         var state = TVLiveGuideHomeState()
-        state.choose(nhl)
-        state.focusedProgram("prog:1", on: "p:7")
-        check(Release.drawsSelection(bindingIsGrid: true, isInGuide: state.isInGuide, isReleasing: false),
-              "the entered guide draws its white selection")
-
-        // One Back: the page is in sidebar mode while the binding still names the grid (Experimental 8 test).
-        check(state.back() && state.sidebarFocus == nhl, "Back returns to the category the guide came from")
-        check(!Release.drawsSelection(bindingIsGrid: true, isInGuide: state.isInGuide, isReleasing: false),
-              "a stale grid binding draws no white selection once the page is in sidebar mode")
-
-        var release = Release()
-        check(!release.begin(target: nhl, gridHasFocus: true, isInGuide: true), "no release while still in the guide")
-        check(!release.begin(target: nhl, gridHasFocus: false, isInGuide: false) && !release.isReleasing,
-              "no release when the sidebar already holds real focus")
-        check(release.begin(target: nhl, gridHasFocus: true, isInGuide: state.isInGuide) && release.isReleasing,
-              "Back with real focus on the grid starts the release: the grid stops being a focus target")
-        check(!Release.drawsSelection(bindingIsGrid: true, isInGuide: true, isReleasing: true),
-              "a releasing grid never draws a selection")
-        check(release.gridLostFocus(focusedEntry: nhl, focusOnPage: true) == .landed && !release.isReleasing,
-              "the engine's own move lands on the remembered category in one Back, and the grid is reachable again")
-        check(release.gridLostFocus(focusedEntry: nhl, focusOnPage: true) == .none, "a second loss report changes nothing")
-
-        var elsewhere = Release()
-        _ = elsewhere.begin(target: nhl, gridHasFocus: true, isInGuide: false)
-        check(elsewhere.gridLostFocus(focusedEntry: .all, focusOnPage: true) == .correct(nhl),
-              "a repair onto another sidebar entry gets exactly one corrective write")
-        var preview = Release()
-        _ = preview.begin(target: nhl, gridHasFocus: true, isInGuide: false)
-        check(preview.gridLostFocus(focusedEntry: nil, focusOnPage: true) == .correct(nhl),
-              "a repair onto the Now Playing card is corrected to the category")
-        var away = Release()
-        _ = away.begin(target: nhl, gridHasFocus: true, isInGuide: false)
-        check(away.gridLostFocus(focusedEntry: nil, focusOnPage: false) == .leftPage,
-              "focus that left the page (top menu) is never pulled back")
-        var reentered = Release()
-        _ = reentered.begin(target: nhl, gridHasFocus: true, isInGuide: false)
-        reentered.end()
-        check(!reentered.isReleasing && Release.drawsSelection(bindingIsGrid: true, isInGuide: true, isReleasing: false),
-              "re-entering the guide (or the fail-safe) ends the release")
-        check(Release.failSafeMilliseconds > 0 && Release.failSafeMilliseconds <= 1_000, "the fail-safe is a single bound")
-
-        // Category navigation and re-entry keep the remembered row (preview and guide unchanged).
-        state.focusedSidebar(.category("UK | Sports"))
-        check(!state.isInGuide && state.filter == .category("UK | Sports"), "Up and Down in the sidebar only change the list")
         state.focusedSidebar(nhl)
         state.choose(nhl)
-        check(state.restoredRow(in: ["p:1", "p:7"]) == "p:7" && state.restoredProgramID == "prog:1",
-              "re-entering the category returns to the same channel and programme")
+        state.focusedProgram("prog:1", on: "p:7")
+        check(Sidebar.gridDrawsSelection(gridHasFocus: true, isInGuide: state.isInGuide),
+              "the entered guide draws its white selection with real focus")
+        check(!Sidebar.gridDrawsSelection(gridHasFocus: false, isInGuide: state.isInGuide),
+              "a binding alone never draws the grid's white selection")
+        check(Sidebar.guideOwnsDirections(gridHasFocus: true), "the top menu is inert while the grid has real focus")
+
+        // Back: state only. The entry is owed focus; nothing is written until its row is enabled.
+        check(state.backToSidebar() && !state.isInGuide && state.sidebarFocus == nhl && state.sidebarHandoff == nhl,
+              "Back returns to the category the guide came from and owes it real focus")
+        check(Sidebar.guideOwnsDirections(gridHasFocus: true),
+              "Back alone does not release the top menu: Up from a grid that still has focus cannot leave the page")
+        check(!Sidebar.gridDrawsSelection(gridHasFocus: true, isInGuide: state.isInGuide),
+              "after Back the grid draws no selection even while it still holds focus")
+        check(!state.sidebarEntryReady(nhl, isEnabled: false), "a disabled row never receives the write")
+        check(!state.sidebarEntryReady(nfl, isEnabled: true) && state.sidebarHandoff == nhl,
+              "another row becoming enabled does not take the handoff")
+        check(state.sidebarEntryReady(nhl, isEnabled: true) && state.sidebarHandoff == nil,
+              "the remembered row, once enabled, gets exactly one write")
+        check(!state.sidebarEntryReady(nhl, isEnabled: true), "the write is never repeated")
+        check(!Sidebar.guideOwnsDirections(gridHasFocus: false),
+              "once real focus has left the grid the top menu is reachable from the sidebar's top")
+
+        // Real focus in the sidebar: native Up and Down change the list only; playback is untouched.
+        state.focusedSidebar(nfl)
+        check(state.filter == nfl && !state.isInGuide, "Up from the category moves to the previous category")
+        state.focusedSidebar(uk)
+        check(state.filter == uk && !state.isInGuide, "Down moves to the next category")
+        state.focusedSidebar(nhl)
+        state.choose(nhl)
+        check(state.isInGuide && state.restoredRow(in: ["p:1", "p:7"]) == "p:7" && state.restoredProgramID == "prog:1",
+              "Right or Select re-enters the guide on the same channel and programme")
+
+        // A stale handoff never fires later.
+        var reentered = TVLiveGuideHomeState()
+        reentered.choose(nhl)
+        _ = reentered.backToSidebar()
+        reentered.choose(nhl)
+        check(reentered.sidebarHandoff == nil && !reentered.sidebarEntryReady(nhl, isEnabled: true),
+              "re-entering the guide before the write cancels the handoff")
+        var routed = TVLiveGuideHomeState()
+        routed.choose(nhl)
+        _ = routed.backToSidebar()
+        routed.focusedSidebar(uk)
+        check(routed.sidebarHandoff == nil && !routed.sidebarEntryReady(nhl, isEnabled: true),
+              "focus reaching any entry by another route cancels the handoff")
+        var plain = TVLiveGuideHomeState()
+        plain.choose(nhl)
+        check(plain.back() && plain.sidebarHandoff == nil, "the shared back() owes nothing (other editions)")
+        var outside = TVLiveGuideHomeState()
+        check(!outside.backToSidebar() && outside.sidebarHandoff == nil, "Back outside the guide owes nothing and leaves Live TV")
+
+        // Rapid and repeated sequences: ten round trips through top, middle and bottom entries.
+        var trips = TVLiveGuideHomeState()
+        var landed = 0
+        for (index, entry) in ([.favorites, nhl, uk, .all, nfl, uk, .favorites, nhl, uk, .all] as [TVLiveGuideFilter]).enumerated() {
+            trips.focusedSidebar(entry)
+            trips.choose(entry)
+            trips.focusedRow("p:\(index)")
+            guard trips.backToSidebar() else { break }
+            // Rows report in any order; only the remembered one takes the write.
+            for other in entries where other != entry { _ = trips.sidebarEntryReady(other, isEnabled: true) }
+            if trips.sidebarEntryReady(entry, isEnabled: true) { landed += 1 }
+        }
+        check(landed == 10 && trips.sidebarHandoff == nil, "every round trip makes exactly one write to its own entry")
+
+        // Fallback when the write did not land: each press makes one write, never a timer.
+        check(Sidebar.route(.up, gridHasFocus: true, isInGuide: false, current: nhl, entries: entries) == .focusSidebar(nfl)
+              && Sidebar.route(.down, gridHasFocus: true, isInGuide: false, current: nhl, entries: entries) == .focusSidebar(uk),
+              "a press that still reaches the grid moves real focus to the neighbouring category")
+        check(Sidebar.route(.up, gridHasFocus: false, isInGuide: false, current: nhl, entries: entries) == .guide,
+              "with real focus in the sidebar nothing is routed: the engine moves focus")
+        check(TVLiveGuideFilter.category("USA | NHL").journalName == "category:USA_|_NHL"
+              && TVLiveGuideFilter.favorites.journalName == "favorites", "journal names are single tokens")
     }
 
     static func experimental9Dropdowns() {

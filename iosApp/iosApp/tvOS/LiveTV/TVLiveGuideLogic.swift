@@ -168,6 +168,15 @@ enum TVLiveGuideFilter: Hashable, Sendable {
         if case .category(let name) = self { return name }
         return nil
     }
+
+    /// One token for journal lines (`key=value`, no spaces): favorites, all, or the category name.
+    var journalName: String {
+        switch self {
+        case .favorites: "favorites"
+        case .all: "all"
+        case .category(let name): "category:" + name.replacingOccurrences(of: " ", with: "_")
+        }
+    }
 }
 
 /// Absolute instants, not wall-clock minutes or a programme ID. Moving vertically does not
@@ -259,6 +268,9 @@ struct TVLiveGuideHomeState: Equatable {
     /// The programme focused in that row, per filter, so re-entry lands on the same cell.
     private(set) var programFocus: [TVLiveGuideFilter: String] = [:]
     private(set) var isInGuide = false
+    /// Experimental 10: the sidebar entry that Back is returning real focus to, until its row is
+    /// enabled in the committed view tree (`sidebarEntryReady`). See `TVLiveGuideSidebarFocus`.
+    private(set) var sidebarHandoff: TVLiveGuideFilter?
 
     init(filter: TVLiveGuideFilter = .all) {
         self.filter = filter
@@ -270,12 +282,14 @@ struct TVLiveGuideHomeState: Equatable {
         filter = next
         sidebarFocus = next
         isInGuide = true
+        sidebarHandoff = nil
     }
 
     mutating func focusedRow(_ channelID: String) {
         rowFocus[filter] = channelID
         programFocus[filter] = nil
         isInGuide = true
+        sidebarHandoff = nil
     }
 
     /// A programme cell in the guide has focus.
@@ -283,6 +297,7 @@ struct TVLiveGuideHomeState: Equatable {
         rowFocus[filter] = channelID
         programFocus[filter] = programID
         isInGuide = true
+        sidebarHandoff = nil
     }
 
     /// The programme to restore in the remembered row, when one was focused there.
@@ -293,6 +308,7 @@ struct TVLiveGuideHomeState: Equatable {
         filter = entry
         sidebarFocus = entry
         isInGuide = false
+        sidebarHandoff = nil
     }
 
     /// Back from the guide returns to the sidebar entry it came from. False when already there,
@@ -301,6 +317,24 @@ struct TVLiveGuideHomeState: Equatable {
         guard isInGuide else { return false }
         isInGuide = false
         sidebarFocus = filter
+        return true
+    }
+
+    /// Marquee's Back from the guide (Experimental 10): `back()`, and the remembered entry is owed
+    /// real focus. Nothing is written here; the entry's row writes once it is enabled.
+    mutating func backToSidebar() -> Bool {
+        guard back() else { return false }
+        sidebarHandoff = sidebarFocus
+        return true
+    }
+
+    /// A sidebar row reports whether it is enabled, from the committed view tree. True exactly once:
+    /// for the entry Back is returning to, enabled, in sidebar mode. The caller then makes the one
+    /// focus write. A handoff that is no longer wanted (the guide was entered again, or focus
+    /// reached the sidebar some other way) has already been cleared.
+    mutating func sidebarEntryReady(_ entry: TVLiveGuideFilter, isEnabled: Bool) -> Bool {
+        guard isEnabled, !isInGuide, sidebarHandoff == entry else { return false }
+        sidebarHandoff = nil
         return true
     }
 
@@ -327,8 +361,34 @@ struct TVLiveGuideHomeState: Equatable {
 /// writing the same value again changes nothing.
 ///
 /// Experimental 8 added a router so remote input that still reaches the grid while the page is in
-/// sidebar mode moves through categories instead of channels. That router stays as the last
-/// resort. Its timed claim was replaced in Experimental 9 by `TVLiveGuideGridRelease`.
+/// sidebar mode moves through categories instead of channels. Experimental 8 then claimed the
+/// entry with up to five timed writes, and Experimental 9 disabled the grid for up to 700 ms so the
+/// engine would move focus. Both failed on the Apple TV (IMG_9207): real focus stayed on the grid,
+/// the sidebar showed only its muted selection, and Up left for the top menu.
+///
+/// Experimental 10 causes, from the code (the device journal will confirm which one fired):
+/// - **Three owners wrote focus on one Back.** `TVLiveTVView.handleBack` queued a write one
+///   main-queue turn later, which an event handler drains before SwiftUI commits the enabled
+///   sidebar; the guide then started its own claim or release; and the router wrote again. A
+///   write that names a still-disabled row leaves the binding naming the sidebar while real focus
+///   stays on the grid, after which writing that value again does nothing.
+/// - **Back released the top menu before focus left the grid.** `onGuideFocusChanged(false)` ran
+///   in the Back handler, so the bar was enabled while the grid still held focus. Up then had a
+///   native target above the grid (the Live TV tab) and left the page; the Experimental 9 grid
+///   was also disabled, so its Up handler could not run.
+/// - **Disabling the focused grid** (Experimental 9) broke the repository rule "never disable a
+///   control while it can hold focus", and the unfold animation began at opacity 0.
+///
+/// The Experimental 10 contract has one owner and one write, after the fact, with no timers:
+/// - Back only changes state (`TVLiveGuideHomeState.backToSidebar`): the sidebar is shown at
+///   once (no unfold animation), and the entry is owed focus.
+/// - That entry's row reports `isEnabled` from the committed tree. The first report that it is
+///   enabled makes the single write (`sidebarEntryReady`).
+/// - The top menu is inert exactly while the grid reports real focus (`guideOwnsDirections`), so
+///   Up can never leave from the grid, and becomes reachable from the sidebar's top.
+/// - The grid is never disabled. It draws white only with real focus inside the guide.
+/// - If the write still does not land, this router is the user-driven fallback: each press makes
+///   one write (Up/Down to the neighbour, Left to the entry) and Right or Select re-enter.
 enum TVLiveGuideSidebarFocus {
     enum Move: Equatable { case up, down, left, right, select }
 
@@ -366,75 +426,15 @@ enum TVLiveGuideSidebarFocus {
         return entries[min(max(index + offset, 0), entries.count - 1)]
     }
 
-}
-
-// MARK: - Back to the sidebar (Experimental 9)
-
-/// Experimental 8 physical test: one Back unfolded the sidebar, but the white
-/// selection stayed on the guide grid and the first Up or Down was needed before the sidebar
-/// looked focused.
-///
-/// Two things caused it:
-/// - **Focus never had a reason to leave the grid.** In sidebar mode the grid stayed an enabled,
-///   focusable view. Experimental 8 then asked the focus engine to move focus elsewhere with up to
-///   five timed `FocusState` writes. The engine kept focus on a view that was still a valid
-///   target, and the claim gave up. Only the next remote press, routed by the grid, moved focus.
-/// - **The white selection followed the binding, not the page.** Grid cells drew white whenever the
-///   focus binding named `.guideGrid`, which it still did after Back.
-///
-/// The fix makes the grid release focus instead of asking the engine to take it. Back starts a
-/// release while the grid really holds focus. During the release the grid is disabled and is not
-/// a focus target, so the engine moves focus itself, as it always does when the focused item goes
-/// away, to the content region's default: the remembered sidebar entry. The release ends the
-/// moment the grid reports that it lost focus, so Right enters the guide again at once. One
-/// corrective write covers a repair that landed elsewhere on the page. No timed retries.
-struct TVLiveGuideGridRelease: Equatable {
-    /// The sidebar entry focus is returning to, while the grid lets go.
-    private(set) var target: TVLiveGuideFilter?
-
-    /// While true the grid is disabled and draws no selection.
-    var isReleasing: Bool { target != nil }
-
-    /// A release still running after this long ends without a write; the Experimental 8 router
-    /// still keeps Up and Down on categories. A safety net only, never a retry.
-    static let failSafeMilliseconds = 700
-
-    /// The page entered sidebar mode. Starts a release only while the grid really holds focus.
-    mutating func begin(target: TVLiveGuideFilter, gridHasFocus: Bool, isInGuide: Bool) -> Bool {
-        guard gridHasFocus, !isInGuide else { return false }
-        self.target = target
-        return true
+    /// The grid draws its white selection only while it really holds focus inside the guide, never
+    /// from a binding alone and never in sidebar mode.
+    static func gridDrawsSelection(gridHasFocus: Bool, isInGuide: Bool) -> Bool {
+        gridHasFocus && isInGuide
     }
 
-    enum Outcome: Equatable {
-        /// No release was running.
-        case none
-        /// Real focus reached the remembered entry.
-        case landed
-        /// The engine's repair landed on another place on the page: one write moves it.
-        case correct(TVLiveGuideFilter)
-        /// Focus went somewhere off the page, such as the top menu. Nothing is written.
-        case leftPage
-    }
-
-    /// The grid reported that real focus left it. `focusedEntry` is the sidebar entry the binding
-    /// names, if any; `focusOnPage` is whether the binding names any target on this page.
-    mutating func gridLostFocus(focusedEntry: TVLiveGuideFilter?, focusOnPage: Bool) -> Outcome {
-        guard let target else { return .none }
-        self.target = nil
-        if focusedEntry == target { return .landed }
-        return focusOnPage ? .correct(target) : .leftPage
-    }
-
-    /// The guide was entered again, or the fail-safe expired: the grid is a focus target again.
-    mutating func end() { target = nil }
-
-    /// Whether the grid draws its white selection. Only while the page is in the guide and the
-    /// binding names the grid, never during a release. A stale binding after Back, with the page
-    /// already in sidebar mode, draws nothing.
-    static func drawsSelection(bindingIsGrid: Bool, isInGuide: Bool, isReleasing: Bool) -> Bool {
-        bindingIsGrid && isInGuide && !isReleasing
-    }
+    /// The guide owns the remote's directions, and the top menu is inert, exactly while the grid
+    /// reports real focus. Back does not change it; focus leaving the grid does.
+    static func guideOwnsDirections(gridHasFocus: Bool) -> Bool { gridHasFocus }
 }
 
 // MARK: - Alternate feeds setting

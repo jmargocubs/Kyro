@@ -87,9 +87,13 @@ struct TVRadioManagePage: View {
             }
             .buttonStyle(TVKyroChipStyle(isSelected: source.enabled, fontSize: 23, minHeight: 54))
             .focused($focus, equals: "custom.toggle." + source.id.uuidString)
-            Button { Task { await custom.refresh(source) } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            // Busy, not disabled (Experimental 10): the focused button disabled itself on press, so
+            // focus jumped to a neighbour. Repeat presses are ignored and the status reads "Updating…".
+            Button {
+                guard !custom.refreshing.contains(source.id) else { return }
+                Task { await custom.refresh(source) }
+            } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .buttonStyle(TVKyroChipStyle(fontSize: 23, minHeight: 54))
-                .disabled(custom.refreshing.contains(source.id))
                 .focused($focus, equals: "custom.refresh." + source.id.uuidString)
             Button("Edit") { editing = source }
                 .buttonStyle(TVKyroChipStyle(fontSize: 23, minHeight: 54))

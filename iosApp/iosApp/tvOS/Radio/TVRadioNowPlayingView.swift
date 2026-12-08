@@ -163,10 +163,13 @@ struct TVRadioNowPlayingView: View {
         return HStack(spacing: 18) {
             control(player.isActive ? "Pause" : (player.state.isFailure ? "Retry" : "Play"),
                     symbol: player.isActive ? "pause.fill" : "play.fill", id: "play") { player.togglePlayPause() }
-            control("Previous Station", symbol: "backward.fill", id: "previous") { navigator.step(-1) }
-                .disabled(navigator.neighbor(-1) == nil)
-            control("Next Station", symbol: "forward.fill", id: "next") { navigator.step(1) }
-                .disabled(navigator.neighbor(1) == nil)
+            // Never disabled (Experimental 10): Next on the second-to-last station used to disable
+            // the focused button, and the engine moved focus to a neighbour. At either end the
+            // control stays focusable, looks unavailable and does nothing (`step` is a no-op).
+            control("Previous Station", symbol: "backward.fill", id: "previous",
+                    isAvailable: navigator.neighbor(-1) != nil) { navigator.step(-1) }
+            control("Next Station", symbol: "forward.fill", id: "next",
+                    isAvailable: navigator.neighbor(1) != nil) { navigator.step(1) }
             control(isFavorite ? "Remove Favorite" : "Favorite", symbol: isFavorite ? "heart.fill" : "heart",
                     id: "favorite") { library.toggleFavorite(station) }
             control("Sleep Timer", symbol: "moon.zzz", id: "sleep") { showsSleep = true }
@@ -175,11 +178,13 @@ struct TVRadioNowPlayingView: View {
         .focusSection()
     }
 
-    private func control(_ title: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
+    private func control(_ title: String, symbol: String, id: String, isAvailable: Bool = true,
+                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 26, weight: .semibold)).frame(width: 64, height: 64)
         }
-        .buttonStyle(TVRadioControlStyle(isPrimary: id == "play"))
+        .buttonStyle(TVRadioControlStyle(isPrimary: id == "play", isAvailable: isAvailable))
+        .accessibilityHint(isAvailable ? "" : "No more stations in this list.")
         .focused($focus, equals: id)
         .accessibilityLabel(title)
         .overlay(alignment: .bottom) {
@@ -212,6 +217,8 @@ struct TVRadioNowPlayingView: View {
 
 private struct TVRadioControlStyle: ButtonStyle {
     let isPrimary: Bool
+    /// False at the end of a station list: still focusable, drawn as the disabled state was.
+    var isAvailable = true
     @Environment(\.isFocused) private var isFocused
     @Environment(\.isEnabled) private var isEnabled
 
@@ -219,7 +226,7 @@ private struct TVRadioControlStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(isFocused ? TVKyroFocus.focusedInk : .white)
             .background(isFocused ? Color.white : Color.white.opacity(isPrimary ? 0.24 : 0.12), in: Circle())
-            .opacity(isEnabled ? 1 : 0.35)
+            .opacity(isEnabled && (isAvailable || isFocused) ? 1 : 0.35)
             .scaleEffect(isFocused ? 1.12 : 1)
             .animation(.easeOut(duration: 0.15), value: isFocused)
     }

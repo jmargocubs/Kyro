@@ -479,3 +479,28 @@ engine's own repair (it runs when the focused view goes away) won. Rules that fo
    because another item lies in the path, disable the others while focus is elsewhere
    (`TVTopMenuReachabilityPolicy`): the top bar from the page, the Live TV control row from its content, the
    Settings rail from its pane and on entry.
+
+## Marquee Live TV Guide (Experimental 10)
+
+The Marquee guide page is a sidebar of lists beside one composite grid (`TVLiveGuideHomeView`). Inside the
+guide the sidebar is folded away and disabled, so nothing focusable lies left of the grid and Left stays
+time navigation. Back therefore has to enable the sidebar *and* move focus into it. Experiments 7 to 9 got
+this wrong three ways; the rules that replace them:
+
+1. **Back only changes state.** `TVLiveGuideHomeState.backToSidebar()` leaves the guide and records the
+   entry that is owed focus. The Back handler queues no focus write: from an event handler the next
+   main-queue turn runs before SwiftUI commits the enabled sidebar, and a write that names a disabled row
+   leaves the binding naming the sidebar while real focus stays on the grid.
+2. **The target makes the one write.** Each sidebar row carries a `TVGuideSidebarEntryReadiness` reporter
+   that reads `isEnabled` from the committed tree. The first report that the owed entry is enabled makes
+   the single write (`sidebarEntryReady`), one turn later. No timers, no retries, no disabling.
+3. **The sidebar unfolds without animation.** Folding stays animated; showing it again is immediate, so the
+   entry is opaque and at its final frame when it becomes a target.
+4. **The grid's real focus owns the top menu.** `onGuideFocusChanged` follows the grid's own focus report,
+   not the binding and not Back. While the grid holds focus the bar is inert, so Up can never leave from
+   the grid. Once focus is in the sidebar, Up from its top reaches the Live TV tab natively.
+5. **Never disable the grid.** It draws white only while it really holds focus inside the guide.
+6. **Fallback is user-driven.** If real focus is still on the grid in sidebar mode, each press makes one
+   write (Up/Down to the neighbouring entry, Left to the entry; Right or Select re-enter the guide).
+
+Evidence lines: `livetv guide_focus event=back_handoff_owed|back_handoff_write|binding|grid_real_focus|routed_from_grid`.

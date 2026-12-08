@@ -156,3 +156,28 @@ Export the lifecycle journal (Play/Pause-hold) after this section. The lines nam
 - [ ] Full-screen player controls: the technical row starts with the same score as the Alternate Feeds card for that channel. A channel never played before reads "Estimated" or "Not measured", with no number. A replay shows no score.
 - [ ] Keep a channel playing for 40 s with the controls open: the score updates when the measurement lands, without reopening.
 - [ ] Re-check the nine Experimental 8 passes: Radio Lounge, current station, Radio Back, category navigation, resolution and frame rate, Sports and Alternate Feeds agree, Alternate Feeds readability, Collections contrast, SiriusXM startup.
+
+## Experimental 10 navigation and focus
+Export the lifecycle journal (Play/Pause-hold) after this section. Every guide focus line is `livetv guide_focus event=…` with `from=`, `to=`, `scope=`, `in_guide=`, `grid_real=` and `handoff=`.
+
+Live TV (the IMG_9207 failure):
+- [ ] Enter Live TV: one sidebar entry is bright white at once.
+- [ ] Up and Down move between adjacent categories with bright white focus; the guide follows; the preview keeps playing.
+- [ ] Select (or Right) enters the guide; the sidebar folds away; Up/Down change channel and Left/Right move through time.
+- [ ] Back once: the category you came from is **bright white**, not muted, with no extra press. Journal: `event=back_handoff_owed`, `event=back_handoff_write`, then `event=binding … to=filter:… grid_real=false` and `event=grid_real_focus value=false`.
+- [ ] Right after Back: Up goes to the previous category and Down to the next, with bright focus. Up does **not** reach the top menu.
+- [ ] Right re-enters the guide on the same channel and programme.
+- [ ] Up from the top of the sidebar (Now Playing card or Search) reaches the Live TV tab; that is the only way up.
+- [ ] Repeat Back for a category at the top (Favorites), the middle and the bottom of a long list. Below the fold, the sidebar keeps its scroll position.
+- [ ] Ten fast round trips (Select, a few channels, Back), then fast Up/Down presses in the sidebar: focus never disappears and never lands on the top menu.
+- [ ] Leave the guide open across a guide refresh (wait 2 minutes): focus and the white cell stay put.
+- [ ] Open a channel full screen from the guide, then Back: the same channel and programme are selected in the guide.
+- [ ] If a Back still shows a muted category: press Down once. Report it with the journal. `event=routed_from_grid` means the write did not land; the press moves real focus instead.
+
+Radio:
+- [ ] Now Playing: press Next until the last station. Focus stays on Next (dimmed, still white when focused); pressing it does nothing. Same for Previous at the first.
+- [ ] Manage Radio Sources: Refresh on a custom source keeps focus on Refresh while the status reads "Updating…".
+
+Regression (Experimental 9 and earlier):
+- [ ] Movies and Series dropdowns: the Experimental 9 dropdown steps above still pass.
+- [ ] Alternate Feeds cards, the full-screen score, catch-up and Start Over look and behave as in Experimental 9.

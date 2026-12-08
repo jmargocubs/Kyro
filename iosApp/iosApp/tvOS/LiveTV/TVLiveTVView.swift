@@ -416,8 +416,9 @@ struct TVLiveTVRootView: View {
         switch target {
         case .guideFilter(let filter)?: guideState.focusedSidebar(filter)
         case .guideGrid?:
+            // Marquee only. The binding can name the grid before or after real focus does; the
+            // top menu follows the grid's own focus report instead (Experimental 10).
             guideState.choose(guideState.filter)
-            onGuideFocusChanged(true)
         case .guideRow(let id)?: guideState.focusedRow(id)
         case .guideProgram(let channelID, let programID)?: guideState.focusedProgram(programID, on: channelID)
         case let target? where target.isControlRow:
@@ -425,7 +426,7 @@ struct TVLiveTVRootView: View {
             _ = guideState.back()
         default: break
         }
-        if let target, target != .guideGrid { onGuideFocusChanged(false) }
+        if !usesIntegratedGuide, let target, target != .guideGrid { onGuideFocusChanged(false) }
         if case .landing(let landing)? = target {
             lastLandingTarget = landing
         } else if let rows = pendingLandingRows, target != nil {
@@ -651,7 +652,9 @@ struct TVLiveTVRootView: View {
                         performCategoryAction(action, category: category)
                     }
                 },
-                hideGuideChannel: { visibility.hide($0, in: scope) }
+                hideGuideChannel: { visibility.hide($0, in: scope) },
+                // Experimental 10: the top menu is inert exactly while the grid really holds focus.
+                gridFocusChanged: { onGuideFocusChanged(TVLiveGuideSidebarFocus.guideOwnsDirections(gridHasFocus: $0)) }
             )
         } else if showsLanding {
             TVLiveTVLandingView(
@@ -979,9 +982,14 @@ struct TVLiveTVRootView: View {
     private func handleBack() {
         TVFocusDiagnostics.record("handler", "LiveTV", "back")
         if usesIntegratedGuide {
-            if guideState.back() {
-                onGuideFocusChanged(false)
-                claimFocusAfterTeardown(.target(.guideFilter(guideState.sidebarFocus)))
+            if guideState.backToSidebar() {
+                // Experimental 10: Back only changes state. The remembered entry's row makes the one
+                // focus write once it is enabled (`TVLiveGuideHomeState.sidebarEntryReady`), and the
+                // top menu stays inert until real focus has left the grid. No write is queued here:
+                // a handler's next main-queue turn runs before SwiftUI commits the enabled sidebar.
+                TVFocusDiagnostics.value("request", "LiveTV", "guideBackHandoff", guideState.sidebarFocus.title)
+                KyroLifecycleJournal.record("livetv", "guide_focus",
+                                            "event=back_handoff_owed to=\(guideState.sidebarFocus.journalName)")
             } else if !query.isEmpty {
                 query = ""
                 claimFocusAfterTeardown(.target(.guideFilter(guideState.sidebarFocus)))

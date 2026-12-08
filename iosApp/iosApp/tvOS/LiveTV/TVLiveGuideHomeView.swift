@@ -37,6 +37,9 @@ struct TVLiveGuideHomeView: View {
     let categoryActions: (String) -> [TVLiveTVCategoryMenuAction]
     let performCategoryAction: (TVLiveTVCategoryMenuAction, String) -> Void
     let hideGuideChannel: (LiveTVChannel) -> Void
+    /// Experimental 10: the grid's real focus, reported by the focus engine (the shell's top menu
+    /// is inert exactly while it is true).
+    var gridFocusChanged: (Bool) -> Void = { _ in }
 
     @State private var rows: [LiveTVChannel] = []
     /// Row index by channel ID, so focus restoration never walks a large list.
@@ -58,9 +61,6 @@ struct TVLiveGuideHomeView: View {
     /// Experimental 8: whether the guide grid holds real focus, as the focus engine reports it.
     /// The focus binding alone can name a sidebar entry while the grid still has focus.
     @State private var gridHasRealFocus = false
-    /// Experimental 9: Back makes the grid release focus (`TVLiveGuideGridRelease`).
-    @State private var gridRelease = TVLiveGuideGridRelease()
-    @State private var gridReleaseID = 0
 
     private var usesTimeCursor: Bool { AppEdition.current == .marqueeTV }
 
@@ -121,18 +121,13 @@ struct TVLiveGuideHomeView: View {
             .defaultFocus(focus, gridEntry, priority: .userInitiated)
             .focusSection()
         }
-        .animation(.easeOut(duration: 0.2), value: state.isInGuide)
-        .onChange(of: state.isInGuide) { _, inGuide in
+        // Marquee folds the sidebar away with an animation, but shows it again at once: Back's
+        // focus target must be opaque and at its final frame when it is enabled (Experimental 10).
+        .animation(usesTimeCursor && !state.isInGuide ? nil : .easeOut(duration: 0.2), value: state.isInGuide)
+        .onChange(of: focus.wrappedValue) { old, new in
             guard usesTimeCursor else { return }
-            if inGuide {
-                if gridRelease.isReleasing { gridRelease.end() }
-                return
-            }
-            // Back (or anything else) put the page in sidebar mode. This runs after the update
-            // that enabled the sidebar; the grid lets go of focus in the next one.
-            beginGridRelease(state.sidebarFocus, reason: "back")
+            traceFocus(from: old, to: new)
         }
-        .task(id: gridReleaseID) { await gridReleaseFailSafe() }
         .onAppear {
             windowAnchor = .now
             now = .now
@@ -427,6 +422,11 @@ struct TVLiveGuideHomeView: View {
         }
         .buttonStyle(TVGuideSidebarStyle(isSelected: state.filter == filter, prominent: false))
         .focused(focus, equals: .guideFilter(filter))
+        .background {
+            if usesTimeCursor {
+                TVGuideSidebarEntryReadiness(entry: filter, ready: sidebarEntryReady)
+            }
+        }
     }
 
     // MARK: Preview and programme information
@@ -642,10 +642,9 @@ struct TVLiveGuideHomeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
             .background { TVGuideFocusReporter(report: gridFocusReported) }
-            // While releasing, the grid is not a focus target, so the engine itself moves focus
-            // to the content region's default, the remembered sidebar entry (Experimental 9).
-            .focusable(!gridRelease.isReleasing)
-            .disabled(gridRelease.isReleasing)
+            // Never disabled while it can hold focus (Experimental 10 removed the Experimental 9
+            // release): Back hands focus to the sidebar entry instead.
+            .focusable()
             .focusEffectDisabled()
             .focused(focus, equals: .guideGrid)
             .accessibilityElement(children: .ignore)
@@ -784,7 +783,7 @@ struct TVLiveGuideHomeView: View {
         @unknown default: nil
         }
         if let move, followSidebarRoute(move) { return }
-        guard focus.wrappedValue == .guideGrid, let channel = selectedGuideChannel,
+        guard state.isInGuide, let channel = selectedGuideChannel,
               let index = rowIndex[channel.id] else { return }
         switch direction {
         case .up, .down:
@@ -804,16 +803,30 @@ struct TVLiveGuideHomeView: View {
         }
     }
 
-    // MARK: Back to the sidebar (Experimental 8 router, Experimental 9 release)
+    // MARK: Back to the sidebar (Experimental 10: one owner, one write, no timers)
 
-    /// Whether the grid draws its white selection (`TVLiveGuideGridRelease.drawsSelection`).
+    /// Whether the grid draws its white selection: real focus inside the guide only.
     private var gridSelectionVisible: Bool {
-        TVLiveGuideGridRelease.drawsSelection(bindingIsGrid: focus.wrappedValue == .guideGrid,
-                                              isInGuide: state.isInGuide, isReleasing: gridRelease.isReleasing)
+        TVLiveGuideSidebarFocus.gridDrawsSelection(gridHasFocus: gridHasRealFocus, isInGuide: state.isInGuide)
     }
 
-    /// Remote input that reached the grid while the page is in sidebar mode goes to the sidebar.
-    /// After Experimental 9 this runs only if a release could not move focus. True when handled.
+    /// A sidebar row reports that it is enabled in the committed tree. The entry Back is returning
+    /// to gets the single focus write, one turn later, after this update has been committed.
+    private func sidebarEntryReady(_ entry: TVLiveGuideFilter, isEnabled: Bool) {
+        guard state.sidebarEntryReady(entry, isEnabled: isEnabled) else { return }
+        let target = TVLiveTVBrowseFocus.guideFilter(entry)
+        TVFocusDiagnostics.value("request", "Guide", "backHandoff", entry.title)
+        DispatchQueue.main.async {
+            guard !state.isInGuide else { return }
+            let binding = focus.wrappedValue
+            KyroLifecycleJournal.record("livetv", "guide_focus",
+                                        "event=back_handoff_write to=\(entry.journalName) binding=\(Self.journalName(binding)) grid_real=\(gridHasRealFocus)")
+            focus.wrappedValue = target
+        }
+    }
+
+    /// Remote input that reached the grid while the page is in sidebar mode: real focus did not
+    /// leave the grid. Each press makes one write; nothing is retried on a timer. True when handled.
     private func followSidebarRoute(_ move: TVLiveGuideSidebarFocus.Move) -> Bool {
         guard usesTimeCursor else { return false }
         let action = TVLiveGuideSidebarFocus.route(
@@ -823,65 +836,57 @@ struct TVLiveGuideHomeView: View {
         case .guide:
             return false
         case .focusSidebar(let entry):
+            let binding = focus.wrappedValue
             TVFocusDiagnostics.value("request", "Guide", "sidebarRouted", entry.title)
-            KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=routed_from_grid move=\(move)")
+            KyroLifecycleJournal.record("livetv", "guide_focus",
+                                        "event=routed_from_grid move=\(move) to=\(entry.journalName) binding=\(Self.journalName(binding))")
             if state.filter != entry { state.focusedSidebar(entry) }
-            beginGridRelease(entry, reason: "routed")
+            focus.wrappedValue = .guideFilter(entry)
             return true
         case .enterGuide:
             TVFocusDiagnostics.value("request", "Guide", "sidebarRouted", "enterGuide")
-            gridRelease.end()
+            KyroLifecycleJournal.record("livetv", "guide_focus", "event=routed_enter_guide move=\(move)")
             state.choose(state.filter)
             focus.wrappedValue = .guideGrid
             return true
         }
     }
 
-    /// The grid lets go of focus so the engine moves it to the sidebar (Experimental 9).
-    private func beginGridRelease(_ target: TVLiveGuideFilter, reason: String) {
-        guard gridRelease.begin(target: target, gridHasFocus: gridHasRealFocus, isInGuide: state.isInGuide) else {
-            TVFocusDiagnostics.value("state", "Guide", "gridRelease", "notNeeded reason=\(reason)")
-            return
-        }
-        gridReleaseID &+= 1
-        TVFocusDiagnostics.value("request", "Guide", "gridRelease", "begin reason=\(reason) target=\(target.title)")
-        KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=release_started reason=\(reason)")
-    }
-
-    /// The focus engine's own report for the grid. Losing focus ends a running release.
+    /// The focus engine's own report for the grid. It, not the binding, owns the top menu's
+    /// inertness and the grid's white selection.
     private func gridFocusReported(_ hasFocus: Bool) {
+        guard hasFocus != gridHasRealFocus else { return }
         gridHasRealFocus = hasFocus
         TVFocusDiagnostics.value("state", "Guide", "gridRealFocus", hasFocus)
-        guard !hasFocus, gridRelease.isReleasing else { return }
-        // The binding settles in the same focus update; read it one turn later.
-        DispatchQueue.main.async(execute: settleGridRelease)
-    }
-
-    private func settleGridRelease() {
-        let entry: TVLiveGuideFilter? = if case .guideFilter(let filter)? = focus.wrappedValue { filter } else { nil }
-        let outcome = gridRelease.gridLostFocus(focusedEntry: entry, focusOnPage: focus.wrappedValue != nil)
-        TVFocusDiagnostics.value("state", "Guide", "gridRelease", "\(outcome)")
-        switch outcome {
-        case .none:
-            return
-        case .landed:
-            KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=landed")
-        case .correct(let target):
-            KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=corrected")
-            focus.wrappedValue = .guideFilter(target)
-        case .leftPage:
-            KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=left_page")
+        if usesTimeCursor {
+            KyroLifecycleJournal.record("livetv", "guide_focus",
+                                        "event=grid_real_focus value=\(hasFocus) scope=\(state.isInGuide ? "guide" : "sidebar") binding=\(Self.journalName(focus.wrappedValue))")
         }
+        gridFocusChanged(hasFocus)
     }
 
-    /// Ends a release the engine did not act on, so the grid is never left unreachable.
-    private func gridReleaseFailSafe() async {
-        guard gridRelease.isReleasing else { return }
-        try? await Task.sleep(for: .milliseconds(TVLiveGuideGridRelease.failSafeMilliseconds))
-        guard !Task.isCancelled, gridRelease.isReleasing else { return }
-        gridRelease.end()
-        TVFocusDiagnostics.value("state", "Guide", "gridRelease", "failSafe gridRealFocus=\(gridHasRealFocus)")
-        KyroLifecycleJournal.record("livetv", "guide_sidebar_focus", "result=release_timeout grid_focus=\(gridHasRealFocus)")
+    /// Every change of the page's focus binding while the guide page is up: actual target, previous
+    /// target, the active scope and whether the grid really holds focus (Experimental 10).
+    private func traceFocus(from old: TVLiveTVBrowseFocus?, to new: TVLiveTVBrowseFocus?) {
+        let scope = switch new {
+        case .guideGrid?: "guide"
+        case .guideFilter?, .search?, .guidePreview?: "sidebar"
+        case nil: "none"
+        default: "page"
+        }
+        KyroLifecycleJournal.record("livetv", "guide_focus",
+                                    "event=binding from=\(Self.journalName(old)) to=\(Self.journalName(new)) scope=\(scope) in_guide=\(state.isInGuide) grid_real=\(gridHasRealFocus) handoff=\(state.sidebarHandoff?.journalName ?? "none")")
+    }
+
+    private static func journalName(_ target: TVLiveTVBrowseFocus?) -> String {
+        switch target {
+        case .guideFilter(let filter)?: "filter:" + filter.journalName
+        case .guideGrid?: "grid"
+        case .guidePreview?: "preview"
+        case .search?: "search"
+        case nil: "nil"
+        case let other?: String(describing: other).replacingOccurrences(of: " ", with: "_")
+        }
     }
 
     private func returnToLiveGuide() {
@@ -1189,6 +1194,23 @@ private struct TVGuideFocusReporter: View {
         Color.clear
             .onAppear { report(isFocused) }
             .onChange(of: isFocused) { _, value in report(value) }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Reports whether a sidebar row is enabled, read from the committed view tree (Experimental 10).
+/// Back's single focus write waits for this report from the remembered entry, so it never names a
+/// row that is still disabled, folded or not yet loaded. A row the lazy list loads later reports
+/// when it appears.
+private struct TVGuideSidebarEntryReadiness: View {
+    let entry: TVLiveGuideFilter
+    let ready: (TVLiveGuideFilter, Bool) -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Color.clear
+            .onAppear { ready(entry, isEnabled) }
+            .onChange(of: isEnabled) { _, value in ready(entry, value) }
             .accessibilityHidden(true)
     }
 }
