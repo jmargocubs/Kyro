@@ -1,6 +1,6 @@
 # Kyro X tvOS "Marquee"
 
-Branch `kyro/tvos-marquee`, from stable Build 104 (`f66d9e92`). Experimental 1 is the redesign. Experimental 2 adds series layouts and catch-up, removes IPTV movies and series, and fixes what the first Apple TV test found. Experimental 3 makes live playback recover on its own, and redesigns the live player, catch-up, Sports Hub and provider screens. **Experimental 4** adds Radio as a top-level destination and Letterboxd friends activity (design review: `experimental-4-design.md`).
+Canonical branch `kyro/tvos` (migrated from `kyro/tvos-marquee`, from stable Build 104 `f66d9e92`). Experimental 1 is the redesign. Experimental 2 adds series layouts and catch-up, removes IPTV movies and series, and fixes what the first Apple TV test found. Experimental 3 makes live playback recover on its own, and redesigns the live player, catch-up, Sports Hub and provider screens. **Experimental 4** adds Radio as a top-level destination and Letterboxd friends activity (design review: `experimental-4-design.md`).
 
 ## Design sources
 
@@ -39,5 +39,5 @@ Branch `kyro/tvos-marquee`, from stable Build 104 (`f66d9e92`). Experimental 1 i
 
 ## Packaging
 
-1. Raise `build` in `.github/marquee-tv-release.json` on `kyro/tvos-marquee` and push. That builds, verifies and publishes the package.
+1. Raise `build` in `.github/marquee-tv-release.json` on `kyro/tvos` and push. That builds, verifies and publishes the package.
 2. The workflow never replaces a release.

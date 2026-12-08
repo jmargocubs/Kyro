@@ -1,7 +1,7 @@
 name: Marquee TV experimental distribution
 on:
   push:
-    branches: [kyro/tvos-marquee]
+    branches: [kyro/tvos]
     paths: [.github/marquee-tv-release.json]
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.repository == 'jmargocubs/Kyro' && github.ref == 'refs/heads/kyro/tvos-marquee'
+    if: github.repository == 'jmargocubs/Kyro' && github.ref == 'refs/heads/kyro/tvos'
     runs-on: xcode-27
     outputs:
       version: ${{ steps.pack.outputs.version }}
