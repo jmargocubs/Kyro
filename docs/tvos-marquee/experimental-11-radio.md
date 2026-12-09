@@ -29,8 +29,17 @@ Labels: **Confirmed** (observed or measured), **Implemented** (code plus host ch
 - **Implemented:** every `PlayerView` claims ownership when it appears and releases it when it disappears
   (`TVVideoPlaybackOwnership`); the shell's `presentedPlayer` hook is removed. Radio yields by tearing its
   connection down (IPTV engine stopped, AVPlayer released, relay route freed, track, artwork, guide and
-  provider tasks cancelled). It is never resumed when the video ends. Radio starting while a video is up
-  pauses the video. The guide's automatic preview already does not start while Radio plays.
+  provider tasks cancelled). It is never resumed when the video ends. The guide's automatic preview
+  already does not start while Radio plays.
+- **Entry-point audit (pre-publication).** Every on-screen video plays through `PlayerView` (movies,
+  series episodes, version picks, extras, Play on TV), so all of them claim ownership. Live TV, the guide
+  preview, catch-up and Sports all start through `LiveTVPlaybackController.start` (Sports via
+  `LiveTVService.sportsStartPlayback` → `playerSession.play`), which begins `.liveTV`. Trailers hand off to
+  the YouTube app. Theme music has no tvOS caller. Audiobooks already registered.
+- **Fixed (pre-publication):** Radio starting while a video was up only paused the video, which left the
+  Silo playback session and the engine's connection open. The video now yields through `stopAndClose()`
+  (the phone-takeover path): final progress is posted, the server session ends, the player closes.
+  Live TV yields through `stop()`, which invalidates the stream and clears the output.
 
 ## 3. Catalog and classification
 
@@ -135,24 +144,33 @@ Woogie Santa · Brian Setzer Orchestra" with its cover about 2 s after tuning. I
 | Cost / terms | free | free public endpoints; UA required; docs prefer `/api/feed` | public, undocumented | free | free; Apple terms | free; CC0 data; images vary in rights | needs an App ID service; sideload unverified |
 | tvOS fit | yes (AVPlayer only) | yes | yes | yes | yes | yes | needs decoded PCM from the engine (not exposed) |
 
-Implemented order: stream metadata, then provider listing, then guide; artwork from the source if supplied,
-otherwise the iTunes match (setting-gated), otherwise the station logo.
+Implemented order: stream metadata, then provider listing, then guide. Album covers are off (section 10);
+the picture is always the station artwork.
 
-## 10. Artwork and licensing (Owner)
+## 10. Artwork and licensing (resolved before publication)
 
-- iTunes Search API (<https://performance-partners.apple.com/search-api>): free. Apple's terms tie use to
-  promoting the content. Kyro already uses it behind the "artwork lookup" setting, with strict artist/title
-  matching. Keep it opt-in.
-- xmplaylist's Spotify cover URLs (`i.scdn.co`): hotlinked images from Spotify's CDN, supplied by a third
-  party. Already shipped since Experimental 4. Spotify's own terms are not granted to Kyro by xmplaylist.
-  **Decision needed** whether to keep them or prefer the iTunes match.
-- MusicBrainz (<https://musicbrainz.org/doc/MusicBrainz_API>, 1 req/s, identifying UA) with Cover Art Archive
-  (<https://musicbrainz.org/doc/Cover_Art_Archive/API>): no key. Images carry their own rights. **Research
-  only**, not implemented.
-- xmplaylist (<https://xmplaylist.com/docs>): public endpoints are free without authentication. Its robots.txt
-  `Disallow: /api/` is addressed to named crawlers. The docs ask integrations to prefer `/api/feed` (1.45 MB,
-  178 channels, every 2 min) over per-channel polling. Kyro polls one channel's page (37 KB) at most once a
-  minute while it plays. **Owner** decision: accept this, or switch to the feed.
+Owner decision: no source may be assumed unrestricted. Terms read 2026-12-08:
+
+| Source | What the terms say | Verdict |
+|---|---|---|
+| iTunes Search API (<https://performance-partners.apple.com/search-api>) | Album art is promotional content, usable "only to promote store content and not for entertainment purposes", beside a store badge linking to the purchase page, and "not used for independent entertainment value" | Not permitted for Now Playing art. **Removed** |
+| xmplaylist covers (`i.scdn.co`, Spotify CDN) | Spotify: any Spotify metadata or artwork "must always be accompanied by the Spotify brand", uncropped, no overlays (<https://developer.spotify.com/documentation/design>). Kyro is not a Spotify Platform app; xmplaylist grants nothing | **Removed** |
+| iHeart live-meta `imagePath` | Internal API of iHeart's own apps; no published grant | **Removed** |
+| Cover Art Archive (<https://coverartarchive.org/>) | "All images are copyrighted by their respective copyright owners." MusicBrainz data is CC0, images are not | Not adopted |
+| Apple Music API (MusicKit) | Artwork use is licensed to MusicKit apps, but it needs a paid Apple Developer membership and a MusicKit key | Option; **needs owner approval** (paid) |
+| Music-Story and similar label-licensed metadata vendors | Advertise label-licensed cover art for now-playing screens | Commercial; **needs owner approval** |
+| Station artwork (provider `tvg-logo`, Radio Browser favicon, custom sources) | Supplied by the station or the listener's own provider for that station | **Kept** as the only picture |
+
+Implemented: `KyroRadioAlbumArtPolicy.isEnabled = false`. No cover is fetched or looked up. The Lounge,
+Now Playing, the Lock Screen and Recently Played (including covers saved by earlier builds) show the station
+artwork or a music note. The iTunes switch is hidden on Manage. Song titles and artists still show.
+
+xmplaylist request policy (owner: keep per-channel requests if the documented policy permits them). The
+OpenAPI spec (<https://xmplaylist.com/api/spec>) says: "Prefer `GET /api/station/{channel}` for the current
+page of one station, or `GET /api/feed` to scan all stations." Its general guideline "Use `GET /api/feed`
+instead of polling each station" addresses scanning every station. Kyro requests one station's current page
+(no `last` cursor), at most once a minute and only while that station plays, with a User-Agent, honouring
+`Cache-Control` and backing off on errors and 429. **Kept.**
 
 ## 11. Audio recognition (Research)
 
@@ -160,7 +178,8 @@ ShazamKit (<https://developer.apple.com/documentation/shazamkit>) runs on tvOS 1
 needs decoded PCM buffers. Kyro's IPTV audio is decoded inside AetherEngine, which exposes no audio tap at
 this pin; AVPlayer streams would need an `MTAudioProcessingTap`. Matching against Shazam's catalog needs the
 ShazamKit service on the App ID; a re-signed unsigned IPA is unverified. It is not implemented: continuous
-recognition uploads audio signatures and needs your approval.
+recognition uploads audio signatures and needs your approval. **Owner decision (Experimental 11): not
+enabled**, nor any other external recognition service.
 
 ## 12. Open-source references (checked 2026-12-08)
 
@@ -173,7 +192,24 @@ recognition uploads audio signatures and needs your approval.
 - Apple `AVPlayerItemMetadataOutput`:
   <https://developer.apple.com/documentation/avfoundation/avplayeritemmetadataoutput>.
 
-## 13. Measurements
+## 13. AetherEngine live metadata (follow-up priority, research only)
+
+Read from the pinned sources (`AetherEngine` `c74ec2f2`, `FFmpegBuild` libavformat 62, tvOS arm64 slice).
+
+| Question | Finding | Evidence |
+|---|---|---|
+| Does the engine receive metadata after startup? | No. `metadata` is assigned once in `load` from the probe (`probe.mediaMetadata()`) | `AetherEngine.swift:4800`, `Demuxer.swift:1483` ("Load-time only") |
+| Does libavformat expose later changes? | Yes in general: `AVFMT_EVENT_FLAG_METADATA_UPDATED` / `AVSTREAM_EVENT_FLAG_METADATA_UPDATED` exist in the shipped headers. Exceptions: the HLS demuxer does not apply ID3 changes in packed-audio HLS (the binary contains "Changing ID3 metadata in HLS audio elementary stream"), and the tvOS libavformat has no ICY support (no `icy` strings in the binary) | `avformat.h:864`, `:1639`; `strings` on `tvos-arm64/AetherLibavformat` |
+| Does the engine discard metadata events? | Yes. It never reads `event_flags` (0 uses), and timed-ID3 data streams in MPEG-TS are set to `AVDISCARD_ALL` with every unselected stream | `Demuxer.swift:1811-1834` |
+| Can a small integration change expose track metadata? | **Native HLS route: yes, without an engine change.** Kyro loads HLS IPTV with `nativeRemoteHLS`, so the provider's HLS plays in the engine's `AVPlayerItem` (`NativeAVPlayerHost.swift:569`), reachable through the public `engine.nativePlayerLayer?.player?.currentItem`. An `AVPlayerItemMetadataOutput` on that item reads timed ID3 and `EXT-X-DATERANGE` on the same connection. Whether the provider's streams carry any is unknown; a passive journal probe would show it | `AetherEngine.swift:1000`, `KyroIPTVAudioEngine.swift:105` |
+| Does it need an upstream engine change? | **Software (MPEG-TS) route: yes.** The engine would have to keep the timed-ID3 stream, forward its packets or `event_flags`, and publish updates. ICY on progressive streams also needs `FFmpegBuild` built with the HTTP protocol's ICY options | as above |
+| Can station feeds cover unsupported streams? | SiriusXM: yes (xmplaylist, implemented). Music Choice: no public developer API found; its guide entries are programme blocks, not songs. Stingray: the Music API is partner-only (API key and `X-Client-Id` from a Stingray representative). Internet Radio: ICY/ID3 already read through AVPlayer; iHeart via its live-meta API | search 2026-12-08; <https://music-api-doc.stingray.com/docs/v1/introduction/getting-started> |
+
+Recommended next step (not in Experimental 11): a read-only probe that attaches `AVPlayerItemMetadataOutput`
+to the native item and only journals whether metadata groups arrive, per channel kind. Ship the reader only
+if the provider actually sends song metadata. No engine rewrite.
+
+## 14. Measurements
 
 Measured on the Mac: none for device latency. New journal lines give them on the Apple TV:
 `radio metadata_timing event=first_track|first_artwork|track_change|artwork_change ms=… source=…`,

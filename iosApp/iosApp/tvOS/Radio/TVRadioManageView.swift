@@ -139,9 +139,13 @@ struct TVRadioManagePage: View {
     // MARK: Song details
 
     private var songDetails: some View {
-        section("Song Details", note: "Songs come from the stream itself, the TV guide or the station’s own service. Song recognition and Music Choice screen reading are not available on Apple TV.") {
-            toggle("Look up album artwork (artist and title only, from Apple’s iTunes Search)", isOn: tracks.preferences.artworkLookup,
-                   id: "songs.artwork") { value in tracks.update { $0.artworkLookup = value } }
+        section("Song Details", note: KyroRadioAlbumArtPolicy.isEnabled
+                ? "Songs come from the stream itself, the TV guide or the station’s own service. Song recognition and Music Choice screen reading are not available on Apple TV."
+                : "Songs come from the stream itself, the TV guide or the station’s own service. Radio shows station artwork rather than album covers. Song recognition and Music Choice screen reading are not available on Apple TV.") {
+            if KyroRadioAlbumArtPolicy.isEnabled {
+                toggle("Look up album artwork (artist and title only, from Apple’s iTunes Search)", isOn: tracks.preferences.artworkLookup,
+                       id: "songs.artwork") { value in tracks.update { $0.artworkLookup = value } }
+            }
             toggle("Keep Recently Played Songs on this Apple TV", isOn: tracks.preferences.recordSongs,
                    id: "songs.record") { value in tracks.update { $0.recordSongs = value } }
         }

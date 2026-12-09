@@ -337,13 +337,16 @@ struct TVRadioTabGlyph: View {
 /// `PlayerView` (cover, pushed route, Play on TV) now claims ownership itself when it appears, so
 /// no screen needs its own Radio stop call. Radio yields by closing its connection; it is never
 /// resumed when the video ends. If Radio starts while a video player is up (for example from
-/// the remote's Now Playing), the video pauses.
+/// a Top Shelf or deep link), the video stops and closes through `stopAndClose()`, the path a
+/// phone takeover uses: it posts the final progress (so the title resumes later), ends the
+/// server playback session and releases the engine's connection. A plain pause would keep
+/// that session and connection open under Radio.
 @MainActor enum TVVideoPlaybackOwnership {
     static func begin(_ player: PlayerViewModel) {
         KyroPlaybackExclusivity.shared.register(player, source: .video) { [weak player] in
-            guard let player, player.isPlaying else { return }
-            KyroLifecycleJournal.record("playback", "owner_yield", "source=video to=radio")
-            player.togglePlayPause()
+            guard let player else { return }
+            KyroLifecycleJournal.record("playback", "owner_yield", "source=video to=radio action=stop_and_close")
+            player.stopAndClose()
         }
         let yielded = KyroPlaybackExclusivity.shared.begin(player, source: .video)
         KyroLifecycleJournal.record("playback", "owner_begin",

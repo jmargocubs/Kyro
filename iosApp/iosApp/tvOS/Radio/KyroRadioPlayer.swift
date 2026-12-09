@@ -607,6 +607,8 @@ final class KyroRadioPlayer {
         publishNowPlayingInfo()
         let entryID = trackEntryID
         let identity = next.identity
+        // No album cover is fetched or looked up while covers are off; the station artwork stays.
+        guard KyroRadioAlbumArtPolicy.isEnabled else { return }
         if let supplied = next.artworkURL {
             trackArtworkTask = Task { [weak self] in await self?.showArtwork(supplied, entryID: entryID, identity: identity) }
             return

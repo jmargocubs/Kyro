@@ -396,6 +396,24 @@ actor KyroRadioArtworkLookup {
 #endif
 
 #if os(tvOS) || KYRO_STANDALONE_TESTS
+/// Whether Radio shows album covers for songs (owner decision, Experimental 11 publication).
+///
+/// Off: none of the sources Kyro had is licensed for showing covers in a listening app.
+/// - iTunes Search API: album art is promotional content, allowed only to promote store
+///   content beside a store badge, never "for independent entertainment value".
+/// - xmplaylist's covers are Spotify-hosted; Spotify requires its brand beside its artwork,
+///   uncropped and without overlays, and Kyro is not a Spotify Platform app.
+/// - iHeart's live-meta artwork comes from the internal API of its own apps, with no grant.
+/// - Cover Art Archive: "All images are copyrighted by their respective copyright owners."
+/// Song titles and artists still show; station artwork is always the picture. Turning this on
+/// needs an approved, licensed source (see docs/tvos-marquee/experimental-11-radio.md).
+enum KyroRadioAlbumArtPolicy {
+    static let isEnabled = false
+
+    /// `url` when album covers may be shown, otherwise nil (also hides covers saved by earlier builds).
+    static func displayable(_ url: URL?) -> URL? { isEnabled ? url : nil }
+}
+
 /// Song details preferences, on Radio's Manage page.
 struct KyroRadioTrackPreferences: Codable, Equatable, Sendable {
     static let key = "kyrox.radio.trackPreferences.v1"

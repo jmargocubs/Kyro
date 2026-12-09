@@ -200,6 +200,7 @@ Playback ownership (the simultaneous-audio report):
 - [ ] Radio playing → start a Sports stream: Radio stops.
 - [ ] Rapid switching: Radio → movie → Back → Radio station → Live TV channel, quickly. Only one source is ever audible; the Playing badges follow.
 - [ ] A movie that fails to start still stops Radio, and Radio does not come back by itself.
+- [ ] A movie or episode playing → start Radio from outside the player (Top Shelf or a deep link): the video stops and closes (not just paused), Radio plays, and the title later resumes from where it stopped. Journal: `playback owner_yield source=video to=radio action=stop_and_close`.
 
 Radio search:
 - [ ] Search "christmas": the IPTV Music row shows a count and leads with Radio: Christmas Spirit, Country Christmas and Jolly Christmas; no Flo Sports channels.
@@ -211,9 +212,9 @@ Radio search:
 - [ ] Favorites and the Playing badge stay correct in search results.
 
 Live song metadata (SiriusXM through your provider):
-- [ ] Tune Radio: Jolly Christmas. Within about a minute the Lounge shows a song title and artist, and the album cover replaces the station logo. Journal: `radio xm_identity slug=jollychristmas`, `radio metadata_timing event=first_track ms=…`, `event=first_artwork ms=…`.
-- [ ] Leave it playing through a song change: title, artist and cover change within about a minute. Journal `event=track_change`.
-- [ ] Switch to another station while a cover is loading: the old cover never appears on the new station.
+- [ ] Tune Radio: Jolly Christmas. Within about a minute the Lounge shows a song title and artist. The station artwork stays: album covers are off until a licensed source is approved. Journal: `radio xm_identity slug=jollychristmas`, `radio metadata_timing event=first_track ms=…`; no `first_artwork` line.
+- [ ] Leave it playing through a song change: title and artist change within about a minute. Journal `event=track_change`.
+- [ ] Switch stations while a song title is showing: the old title never appears on the new station. Recently Played Songs show a music note, not covers saved by earlier builds. Manage → Song Details no longer offers the iTunes artwork switch.
 - [ ] Music Choice, Stingray and other IPTV channels: the station logo and the guide entry stay; no song is invented.
-- [ ] Playback controls stay responsive while metadata and covers load.
+- [ ] Playback controls stay responsive while song details load.
 - [ ] Radio Previous and Next (untested in Experimental 10): step through stations from the Lounge; focus stays on the control.

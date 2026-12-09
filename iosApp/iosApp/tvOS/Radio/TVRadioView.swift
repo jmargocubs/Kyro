@@ -298,7 +298,7 @@ struct TVRadioSongTile: View {
     var body: some View {
         HStack(spacing: 18) {
             Group {
-                if let artwork = entry.artwork.flatMap(KyroRadioArtworkAddress.secure) {
+                if let artwork = KyroRadioAlbumArtPolicy.displayable(entry.artwork).flatMap(KyroRadioArtworkAddress.secure) {
                     AsyncImageView(url: artwork.absoluteString, targetSize: CGSize(width: 96, height: 96),
                                    contentMode: .fill, placeholderStyle: .clear, placeholderSymbol: "music.note")
                 } else {

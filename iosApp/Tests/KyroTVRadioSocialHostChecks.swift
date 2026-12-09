@@ -1382,6 +1382,9 @@ extension KyroTVRadioSocialHostChecks {
 
     static func experimental11Metadata() {
         typealias Parse = KyroRadioTrackParser
+        // Owner decision before publication: no unlicensed album covers, including covers saved earlier.
+        check(!KyroRadioAlbumArtPolicy.isEnabled && KyroRadioAlbumArtPolicy.displayable(URL(string: "https://i.scdn.co/image/x")) == nil,
+              "album covers stay off until a licensed source is approved")
         // AVPlayer delivers the StreamTitle value (`icyMetadataStreamTitle`), not the raw block.
         let icy = Parse.icy("Brian Setzer Orchestra - Boogie Woogie Santa Claus", stationName: "Jolly")
         check(icy?.artist == "Brian Setzer Orchestra" && icy?.title == "Boogie Woogie Santa Claus", "ICY StreamTitle gives artist and title")
